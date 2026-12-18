@@ -20,10 +20,10 @@ class BundleCohereTests(unittest.TestCase):
         self.assertIn("transcribe_model_backend", symbols)
         self.assertEqual(set(symbols), set(bundle_cohere.EXPORTS))
 
-    def test_pinned_auto_cjk_patch_verifies(self) -> None:
+    def test_pinned_alignment_and_cpu_patches_verify(self) -> None:
         patches = bundle_cohere.verified_patches()
         names = [pin["name"] for _, pin in patches]
-        self.assertIn("transcribe-auto-cjk.patch", names)
+        self.assertEqual(names, ["transcribe-auto-cjk.patch", "transcribe-cpu-pool.patch"])
         for path, pin in patches:
             self.assertTrue(path.is_file())
             self.assertEqual(path.stat().st_size, pin["bytes"])

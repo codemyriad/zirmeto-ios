@@ -500,6 +500,20 @@ controls are iOS harness extras; ordinary launches and production timing are unc
 
 ### Native speech runtime
 
+Cohere Transcribe 2 Nano uses transcribe.cpp 0.6.0 with the alignment and CPU patches pinned in
+[`Cohere/pins.json`](Cohere/pins.json). The CPU decoder shares one ggml thread pool across tokens in each
+decode. It detaches the pool before returning, including on cancellation. The simulator runs the CPU path.
+Devices still try Metal first, with the CPU path available for fallback. The selected backend remains part
+of each cache key. The decoder patch is shared with Zirmeto Inference on Android and GNOME.
+
+To compare CPU builds on the same device, run
+`CohereFinalGoldenTests/testItalianGoldenExactParityOnShippingBackend` with
+`ZIRMETO_TEST_COHERE_FINAL_MODEL` pointing to the pinned GGUF and
+`ZIRMETO_TEST_COHERE_FINAL_FIXTURE_DIR` pointing to the Italian parity fixtures.
+Set `ZIRMETO_TEST_COHERE_CPU_RUNS=8` for repeated decodes of the same PCM after warm-up.
+Compare the `COHERE_CPU_RUN` hashes before comparing elapsed times. Each measurement includes the native
+decode and its Swift result conversion. Loading, VAD and cache lookup happen outside the timer.
+
 Every iOS build links sherpa-onnx from the same fork and commit as Android, codemyriad/sherpa-onnx `0c2ee3f` (D16 §1:
 the NeMo frontend, Ultra's TDT selection by its plain URL, Nemotron-3 diarization), against ONNX Runtime 1.27.1, with
 the C API and without TTS. Like Android it has speaker diarization on and applies Android's
