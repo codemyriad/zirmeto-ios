@@ -27,6 +27,8 @@
 # Environment:
 #   ZIRMETO_UI_WORKERS   UI shards (default: as many as memory allows, at most 3). 0 forces one phone, then iPad,
 #                        boots only after build work, and shuts down idle UI clones before the next clone boots.
+#                        paired also defers boot and limits the run to one phone. It admits the iPad beside
+#                        the phone only with measured CPU headroom and 6 GiB free after the phone boots.
 #   ZIRMETO_UI_IPAD      what the iPad clone runs: the tests named testIPad* (default), all (every UI test, beside
 #                        the iPhone shards; the longest step then) or 0 (nothing)
 #   ZIRMETO_KEEP_SIMS    0 shuts the clones down after a run that took the host lock, 1 keeps the iPhones booted for
@@ -54,7 +56,7 @@
 #                        is no leg and the status says nothing of iOS 18. With the leg on, a Mac
 #                        without the runtime fails the run, and its status, before anything is built; it never skips it.
 #                        simulator smoke additionally runs all AccessibilityAuditTests and WideScreenTests,
-#                        including their iPad cases, serially. `all` smoke remains phone-only.
+#                        including their iPad cases, serially unless paired. `all` smoke remains phone-only.
 #   ZIRMETO_IOS18_RUNTIME  the runtime of that leg, as ZIRMETO_RUNTIME takes it (default 18; 26 runs the whole leg on an
 #                        installed iOS 26 runtime, with the iOS 18 facts given to every UI test's launch). Set, the run
 #                        posts no commit status
@@ -646,23 +648,32 @@ free_mb() {
     local page; page=$(sysctl -n hw.pagesize)
     vm_stat | awk -v p="$page" '/Pages (free|inactive|speculative|purgeable)/ { gsub("\\.", "", $NF); n += $NF } END { print int(n * p / 1048576) }'
 }
-# Percent of the CPU idle over two seconds; 100 when it cannot be sampled, so a missing tool never holds a run.
+# Percent of the CPU idle over two seconds. Report a missing sample separately from a truly idle machine.
 cpu_idle() {
     # Rechecks sample CPU even beside swift test: its short-lived children must not spin admission.
     if [ "${1:-0}" != 1 ] && [ -n "${fast_pid:-}" ] && kill -0 "$fast_pid" 2>/dev/null; then echo 100; return; fi
-    local idle; idle=$(iostat -n 0 -c 2 -w 2 2>/dev/null | tail -1 | awk '{ print int($3) }')
-    case "$idle" in ''|*[!0-9]*) echo 100 ;; *) echo "$idle" ;; esac
+    local idle; idle=$(iostat -n 0 -c 2 -w 2 2>/dev/null | tail -1 | awk '{ print int($3) }') || return 1
+    case "$idle" in ''|*[!0-9]*) return 1 ;; *) echo "$idle" ;; esac
 }
 wait_for_room() {
+    paired_workers=0
     [ "$admit_minutes" -gt 0 ] || return 0
-    local t0 waited=0 idle free booted deadline announced=0
+    local t0 waited=0 idle free available booted deadline announced=0 sampled
     t0=$(date +%s); deadline=$(( t0 + admit_minutes * 60 ))
     # This run's own booted iPhones count as free, as in auto_workers: tier_ui shuts down the ones it does not use.
     booted=$(our_clones | grep -cF "Booted $prefix-iphone$runtime_tag-" || true)
     while :; do
         # After the first wait, measure CPU even if this run's Swift suite is still alive.
-        idle=$(cpu_idle "$announced"); free=$(( $(free_mb) + booted * 1536 )); waited=$(( $(date +%s) - t0 ))
+        # A missing CPU probe keeps the old admission fallback but cannot authorize a second clone.
+        sampled=1
+        idle=$(cpu_idle "$announced") || { sampled=0; idle=100; }
+        available=$(free_mb); free=$(( available + booted * 1536 )); waited=$(( $(date +%s) - t0 ))
         if [ "$idle" -ge 25 ] && [ "$free" -ge 2048 ]; then
+            # The first phone stays resident. Reserve 4 GiB plus 2 GiB for the iPad, without
+            # crediting that phone again or relying on the CPU shortcut during Swift tests.
+            if [ "$sampled" = 1 ] && [ -z "${fast_pid:-}" ] && [ "$available" -ge $(( 4096 + 2048 )) ]; then
+                paired_workers=1
+            fi
             [ $waited -eq 0 ] || echo "  the host has room after $(( waited / 60 )) min $(( waited % 60 )) s (CPU $idle% idle, $free MB free)"
             return 0
         fi
@@ -1056,8 +1067,8 @@ first_iphone=""
 start_first_boot() {
     [ -z "$first_iphone" ] || return 0
     shutdown_other_runtimes
-    # A forced serial run budgets simulator memory for tests, not for idle time beside package/app builds.
-    if [ "${ZIRMETO_UI_WORKERS:-}" = 0 ] && [ "${1:-}" != now ]; then
+    # Both bounded modes keep the build free of simulators so a queued job can take the lock afterwards.
+    if [ "${1:-}" != now ] && { [ "${ZIRMETO_UI_WORKERS:-}" = 0 ] || [ "${ZIRMETO_UI_WORKERS:-}" = paired ]; }; then
         shutdown_other_ui_clones "" || die "could not release idle UI simulators before the build"
         return 0
     fi
@@ -1221,9 +1232,10 @@ tier_ui() {
     # The iPad clone (an iPad Pro, about 2 GB) is budgeted before the iPhone shards; when not even one shard fits
     # beside it, it runs after the shards instead of beside them.
     local workers="${ZIRMETO_UI_WORKERS:-$(auto_workers "$( [ -n "$ipad_tests" ] && echo 2048 || echo 0)")}" ipad_after=0
+    if [ "$workers" = paired ]; then workers=$paired_workers; fi
     if [ "$workers" -lt 1 ]; then
         workers=1
-        if [ -n "$ipad_tests" ]; then ipad_after=1; echo "  memory is short: the iPad runs after the iPhone shard"; fi
+        if [ -n "$ipad_tests" ]; then ipad_after=1; echo "  serial UI: the iPad runs after the iPhone shard"; fi
     fi
     serial_ui=$ipad_after
     [ "$workers" -gt "$count" ] && workers=$count
@@ -1355,9 +1367,10 @@ run_ios18_leg() {
     [ "${ios18_tag%%.*}" -lt 26 ] || envs+=(TEST_RUNNER_ZIRMETO_IOS18_FACTS=1)
     if [ "$ios18_mode" = smoke ]; then
         if [ "$tier" = simulator ]; then
-            # CI smoke retains every audit and wide-screen/iPad rotation assertion. Serial mode
-            # keeps only one clone booted; legacy `all` smoke retains its existing phone-only list.
-            envs+=(ZIRMETO_UI_IPAD=1 ZIRMETO_UI_WORKERS=0)
+            # CI smoke retains every audit and wide-screen/iPad rotation assertion. Only paired
+            # mode may admit an iPad beside the phone, after a fresh sample on the older runtime.
+            envs+=(ZIRMETO_UI_IPAD=1)
+            [ "${ZIRMETO_UI_WORKERS:-}" = paired ] || envs+=(ZIRMETO_UI_WORKERS=0)
         else
             envs+=(ZIRMETO_UI_IPAD=0 ZIRMETO_UI_WORKERS=1)
         fi

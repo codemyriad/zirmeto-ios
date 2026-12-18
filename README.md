@@ -434,9 +434,11 @@ with Xcode 27.0 on the configured trusted runner pool (hosted fallback for forks
 The [observational simulator workflow](docs/simulator-gate.md) runs `scripts/test.sh simulator` on rented self-hosted
 iOS runners for same-repository PRs, nightly schedules and manual main dispatches. Every run keeps the full default
 runtime coverage. Ordinary PRs run the iOS 18 smoke list plus all `AccessibilityAuditTests` and `WideScreenTests`,
-including their iPad tests, serially. Nightly, manual and `full-ci` PR runs retain the full iOS 18 leg. CI still runs on
-every main push; the simulator workflow does not repeat after each merge. Its job guard skips fork PRs; a server-side
-runner policy must also exclude PR-edited workflows, as described in that design. During the comparison period, the `drmeyers/test-all` status from
+including their iPad tests. On the 32 GiB scw32 host the iPad can run alongside one iPhone when each runtime's
+CPU and memory checks allow it. Other runners keep serial execution. Nightly, manual and `full-ci` PR runs retain
+the full iOS 18 leg. CI still runs on every main push. The simulator workflow skips merge pushes and fork PRs.
+Server-side runner policy must also exclude PR-edited workflows, as described in that design. During the comparison
+period, the `drmeyers/test-all` status from
 `ZIRMETO_POST_STATUS=1 scripts/test.sh all` remains the coordinator's merge gate.
 
 `scripts/screenshots.sh` takes the screenshots above. It runs `ZirmetoUITests/ScreenshotTests` on its own iPhone 17

@@ -103,6 +103,11 @@ jobs:
           # Stable service ownership also recovers leftovers after a host crash.
           printf 'ZIRMETO_SIM_PREFIX=ts-ci-ios-%s\n' "$RUNNER_NAME" >> "$GITHUB_ENV"
           printf 'ZIRMETO_GATE_OWNER_FILE=%s/zirmeto-simulator-%s-%s.pid\n' "$RUNNER_TEMP" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          # Only the 32 GiB host may overlap the iPad with one phone. Each leg
+          # still checks current CPU and memory under the shared host lock.
+          if [[ "$RUNNER_NAME" == scw32-ios-* && "$(sysctl -n hw.memsize 2>/dev/null)" == 34359738368 ]]; then
+            printf 'ZIRMETO_UI_WORKERS=paired\n' >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v7
         with:
           # Compare the same immutable PR head as the legacy status, not a moving branch.

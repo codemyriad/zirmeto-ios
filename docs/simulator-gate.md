@@ -4,8 +4,8 @@
 It runs alongside `drmeyers/test-all`; **it does not replace the coordinator's legacy merge gate**.
 CI runs the string catalog and package tests once through `fast`; this workflow builds once and runs the hosted tests
 and every default-runtime phone/iPad UI test. Ordinary PRs run the iOS 18 smoke list plus **all**
-`AccessibilityAuditTests` and `WideScreenTests`, including their iPad cases, with one booted clone at a time.
-Nightly, manual and `full-ci` PR runs run the full iOS 18 leg. Both legs reuse the same build.
+`AccessibilityAuditTests` and `WideScreenTests`, including their iPad cases.
+Nightly, manual and `full-ci` PR runs include the full iOS 18 leg. Both legs reuse the same build.
 The local/manual `all` tier retains its existing coverage, automatic view-change mode and status restrictions.
 There are no signing, keychain, archive, TestFlight or App Store steps.
 
@@ -38,20 +38,26 @@ fail the job rather than silently omitting coverage. A PR's check is head eviden
 ## Capacity and evidence
 
 The verified pool label is `self-hosted, macOS, ARM64, cm-mac-m4`. These runners are registered to this repository
-on the rented Macs; this label must never be attached to drmeyers. Serial UI mode bounds this run to one booted
-test simulator at a time, including the iPad. On a host with `~/bin/heavy-run`, it acquires a configured host slot
+on the rented Macs. Keep this label off drmeyers. The workflow defaults to one phone followed by one iPad
+(`ZIRMETO_UI_WORKERS=0`). Only a `scw32-ios-*` service reporting 32 GiB of physical RAM selects `paired`.
+Each runtime boots one phone after the build, runs the hosted tests, then checks whether the iPad can run
+alongside the phone. This requires at least 25% measured CPU idle and 6 GiB available with the phone already
+booted, enough for the 2 GiB iPad budget and 4 GiB reserve. A missing CPU sample, disabled admission or
+insufficient headroom for the pair keeps the iPad serial. The ordinary admission deadline still fails a run
+if the host cannot safely start UI tests. Each device has its own test process, log and result bundle.
+The gate collects both exits and checks every planned test count before advancing to the next runtime.
+
+On a host with `~/bin/heavy-run`, the workflow acquires a configured host slot
 on `.big-heavy.slot.{1,2,3}`. That wrapper's `ZIRMETO_HEAVY_LOCK_HELD=1` does **not** prove ownership of
 `~/.zirmeto-heavy.lock`. The test script also takes that shared flock, which `zirmeto-mac/scripts/ci-heavy.py` uses,
 so Mac jobs cannot overlap the iOS build/simulator tiers merely because they hold a different fleet slot.
 Only `ZIRMETO_IOS_LOCK_HELD=1` bypasses a nested acquisition: the iOS 18 child and the repository's lockf-based
 screenshot/benchmark/speaker wrappers use it. Those wrappers also pass the legacy marker to their locked command
 for older checkout compatibility, but never trust that marker to skip acquisition. The flock helper waits on process
-events and releases only after
-owned children stop; the lock inode is retained. To avoid starving concurrent `zirmeto-mac` jobs on shared hosts
-across a ~70-minute two-leg run, `scripts/test.sh` releases `~/.zirmeto-heavy.lock` at clean zero-simulator phase
-boundaries when it owns the lock itself: after `build_for_testing` in serial mode (before any simulator boots) and
-after `shutdown_clones` before the iOS 18 `prebuilt` leg acquires it fresh. The local PR screenshot driver rejects
-either enclosing lock marker.
+events and releases only after owned children stop. It retains the lock inode. When `scripts/test.sh` owns the lock,
+it lets queued `zirmeto-mac` jobs run between phases with no booted simulators. Both serial and paired modes yield
+after `build_for_testing` and before the first boot. Once `shutdown_clones` confirms all devices have stopped,
+the iOS 18 `prebuilt` leg acquires a fresh lock. The local PR screenshot driver rejects either enclosing lock marker.
 Without heavy-run, the test script takes the same flock directly.
 The simulator gate explicitly allows 90 minutes to acquire this lock and 155 minutes overall, leaving
 65 minutes for the roughly 50-minute full run and cleanup. The package/build CI job allows 120 minutes
@@ -79,6 +85,20 @@ fails the job; no upload retry or test retry is added. Pull requests use the sam
 `labeled`-safe concurrency group as `ci.yml`, so docs/screenshot-only PRs skip the gate and superseded PR pushes cancel
 older in-flight runs without cancelling `labeled`, `schedule`, or `workflow_dispatch` runs.
 `ZIRMETO_POST_STATUS=0` means this job cannot manufacture the legacy status; its token has no statuses-write scope.
+
+## D-1599 measurement
+
+[PR #232's serial gate](https://github.com/codemyriad/cassini-ios/actions/runs/50234012010/job/154930540774)
+waited 52m56s for a runner and ran for 57m09s. The default UI step took 2,168 seconds, including
+1,565 seconds of phone cases and 533 seconds of iPad cases. The iOS 18.2 smoke UI step took 767 seconds,
+including 514 seconds on the phone and 215 on the iPad. About 12½ minutes of iPad cases could overlap the
+phone. Concurrent execution can slow either device, so these serial measurements cannot establish a speedup.
+
+To compare, alternate `ZIRMETO_UI_WORKERS=0` and `ZIRMETO_UI_WORKERS=paired` on the same scw32 checkout
+with a dedicated `ZIRMETO_SIM_PREFIX`, the usual host slot, `ZIRMETO_POST_STATUS=0`, `ZIRMETO_KEEP_SIMS=0`,
+`ZIRMETO_UI_IPAD=1` and `ZIRMETO_IOS18=smoke`. Run `scripts/test.sh simulator` each time. Keep both runtime
+logs before cleaning the dedicated clones. Compare test names, skips, failures, retries and elapsed time per
+device. Record lock waits separately and check the UI step for `+ iPad` or `then iPad` on each runtime.
 
 ## One-day comparison, then a separate decision
 

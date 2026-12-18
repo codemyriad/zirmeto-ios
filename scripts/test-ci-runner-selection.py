@@ -370,17 +370,27 @@ class CiRunnerSelectionTests(unittest.TestCase):
         block = re.search(r"Identify rented iOS runner\n        run: \|\n((?:          .*\n)+)", text).group(1)
         script = textwrap.dedent(block)
         with tempfile.TemporaryDirectory() as directory:
-            for runner in ["scw32-ios-1", "scw32-ios-2", "scw-m4-ios-1", "drmeyers", "scw32-mac-1", ""]:
+            probe = pathlib.Path(directory) / "sysctl"
+            probe.write_text('#!/bin/sh\n[ "$*" = "-n hw.memsize" ] && [ -n "$RAM" ] || exit 1\necho "$RAM"\n')
+            probe.chmod(0o755)
+            for runner, ram, paired in [
+                ("scw32-ios-1", "34359738368", True), ("scw32-ios-2", "34359738368", True),
+                ("scw32-ios-1", "17179869184", False), ("scw32-ios-2", "", False),
+                ("scw-m4-ios-1", "34359738368", False), ("drmeyers", "34359738368", False),
+                ("scw32-mac-1", "34359738368", False), ("", "", False),
+            ]:
                 target = pathlib.Path(directory) / "job-env"
                 target.unlink(missing_ok=True)
                 result = subprocess.run(["/bin/bash", "-e", "-c", script], capture_output=True, text=True,
-                                        env=dict(os.environ, RUNNER_NAME=runner, GITHUB_ENV=str(target),
+                                        env=dict(os.environ, PATH=directory + ":" + os.environ["PATH"], RAM=ram,
+                                                 RUNNER_NAME=runner, GITHUB_ENV=str(target),
                                                  RUNNER_TEMP=directory, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2"), timeout=30)
-                with self.subTest(runner=runner):
+                with self.subTest(runner=runner, ram=ram):
                     if runner in ("scw32-ios-1", "scw32-ios-2", "scw-m4-ios-1"):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(target.read_text(), f"ZIRMETO_SIM_PREFIX=ts-ci-ios-{runner}\n"
-                                         f"ZIRMETO_GATE_OWNER_FILE={directory}/zirmeto-simulator-123-2.pid\n")
+                                         f"ZIRMETO_GATE_OWNER_FILE={directory}/zirmeto-simulator-123-2.pid\n"
+                                         + ("ZIRMETO_UI_WORKERS=paired\n" if paired else ""))
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertFalse(target.exists())
