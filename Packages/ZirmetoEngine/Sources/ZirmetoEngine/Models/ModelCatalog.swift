@@ -29,8 +29,8 @@ public struct Artifact: Hashable, Sendable {
 ///
 /// The revision directory appears only by renaming a complete staging directory (`ModelRepository.installModel`), so
 /// its name is the pin and no marker file is needed: the model is ready when the directory has every artifact at its
-/// pinned size and a `NOTICE.txt`. Every byte was checked before the rename; `ModelVerifier` checks them again before
-/// the first use in each session.
+/// pinned size and a `NOTICE.txt`. The installer verifies every byte before the rename. `ModelVerifier` trusts
+/// this publication for pinned speech weights in the private model root.
 public struct ModelDescriptor: Hashable, Sendable {
     /// The directory under the model root that holds every model, as on the desktop.
     public static let modelsDirectory = "models"

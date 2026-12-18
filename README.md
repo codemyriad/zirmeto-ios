@@ -500,16 +500,20 @@ controls are iOS harness extras; ordinary launches and production timing are unc
 
 ### Native speech runtime
 
-Cohere Transcribe 2 Nano uses transcribe.cpp 0.6.0 with the alignment and CPU patches pinned in
+Cohere Transcribe 2 Nano uses transcribe.cpp 0.6.0 with the alignment, Metal and CPU patches pinned in
 [`Cohere/pins.json`](Cohere/pins.json). The CPU decoder shares one ggml thread pool across tokens in each
 decode. It detaches the pool before returning, including on cancellation. The simulator runs the CPU path.
 Devices still try Metal first, with the CPU path available for fallback. The selected backend remains part
 of each cache key. The CPU path uses a fused first convolution. The matrix kernel runs only when the
 device reports Arm dot-product support and the underlying ggml kernel handles a single row. Otherwise
-ggml keeps its existing implementation. The model weights and Metal shaders are unchanged.
+ggml keeps its existing implementation. The model weights are unchanged.
+
+The device build embeds every shader and initially compiles the 14 Metal libraries used by Nano,
+including the dense matrix variants. The first request for a missing function loads the remaining
+libraries and matrix variants under the pipeline lock. The simulator does not exercise Metal.
 
 Zirmeto Inference supplies the same decoder patch to Android and GNOME and the same Arm kernels to
-Android. To refresh both CPU patches and their pins from a sibling checkout, run
+Android. Both Apple apps use the same Metal patch. To refresh the shared patches and pins, run
 `python3 ../zirmeto-inference/tools/export_apple.py .` here. Add `--check` to compare without writing.
 
 To compare CPU builds on the same device, run
@@ -576,9 +580,13 @@ Separately, an artifact request chain may retry once through an independent sess
 connection before response headers arrive. That retry preserves the current redirect target, hop budget and Range/If-Range
 headers. Errors after headers do not trigger this retry; existing resume and partial-deletion rules still apply. Neither scope
 retries cancellation, HTTP/status, pin/digest or local storage failures, and neither adds a delay or retries indefinitely.
-About › Model notices shows that `NOTICE.txt` from an installed revision. Every request to the host, each redirect hop included, sends `User-Agent: CassiniTalk/<CFBundleShortVersionString> (iOS <version>; build <CFBundleVersion>)` (D54, `ModelUserAgent`), built once by the app and set by `URLSessionTransport`. Before the first load in each session every
-installed file is hashed again (`ModelVerifier`, D16 §4); a file that differs retires the revision, the job fails
-with "Model verification failed", and the next job downloads it again. Provenance names Ultra
+About › Model notices shows that `NOTICE.txt` from an installed revision. Every request to the host, each redirect hop included, sends `User-Agent: CassiniTalk/<CFBundleShortVersionString> (iOS <version>; build <CFBundleVersion>)` (D54, `ModelUserAgent`), built once by the app and set by `URLSessionTransport`.
+
+The installer checks the compressed and uncompressed files before publishing a revision.
+For Cohere Nano and Parakeet Ultra under the app’s private model root, `ModelVerifier` checks the
+revision path, regular files, pinned sizes and notice on every use. A same-size edit after
+installation can go undetected. Other models and custom roots keep their first-use SHA-256
+checks each session. Provenance names Ultra
 `parakeet-ultra-0.6b-int8-v2@<source_sha256>` (D16 §5, D86). The default is the improved #4179 INT8 encoder
 (`50c15b94…`): 465,446,146 compressed bytes and 671,608,018 installed bytes. The previous ID remains readable in
 provenance and stays on disk until v2 is installed and verified; only then is its install removed. The model cache key

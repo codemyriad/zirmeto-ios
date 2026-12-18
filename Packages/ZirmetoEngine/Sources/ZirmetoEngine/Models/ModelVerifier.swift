@@ -3,18 +3,17 @@ import os
 import Synchronization
 import ZirmetoNotebook
 
-/// The check of an installed model before its first use in each session (D16 §4: "before the first load in each app
-/// session, verify the installed files against their pinned uncompressed_sha256"), for every model of the catalog.
+/// The check of an installed model before use.
 ///
-/// - The first `verify` of a model in this process hashes every file of its revision against the pins. A model that
-///   passes is not hashed again until the process ends.
+/// - The private installer checks every byte before publishing a revision by rename. For the two pinned speech
+///   models we trust that publication across launches and check paths, file sizes and the notice on each use.
+///   A same-size edit after publication will go undetected.
+/// - Other models and external model roots retain their first-use SHA-256 check per process (D16 §4).
 /// - An install that just published the revision has hashed every file (`ArtifactFetcher`), so it counts as checked
 ///   (`markVerified`).
-/// - A file that differs retires the whole revision (renamed, then deleted, so no half of it is read as a model) and
+/// - A digest mismatch retires the whole revision (renamed, then deleted, so no half of it is read as a model) and
 ///   `verify` returns false: the model reads as not installed.
-/// - The check stops between blocks once `cancelled` is true, with `CancellationError`; it is not recorded, so the next
-///   use checks again. The caller runs it where the model will load (the inference thread) with its cancel flag, never
-///   on the Swift cooperative pool: Parakeet is 670 MB.
+/// - Hashing stops between blocks once `cancelled` is true. The caller runs it off the Swift cooperative pool.
 public final class ModelVerifier: Sendable {
     /// Hashes a file: its hex SHA-256, checking `cancelled` between blocks and passing the bytes read to `onBytes`.
     public typealias Digest = @Sendable (URL, _ cancelled: () -> Bool, _ onBytes: (Int64) -> Void) throws -> String
@@ -28,11 +27,17 @@ public final class ModelVerifier: Sendable {
     }
 
     private let checked = Mutex<Set<CheckedModel>>([])
+    private let appModelRoot: URL
     private let digest: Digest
 
-    public init(digest: @escaping Digest = { file, cancelled, onBytes in
+    public convenience init(digest: @escaping Digest = { file, cancelled, onBytes in
         try ArtifactFetcher.digest(file, onBytes: onBytes, cancelled: cancelled)
     }) {
+        self.init(appModelRoot: ModelCatalog.defaultRoot, digest: digest)
+    }
+
+    init(appModelRoot: URL, digest: @escaping Digest) {
+        self.appModelRoot = appModelRoot
         self.digest = digest
     }
 
@@ -48,6 +53,10 @@ public final class ModelVerifier: Sendable {
     /// Records that every file of `model` under `root` was just checked, as an install does.
     public func markVerified(_ model: ModelDescriptor, in root: URL) {
         guard model.ready(in: root) else { return }
+        recordCheck(model, in: root)
+    }
+
+    private func recordCheck(_ model: ModelDescriptor, in root: URL) {
         _ = checked.withLock { $0.insert(Self.key(model, root)) }
         retireReplacedParakeet(afterVerifying: model, in: root)
     }
@@ -60,14 +69,30 @@ public final class ModelVerifier: Sendable {
     /// Forgets the checks, as a new session would.
     public func reset() { checked.withLock { $0.removeAll() } }
 
-    /// True when `model` is installed under `root` and every file matches its pins, checked once a session; false when
-    /// it is not installed, or when a file differs (its revision is then retired). `onBytes` receives the bytes hashed
-    /// so far out of `model.artifactBytes`. Throws `CancellationError` when `cancelled` turns true, and a file that
-    /// cannot be read throws its error and retires nothing.
+    /// `ready` checks the regular files themselves. Also reject links in the private path to the revision before
+    /// trusting those file sizes, including after this session's first check.
+    private func hasPublishedPath(_ model: ModelDescriptor, in root: URL) -> Bool {
+        let revision = model.directory(in: root)
+        let paths = [root, root.appendingPathComponent(ModelDescriptor.modelsDirectory),
+                     revision.deletingLastPathComponent(), revision]
+        return paths.allSatisfy { url in
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+            return attributes?[.type] as? FileAttributeType == .typeDirectory
+        }
+    }
+
+    /// True when the revision passes its installation checks. `onBytes` reports cumulative bytes for checks
+    /// that hash files. A cancelled check throws `CancellationError` and retires nothing.
     public func verify(_ model: ModelDescriptor, in root: URL, onBytes: (Int64) -> Void = { _ in },
                        cancelled: () -> Bool = { false }) throws -> Bool {
+        let privateSpeech = root == appModelRoot && (model == ModelCatalog.cohereNano || model == ModelCatalog.parakeet)
+        if privateSpeech && !hasPublishedPath(model, in: root) { return false }
         guard model.ready(in: root) else { return false }
         if cancelled() { throw CancellationError() }
+        if privateSpeech {
+            recordCheck(model, in: root)
+            return true
+        }
         if isChecked(model, in: root) {
             // A failed best-effort retirement is tried again without hashing the new files again.
             retireReplacedParakeet(afterVerifying: model, in: root)
