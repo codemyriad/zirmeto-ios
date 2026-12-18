@@ -7,6 +7,8 @@ and every default-runtime phone/iPad UI test. Ordinary PRs run the iOS 18 smoke 
 `AccessibilityAuditTests` and `WideScreenTests`, including their iPad cases.
 Nightly, manual and `full-ci` PR runs include the full iOS 18 leg. Both legs reuse the same build.
 The local/manual `all` tier retains its existing coverage, automatic view-change mode and status restrictions.
+When explicitly run in paired mode it joins the package tests after building, before the first boot.
+A package failure stops there. Its ordinary iOS 18 smoke leg still runs on one phone.
 There are no signing, keychain, archive, TestFlight or App Store steps.
 
 ## Trust and source

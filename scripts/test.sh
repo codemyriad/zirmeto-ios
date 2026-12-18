@@ -1538,8 +1538,14 @@ case "$tier" in
     fast) tier_fast ;;
     app)  start_heavy; start_first_boot; build_for_testing; tier_app ;;
     ui)   start_heavy; start_first_boot; build_for_testing; tier_ui ;;
-    all)  start_heavy; start_first_boot; check_strings; start_fast_beside; build_for_testing; tier_app; tier_ui
-          wait_fast_beside; run_ios18_leg ;;
+    all)  start_heavy; start_first_boot; check_strings; start_fast_beside; build_for_testing
+          # A finished package worker still has a PID until reaped. In paired mode
+          # drain it before the first boot so admission can measure the host safely.
+          if [ "${ZIRMETO_UI_WORKERS:-}" = paired ]; then
+              wait_fast_beside
+              yield_heavy_lock_if_idle
+          fi
+          tier_app; tier_ui; wait_fast_beside; run_ios18_leg ;;
     simulator) start_heavy; start_first_boot; build_for_testing; yield_heavy_lock_if_idle; tier_app; tier_ui; run_ios18_leg ;;
     ios18) start_heavy; build_for_testing; run_ios18_leg ;;
     prebuilt) start_heavy; start_first_boot; use_built_products; tier_app; tier_ui ;;

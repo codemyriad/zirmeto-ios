@@ -1084,6 +1084,33 @@ class OwnershipTests(unittest.TestCase):
 class Ios18LegTests(unittest.TestCase):
     DEFAULT_CLONES = ("ts-wt-iphone-1", "ts-wt-iphone-2", "ts-wt-ipad-1")
 
+    def test_paired_all_drains_package_tests_before_admission_and_keeps_local_smoke(self):
+        h = Harness(self, WITH_18)
+        self.variant(h, function("free_mb"), 'free_mb() { echo 12000; }\n')
+        self.variant(h, function("cpu_idle"), 'cpu_idle() { echo 50; }\n')
+        h.git()
+        result = h.run("all", ZIRMETO_IOS18="smoke", ZIRMETO_UI_WORKERS="paired",
+                       ZIRMETO_ADMIT_MINUTES="1", ZIRMETO_POST_STATUS="1", STUB_SIM_SNAPSHOTS="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(any(c.startswith("swift | test") for c in h.calls()))
+        snapshots = [json.loads(line) for line in (h.stub / "simulator-snapshots").read_text().splitlines()]
+        self.assertEqual([s["booted"] for s in snapshots if s["action"] == "build"], [[]])
+        self.assertTrue(any(set(s["booted"]) == {"ts-wt-iphone-1", "ts-wt-ipad-1"}
+                            for s in snapshots if s["action"] == "test"))
+        self.assertIn("ts-wt-iphone18-1", h.names())
+        self.assertNotIn("ts-wt-ipad18-1", h.names())
+        self.assertEqual([state for state, _ in h.statuses()], ["pending", "success"])
+
+    def test_paired_all_package_failure_stops_before_boot(self):
+        h = Harness(self, WITH_18)
+        self.variant(h, function("swift_test"), 'swift_test() { echo failed > "$logs/swift-test.log"; return 7; }\n')
+        h.git()
+        result = h.run("all", ZIRMETO_IOS18="smoke", ZIRMETO_UI_WORKERS="paired", ZIRMETO_POST_STATUS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("swift test failed", result.stderr)
+        self.assertFalse(any("simctl | bootstatus |" in call for call in h.calls()))
+        self.assertEqual([state for state, _ in h.statuses()], ["pending", "failure"])
+
     def test_paired_gate_defers_boot_and_admits_each_runtime_independently(self):
         for mode, roomy in [("smoke", "18"), ("full", "")]:
             with self.subTest(mode=mode, roomy=roomy):
