@@ -41,7 +41,9 @@ fail the job rather than silently omitting coverage. A PR's check is head eviden
 
 The verified pool label is `self-hosted, macOS, ARM64, cm-mac-m4`. These runners are registered to this repository
 on the rented Macs. Keep this label off drmeyers. The workflow defaults to one phone followed by one iPad
-(`ZIRMETO_UI_WORKERS=0`). Only a `scw32-ios-*` service reporting 32 GiB of physical RAM selects `paired`.
+(`ZIRMETO_UI_WORKERS=0`). Only a `scw32-ios-*` service reporting 32 GiB of physical RAM sets
+`ZIRMETO_GATE_PAIR=1`. The simulator script on the checked-out head interprets that option as `paired`.
+Older PR heads ignore the option and receive the numeric zero their serial shard planner expects.
 Each runtime boots one phone after the build, runs the hosted tests, then checks whether the iPad can run
 alongside the phone. This requires at least 25% measured CPU idle and 6 GiB available with the phone already
 booted, enough for the 2 GiB iPad budget and 4 GiB reserve. A missing CPU sample, disabled admission or

@@ -86,6 +86,11 @@
 set -euo pipefail
 
 tier="${1:-all}"; [ $# -gt 0 ] && shift
+# The workflow always gives older PR heads a numeric worker count. Only a
+# compatible script can turn an admitted simulator run into a paired run.
+if [ "$tier" = simulator ] && [ "${ZIRMETO_GATE_PAIR:-0}" = 1 ] && [ "${ZIRMETO_UI_WORKERS:-}" = 0 ]; then
+    export ZIRMETO_UI_WORKERS=paired
+fi
 base_ref=""
 if [ "$tier" = changed ] && [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then base_ref="$1"; shift; fi
 extra=("$@")
@@ -1233,6 +1238,7 @@ tier_ui() {
     # beside it, it runs after the shards instead of beside them.
     local workers="${ZIRMETO_UI_WORKERS:-$(auto_workers "$( [ -n "$ipad_tests" ] && echo 2048 || echo 0)")}" ipad_after=0
     if [ "$workers" = paired ]; then workers=$paired_workers; fi
+    case "$workers" in ''|*[!0-9]*) die "invalid UI worker count: $workers" ;; esac
     if [ "$workers" -lt 1 ]; then
         workers=1
         if [ -n "$ipad_tests" ]; then ipad_after=1; echo "  serial UI: the iPad runs after the iPhone shard"; fi

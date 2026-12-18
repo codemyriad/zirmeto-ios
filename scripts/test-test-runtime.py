@@ -1119,7 +1119,7 @@ class Ios18LegTests(unittest.TestCase):
                              f'free_mb() {{ if [ "$runtime_tag" = "{roomy}" ]; then echo 14000; else echo 4096; fi; }}\n')
                 self.variant(h, function("cpu_idle"), 'cpu_idle() { echo 50; }\n')
                 (h.root / "scripts/ios18-smoke-tests.txt").write_text("AlphaTests/testOne\nAlphaTests/testIPadTwo\n")
-                result = h.run("simulator", ZIRMETO_IOS18=mode, ZIRMETO_UI_WORKERS="paired",
+                result = h.run("simulator", ZIRMETO_IOS18=mode, ZIRMETO_UI_WORKERS="0", ZIRMETO_GATE_PAIR="1",
                                ZIRMETO_ADMIT_MINUTES="1", STUB_SIM_SNAPSHOTS="1")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 snapshots = [json.loads(line) for line in (h.stub / "simulator-snapshots").read_text().splitlines()]

@@ -367,6 +367,9 @@ class CiRunnerSelectionTests(unittest.TestCase):
 
     def test_simulator_prefix_belongs_to_one_rented_runner_service(self):
         text = (WORKFLOWS / "simulator-gate.yml").read_text()
+        # A legacy PR script trusts the worker count as a number in awk.
+        self.assertEqual(re.findall(r"(?m)^\s*ZIRMETO_UI_WORKERS: (.*)$", text), ["'0'"])
+        self.assertNotIn("ZIRMETO_UI_WORKERS=", text)
         block = re.search(r"Identify rented iOS runner\n        run: \|\n((?:          .*\n)+)", text).group(1)
         script = textwrap.dedent(block)
         with tempfile.TemporaryDirectory() as directory:
@@ -390,7 +393,7 @@ class CiRunnerSelectionTests(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(target.read_text(), f"ZIRMETO_SIM_PREFIX=ts-ci-ios-{runner}\n"
                                          f"ZIRMETO_GATE_OWNER_FILE={directory}/zirmeto-simulator-123-2.pid\n"
-                                         + ("ZIRMETO_UI_WORKERS=paired\n" if paired else ""))
+                                         + ("ZIRMETO_GATE_PAIR=1\n" if paired else ""))
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertFalse(target.exists())
