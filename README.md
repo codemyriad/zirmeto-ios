@@ -504,7 +504,13 @@ Cohere Transcribe 2 Nano uses transcribe.cpp 0.6.0 with the alignment and CPU pa
 [`Cohere/pins.json`](Cohere/pins.json). The CPU decoder shares one ggml thread pool across tokens in each
 decode. It detaches the pool before returning, including on cancellation. The simulator runs the CPU path.
 Devices still try Metal first, with the CPU path available for fallback. The selected backend remains part
-of each cache key. The decoder patch is shared with Zirmeto Inference on Android and GNOME.
+of each cache key. The CPU path uses a fused first convolution. The matrix kernel runs only when the
+device reports Arm dot-product support and the underlying ggml kernel handles a single row. Otherwise
+ggml keeps its existing implementation. The model weights and Metal shaders are unchanged.
+
+Zirmeto Inference supplies the same decoder patch to Android and GNOME and the same Arm kernels to
+Android. To refresh both CPU patches and their pins from a sibling checkout, run
+`python3 ../zirmeto-inference/tools/export_apple.py .` here. Add `--check` to compare without writing.
 
 To compare CPU builds on the same device, run
 `CohereFinalGoldenTests/testItalianGoldenExactParityOnShippingBackend` with

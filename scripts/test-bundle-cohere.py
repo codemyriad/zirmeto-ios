@@ -23,7 +23,11 @@ class BundleCohereTests(unittest.TestCase):
     def test_pinned_alignment_and_cpu_patches_verify(self) -> None:
         patches = bundle_cohere.verified_patches()
         names = [pin["name"] for _, pin in patches]
-        self.assertEqual(names, ["transcribe-auto-cjk.patch", "transcribe-cpu-pool.patch"])
+        self.assertEqual(names, [
+            "transcribe-auto-cjk.patch",
+            "transcribe-cpu-pool.patch",
+            "transcribe-arm64.patch",
+        ])
         for path, pin in patches:
             self.assertTrue(path.is_file())
             self.assertEqual(path.stat().st_size, pin["bytes"])
