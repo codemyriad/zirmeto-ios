@@ -185,9 +185,37 @@ def bundle(cache, offline=False):
         shutil.rmtree(fixtures, ignore_errors=True)
 
 
+def bundle_vad_only(cache, offline=False, env=os.environ):
+    """D-1662 / D-1665: Whistle weights and Needle runtime are retired; retain only shared Silero VAD v6.3."""
+    app = Path(env["TARGET_BUILD_DIR"]) / env["WRAPPER_NAME"]
+    resources = app / "Whistle"
+    framework = app / "Frameworks/ZirmetoWhistleRuntime.framework"
+    shutil.rmtree(framework, ignore_errors=True)
+    for retired in ("whistle.cact", "manifest.json"):
+        retired_path = resources / retired
+        if retired_path.exists():
+            retired_path.unlink()
+    vad = fetch(cache, "silero-vad-6.3.onnx", offline)
+    resources.mkdir(exist_ok=True)
+    shutil.copyfile(vad, resources / "silero-vad-6.3.onnx")
+    verify(resources / "silero-vad-6.3.onnx", PINS["artifacts"]["silero-vad-6.3.onnx"])
+    fixtures = app / "WhistleTests"
+    if env.get("CONFIGURATION") == "Debug" or env.get("ZIRMETO_WHISTLE_LAB_FIXTURES") == "1":
+        fixtures.mkdir(exist_ok=True)
+        shutil.copyfile(fetch(cache, "jfk.wav", offline), fixtures / "jfk.wav")
+        verify(fixtures / "jfk.wav", PINS["artifacts"]["jfk.wav"])
+        shutil.copyfile(ROOT / "Whistle/jfk-golden.json", fixtures / "golden.json")
+    else:
+        shutil.rmtree(fixtures, ignore_errors=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--vad-only", action="store_true")
     args = parser.parse_args()
-    bundle(args.cache, args.offline)
+    if args.vad_only:
+        bundle_vad_only(args.cache, args.offline)
+    else:
+        bundle(args.cache, args.offline)

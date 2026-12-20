@@ -428,6 +428,77 @@ import ZirmetoNotebook
         #expect(background.activeCount == 1)
     }
 
+    @Test func failedParakeetDownloadPreservesFailureWhenCohereIsReady() async throws {
+        let cohere = RecognizerInstallTranscriber(recognizer: .cohereNano, status: .ready)
+        let parakeet = RecognizerInstallTranscriber(recognizer: .parakeet, status: .notDownloaded,
+                                                    error: TranscriptionError.failed(.download(.noConnection)))
+        let installs = ModelInstalls(transcriber: cohere, analyzer: ScriptedAnalyzer(status: .ready),
+                                     clock: FakeClock()) { "en-US" }
+        await installs.refresh()
+        #expect(installs.stored[.speech] == .ready)
+
+        installs.install([.speech], speechTranscriber: parakeet)
+        try await until { installs.installsEnded == 1 }
+
+        #expect(installs.failures[.speech] == .noConnection, "Ready Cohere must not wipe Parakeet failure on closing refresh")
+        #expect(installs.speechFailureRecognizer == .parakeet)
+        #expect(installs.download?.part == .speech)
+        #expect(installs.download?.failure == .noConnection)
+    }
+
+    @Test func backgroundExpirationRecordsSpeechFailureRecognizerForBothCohereAndParakeet() async throws {
+        // 1. Default Cohere install expires in background -> records .cohereNano
+        do {
+            let background = FakeBackgroundRunner()
+            let cohere = RecognizerInstallTranscriber(recognizer: .cohereNano, status: .notDownloaded, hold: true)
+            let installs = ModelInstalls(transcriber: cohere, analyzer: ScriptedAnalyzer(status: .ready),
+                                         clock: FakeClock(), background: background) { "en-US" }
+            await installs.refresh()
+            installs.install([.speech])
+            try await until { cohere.started }
+            background.expireAll()
+            #expect(installs.failures[.speech] == .stoppedBySystem)
+            #expect(installs.speechFailureRecognizer == .cohereNano)
+            #expect(installs.download?.failure == .stoppedBySystem)
+        }
+
+        // 2. Optional Parakeet override install expires in background -> records .parakeet
+        do {
+            let background = FakeBackgroundRunner()
+            let cohere = RecognizerInstallTranscriber(recognizer: .cohereNano, status: .ready)
+            let parakeet = RecognizerInstallTranscriber(recognizer: .parakeet, status: .notDownloaded, hold: true)
+            let installs = ModelInstalls(transcriber: cohere, analyzer: ScriptedAnalyzer(status: .ready),
+                                         clock: FakeClock(), background: background) { "en-US" }
+            await installs.refresh()
+            installs.install([.speech], speechTranscriber: parakeet)
+            try await until { parakeet.started }
+            background.expireAll()
+            #expect(installs.failures[.speech] == .stoppedBySystem)
+            #expect(installs.speechFailureRecognizer == .parakeet)
+            #expect(installs.download?.failure == .stoppedBySystem)
+            try await until { parakeet.cancels == 1 }
+        }
+
+        // 3. Default Cohere in-flight + optional Parakeet queued -> expiration attributes failure to in-flight Cohere
+        do {
+            let background = FakeBackgroundRunner()
+            let cohere = RecognizerInstallTranscriber(recognizer: .cohereNano, status: .notDownloaded, hold: true)
+            let parakeet = RecognizerInstallTranscriber(recognizer: .parakeet, status: .notDownloaded, hold: true)
+            let installs = ModelInstalls(transcriber: cohere, analyzer: ScriptedAnalyzer(status: .ready),
+                                         clock: FakeClock(), background: background) { "en-US" }
+            await installs.refresh()
+            installs.install([.speech])
+            try await until { cohere.started }
+            installs.install([.speech], speechTranscriber: parakeet)
+            background.expireAll()
+            #expect(installs.failures[.speech] == .stoppedBySystem)
+            #expect(installs.speechFailureRecognizer == .cohereNano, "In-flight default Cohere must not be misattributed to queued Parakeet")
+            #expect(installs.download?.failure == .stoppedBySystem)
+            #expect(!parakeet.started)
+            try await until { cohere.cancels == 1 }
+        }
+    }
+
     /// Cancel of Parakeet's download ends the standalone's wait on the shared install, as for the speaker models.
     @Test func cancelEndsTheWaitOnParakeetsSharedInstallAndIsNoFailure() async throws {
         let transcriber = SharedInstallTranscriber()
@@ -828,5 +899,41 @@ private enum Changes {
             Issue.record("The condition never held", sourceLocation: sourceLocation)
             throw CancellationError()
         }
+    }
+}
+
+private final class RecognizerInstallTranscriber: Transcribing, Sendable {
+    let recognizer: SpeechRecognizer
+    private let status: ModelPartStatus
+    private let error: (any Error)?
+    private let hold: Bool
+    private let state = Mutex(false)
+    private let held = HeldInstall()
+
+    init(recognizer: SpeechRecognizer, status: ModelPartStatus, error: (any Error)? = nil, hold: Bool = false) {
+        self.recognizer = recognizer
+        self.status = status
+        self.error = error
+        self.hold = hold
+    }
+
+    var started: Bool { state.withLock { $0 } }
+    var cancels: Int { held.cancels }
+
+    func assetStatus(locale: Locale) async -> ModelPartStatus { status }
+    func speechLanguages() async -> [SpeechLanguage] { [] }
+    func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {
+        let start: @Sendable () -> Void = { self.state.withLock { $0 = true } }
+        if hold {
+            try await held.wait(started: start)
+            return
+        }
+        start()
+        Changes.signal()
+        if let error { throw error }
+    }
+    func transcribe(_ request: TranscriptionRequest,
+                    events: @escaping @Sendable (TranscriptionEvent) -> Void) async throws -> TranscriptionResult {
+        throw TranscriptionError.failed(.model)
     }
 }

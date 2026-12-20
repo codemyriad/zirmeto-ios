@@ -21,7 +21,7 @@ Zirmeto connects to the internet only to download models. It sends no audio, tra
 
 Zirmeto downloads no model before you agree. The "Transcribe on this device" screen lists the models it needs and the size of each download from the model host; on iOS 26 and later, Apple's speech models are listed without a size. The first download starts only when you tap "Download and transcribe", "Download and identify speakers" or "Download". If you tap "Not now — keep the audio", Zirmeto downloads nothing.
 
-- Speech recognition (Parakeet Ultra and its speech detector, Silero VAD): `dist.gocassini.com`, Zirmeto's model host. Zirmeto includes the Whistle speech model, which needs no download. On iOS 26 and later, on a device where neither Whistle nor a downloaded Parakeet Ultra can be used, Zirmeto uses Apple's on-device speech models instead: iOS downloads them from Apple and keeps them, and Zirmeto asks iOS to install the model for the speech language you choose.
+- Speech recognition (Cohere Transcribe 2 Nano Q4_K_M by default and optional Parakeet Ultra): `dist.gocassini.com`, Zirmeto's model host. Their shared speech detector (Silero VAD) ships with the app. Speech model weights are never bundled in the app download; they are downloaded once after you agree and kept in protected Application Support storage excluded from backups, so app updates reuse verified models without re-downloading. On iOS 26 and later, on a device where downloaded speech models cannot run, Zirmeto uses Apple's on-device speech models instead: iOS downloads them from Apple and keeps them, and Zirmeto asks iOS to install the model for the speech language you choose.
 - Telling speakers apart (NVIDIA Nemotron-3-Diarization): `dist.gocassini.com`
 - Recognising saved voices (3D-Speaker CAM++): `dist.gocassini.com`
 
@@ -37,7 +37,7 @@ A host receives the IP address of your device, the name of the file, and Zirmeto
 
 Before Zirmeto uses a downloaded model for the first time after it starts, it checks the SHA-256 hash of every file again. A model that fails this check is deleted and has to be downloaded again.
 
-Zirmeto includes the Whistle speech model and its engine in the app. Whistle runs on this device and downloads nothing. Internal test builds also keep memory diagnostics, which contain only memory, thermal and outcome numbers, with no audio, transcript text or recording identifiers.
+Internal test builds also keep memory diagnostics, which contain only memory, thermal and outcome numbers, with no audio, transcript text or recording identifiers.
 
 ## Permissions
 

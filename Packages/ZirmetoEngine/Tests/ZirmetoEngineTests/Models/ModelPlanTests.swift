@@ -17,27 +17,27 @@ import ZirmetoNotebook
     @Test func aFreshInstallNeedsAbout1234MiBAndShows538() {
         let plan = ModelPlan.of { _ in false }
         #expect(plan.parts == [.speech, .speakers, .voices])
-        #expect(plan.missing.map(\.mebibytes) == [450, 62, 26])
-        #expect(plan.totalMebibytes == 538)
+        #expect(plan.missing.map(\.mebibytes) == [290, 62, 26])
+        #expect(plan.totalMebibytes == 378)
         // The rounded parts add up on screen; the rounded sum of the bytes would say 530.
-        #expect(ModelCatalog.mebibytes(plan.totalBytes) == 530)
-        #expect(plan.totalBytes == 559_414_629)
-        let speech = ModelCatalog.parakeetArtifacts.reduce(0) { $0 + installed($1) } + installed(ModelCatalog.sileroVad)
+        #expect(ModelCatalog.mebibytes(plan.totalBytes) == 370)
+        #expect(plan.totalBytes == 391_422_167)
+        let speech = installed(ModelCatalog.cohereNanoModel) + installed(ModelCatalog.sileroVad)
         let speakers = installed(ModelCatalog.diarizationModel)
         let voices = installed(ModelCatalog.voiceprintModel)
         // Every installed file, plus the one download being decompressed at a time: at most the speech encoder's.
-        let encoder = ModelCatalog.parakeetArtifacts.first { $0.name == "encoder.int8.onnx" }?.download?.size ?? 0
+        let encoder = ModelCatalog.cohereNanoModel.download?.size ?? 0
         #expect(plan.requiredFreeBytes == speech + speakers + voices + encoder + ArtifactFetcher.slackBytes)
-        #expect(plan.requiredFreeBytes == 1_293_774_924)
-        #expect((Double(plan.requiredFreeBytes) / mib).rounded() == 1234)
-        #expect(plan.requiredFreeMebibytes == 1230)
+        #expect(plan.requiredFreeBytes == 801_504_847)
+        #expect((Double(plan.requiredFreeBytes) / mib).rounded() == 764)
+        #expect(plan.requiredFreeMebibytes == 760)
     }
 
     // ports: ModelPlanTest#theDownloadBytesOfEachPartAreWhatTheNetworkCarries
     @Test func theDownloadBytesOfEachPartAreWhatTheNetworkCarries() {
         let plan = ModelPlan.of { _ in false }
         #expect(plan.downloadBytes == [
-            .speech: ModelCatalog.parakeetBytes + (ModelCatalog.sileroVad.download?.size ?? 0),
+            .speech: ModelCatalog.cohereNanoBytes + (ModelCatalog.sileroVad.download?.size ?? 0),
             .speakers: ModelCatalog.diarizationModel.download?.size ?? 0,
             .voices: ModelCatalog.voiceprintModel.download?.size ?? 0,
         ])
@@ -46,7 +46,7 @@ import ZirmetoNotebook
 
     // ports: ModelPlanTest#aReadySpeechPartLeavesOnlyTheSpeakerParts
     @Test func aReadySpeechPartLeavesOnlyTheSpeakerParts() {
-        let plan = ModelPlan.of { $0 == ModelCatalog.parakeet }
+        let plan = ModelPlan.of { $0 == ModelCatalog.cohereNano }
         #expect(plan.parts == [.speakers, .voices])
         #expect(plan.totalMebibytes == 88)
         let largest = ModelCatalog.diarizationModel.download?.size ?? 0
@@ -66,8 +66,8 @@ import ZirmetoNotebook
     // ports: ModelPlanTest#aMissingPartBringsOnlyItsModelsThatAreNotReady
     @Test func aMissingPartBringsOnlyItsModelsThatAreNotReady() {
         let plan = ModelPlan.of { $0 == ModelCatalog.vad }
-        #expect(plan.missing.first { $0.part == .speech }?.models == [ModelCatalog.parakeet])
-        #expect(plan.missing.first?.mebibytes == 440)
+        #expect(plan.missing.first { $0.part == .speech }?.models == [ModelCatalog.cohereNano])
+        #expect(plan.missing.first?.mebibytes == 280)
     }
 
     // ports: ModelPlanTest#onlyTheVoiceModelMissing
@@ -83,7 +83,7 @@ import ZirmetoNotebook
         let folder = TemporaryFolder()
         defer { folder.remove() }
         #expect(ModelPlan.of(root: folder.root).parts == ModelPart.allCases)
-        install(ModelCatalog.parakeet, in: folder.root)
+        install(ModelCatalog.cohereNano, in: folder.root)
         install(ModelCatalog.diarization, in: folder.root)
         #expect(ModelPlan.of(root: folder.root).parts == [.voices])
         install(ModelCatalog.voiceprint, in: folder.root)
@@ -111,8 +111,8 @@ import ZirmetoNotebook
 
     // ports: ModelPlanTest#eachPartIsLedByTheModelThatMakesItReady
     @Test func eachPartIsLedByTheModelThatMakesItReady() {
-        #expect(ModelPart.speech.primary == ModelCatalog.parakeet)
-        #expect(ModelPart.speech.models == [ModelCatalog.parakeet, ModelCatalog.vad])
+        #expect(ModelPart.speech.primary == ModelCatalog.cohereNano)
+        #expect(ModelPart.speech.models == [ModelCatalog.cohereNano, ModelCatalog.vad])
         #expect(ModelPart.speakers.models == [ModelCatalog.diarization])
         #expect(ModelPart.voices.models == [ModelCatalog.voiceprint])
     }

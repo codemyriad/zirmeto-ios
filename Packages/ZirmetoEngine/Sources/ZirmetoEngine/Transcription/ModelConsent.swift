@@ -20,14 +20,15 @@ public struct ModelConsent: Sendable {
     /// speaker models for speakers only.
     @MainActor public static func recorded(settings: SettingsStore, speech: any Transcribing,
                                            speakers: any SpeakerAnalyzing,
-                                           parakeetReady: @escaping @Sendable () -> Bool) -> ModelConsent {
+                                           parakeetReady: @escaping @Sendable () -> Bool,
+                                           cohereReady: @escaping @Sendable () -> Bool = { false }) -> ModelConsent {
         ModelConsent(unavailability: { kind, language in
             guard kind != .speakersOnly else { return nil }
             return await speech.unavailability(locale: Locale(identifier: language))
         }) { kind, language in
             switch kind {
             case .transcribe, .transcribeAgain:
-                if settings.modelsConsentAt != nil || parakeetReady() { return true }
+                if settings.modelsConsentAt != nil || cohereReady() || parakeetReady() { return true }
                 guard speech.recognizer == .appleSpeech || speech.recognizer == .whistle else { return false }
                 let status = await speech.assetStatus(locale: Locale(identifier: language))
                 return status == .ready

@@ -220,7 +220,7 @@ import ZirmetoNotebook
     @Test func twoStepModelRemovalKeepsFilesOnFirstTapAndCancelAndDeletesOnlyOnConfirm() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("zirmeto-d117-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let parakeetDir = ModelCatalog.parakeet.directory(in: root)
+        let parakeetDir = ModelCatalog.cohereNano.directory(in: root)
         try FileManager.default.createDirectory(at: parakeetDir, withIntermediateDirectories: true)
         try Data("notice".utf8).write(to: parakeetDir.appendingPathComponent(ModelDescriptor.noticeFile))
 
@@ -293,7 +293,7 @@ import ZirmetoNotebook
     @Test func confirmRemoveModelWithCapturedPromptSucceedsAfterSwiftUIAlertDismissal() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("zirmeto-d117-alert-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let parakeetDir = ModelCatalog.parakeet.directory(in: root)
+        let parakeetDir = ModelCatalog.cohereNano.directory(in: root)
         try FileManager.default.createDirectory(at: parakeetDir, withIntermediateDirectories: true)
         try Data("notice".utf8).write(to: parakeetDir.appendingPathComponent(ModelDescriptor.noticeFile))
 

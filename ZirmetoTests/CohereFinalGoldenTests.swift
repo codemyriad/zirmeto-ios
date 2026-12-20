@@ -69,7 +69,7 @@ final class CohereFinalGoldenTests: XCTestCase {
         XCTAssertTrue(fellBackToWhistle)
         XCTAssertFalse(FileManager.default.fileExists(atPath: modelDir.path))
         XCTAssertEqual(store.cohereInstallation, .missing)
-        XCTAssertEqual(store.displayRecognizer, .whistle)
+        XCTAssertEqual(store.displayRecognizer, .cohereNano, "Whistle is retired; Cohere remains the downloadable speech target")
     }
 
     @MainActor
@@ -118,7 +118,7 @@ final class CohereFinalGoldenTests: XCTestCase {
         XCTAssertTrue(fellBack)
         XCTAssertFalse(FileManager.default.fileExists(atPath: modelDir.path))
         XCTAssertEqual(store.cohereInstallation, .missing)
-        XCTAssertEqual(store.displayRecognizer, .whistle)
+        XCTAssertEqual(store.displayRecognizer, .cohereNano, "Whistle is retired; Cohere remains the downloadable speech target")
         XCTAssertFalse(test.graph.settingsPorts.canRemoveCohereNano)
     }
 

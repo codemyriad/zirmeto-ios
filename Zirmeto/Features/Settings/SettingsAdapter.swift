@@ -16,14 +16,12 @@ import ZirmetoNotebook
     @ObservationIgnored let platform: PlatformFacts
     @ObservationIgnored private let modelsRoot: URL
     @ObservationIgnored private let verifier: ModelVerifier
-    @ObservationIgnored private let removePart: @Sendable (ModelPart, URL, ModelVerifier) async throws -> Void
+    @ObservationIgnored private let removePart: (@Sendable (ModelPart, URL, ModelVerifier) async throws -> Void)?
 
     init(settings: SettingsStore, library: LibraryStore, voices: VoicesStore, processing: ProcessingStore,
          notices: NoticeCenter, transcriber: any Transcribing, platform: PlatformFacts,
          modelsRoot: URL = ModelCatalog.defaultRoot, verifier: ModelVerifier = .shared,
-         removePart: @escaping @Sendable (ModelPart, URL, ModelVerifier) async throws -> Void = {
-             try await ModelRepository.removePart($0, in: $1, verifier: $2)
-         },
+         removePart: (@Sendable (ModelPart, URL, ModelVerifier) async throws -> Void)? = nil,
          defaults: UserDefaults = .standard) {
         self.settings = settings; self.library = library; self.voicesStore = voices; self.processing = processing
         self.notices = notices; self.transcriber = transcriber; self.platform = platform
@@ -66,7 +64,14 @@ import ZirmetoNotebook
 
     func speechLanguages() async -> [SpeechLanguage] { await transcriber.speechLanguages() }
 
-    var recognizer: SpeechRecognizer { speechModels?.parakeetCapable == true ? .parakeet : transcriber.recognizer }
+    var recognizer: SpeechRecognizer {
+        if let speechModels {
+            if speechModels.displayRecognizer == .parakeet { return .parakeet }
+            if speechModels.cohereCapable { return .cohereNano }
+            if speechModels.parakeetCapable { return .parakeet }
+        }
+        return transcriber.recognizer
+    }
 
     var voices: Int { voicesStore.savedVoices.count }
     var trash: Int { library.notes.count { $0.trashedAt != nil } }
@@ -98,6 +103,9 @@ import ZirmetoNotebook
         return try await processing.withIdleModelExclusion {
             guard store.cohereCapable && store.cohereInstallation == .verified else { return false }
             let fellBackToWhistle = try await store.removeCohereNano(verifier: verifier)
+            if store.installation != .verified {
+                settings.modelsConsentAt = nil
+            }
             await processing.models.refresh()
             return fellBackToWhistle
         } ?? false
@@ -107,7 +115,7 @@ import ZirmetoNotebook
         switch part {
         case .speech:
             if let speechModels {
-                return speechModels.parakeetCapable && speechModels.installation == .verified && modelStatuses[.speech] == .ready
+                return speechModels.parakeetCapable && speechModels.installation == .verified
             }
             return recognizer == .parakeet && modelStatuses[.speech] == .ready
         case .speakers:
@@ -126,18 +134,25 @@ import ZirmetoNotebook
             case .speech:
                 let fellBackToWhistle: Bool
                 if let speechModels {
-                    fellBackToWhistle = try await speechModels.removeParakeet(verifier: verifier) { root, verifier in
-                        try await removePart(.speech, root, verifier)
+                    if let removePart {
+                        fellBackToWhistle = try await speechModels.removeParakeet(verifier: verifier) { root, verifier in
+                            try await removePart(.speech, root, verifier)
+                        }
+                    } else {
+                        fellBackToWhistle = try await speechModels.removeParakeet(verifier: verifier)
                     }
-                } else {
+                } else if let removePart {
                     try await removePart(.speech, modelsRoot, verifier)
+                    fellBackToWhistle = false
+                } else {
+                    try await ModelRepository.removeParakeet(in: modelsRoot, verifier: verifier)
                     fellBackToWhistle = false
                 }
                 settings.modelsConsentAt = nil
                 await processing.models.refresh()
                 return fellBackToWhistle
             case .speakers:
-                try await removePart(.speakers, modelsRoot, verifier)
+                if let removePart { try await removePart(.speakers, modelsRoot, verifier) } else { try await ModelRepository.removePart(.speakers, in: modelsRoot, verifier: verifier) }
                 settings.speakerModelsConsentAt = nil
                 await processing.models.refresh()
                 return false

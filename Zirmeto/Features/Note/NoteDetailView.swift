@@ -123,7 +123,8 @@ struct NoteDetailView: View {
     }
 
     private func shouldAskVoices(speakerCount: Int?) -> Bool {
-        guard !settings.voiceSetupAnswered else { return false }
+        // No separate recognition opt-in once the unified three-model setup is consented (D-1662 / D-1665).
+        guard !settings.voiceSetupAnswered, !settings.speakerDownloadsAllowed else { return false }
         return VoicesQuestion.shouldAsk(answered: settings.voiceSetupAnswered, speakerCount: speakerCount,
             visible: visible && scenePhase == .active && router.path.last?.noteID == noteID,
             writable: !voices.isReadOnly, overlayReady: overlayReady,

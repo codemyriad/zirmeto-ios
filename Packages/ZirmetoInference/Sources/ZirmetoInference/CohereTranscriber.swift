@@ -227,14 +227,28 @@ public enum CohereFinalPipeline {
 /// pause/resume survival, and labels emitted text offline with hash-pinned `lid.176.ftz`.
 public struct CohereTranscriber: Transcribing {
     public struct Models: Sendable {
+        public typealias Install = @Sendable (Set<ModelPart>, @escaping @Sendable (DownloadProgress) -> Void) async throws
+            -> InstallOutcome
         public var root: URL
+        public var online: @Sendable () -> Bool
+        public var install: Install?
         public var verifier: ModelVerifier
         public var bundle: Bundle
 
-        public init(root: URL, verifier: ModelVerifier = .shared, bundle: Bundle = .main) {
+        public init(root: URL, online: @escaping @Sendable () -> Bool = { false }, install: Install? = nil,
+                    verifier: ModelVerifier = .shared, bundle: Bundle = .main) {
             self.root = root
+            self.online = online
+            self.install = install
             self.verifier = verifier
             self.bundle = bundle
+        }
+
+        public init(installer: PinnedModelInstaller, root: URL, online: @escaping @Sendable () -> Bool,
+                    verifier: ModelVerifier = .shared, bundle: Bundle = .main) {
+            self.init(root: root, online: online,
+                      install: { try await installer.install($0, speech: ModelCatalog.cohereNano, onProgress: $1) },
+                      verifier: verifier, bundle: bundle)
         }
 
         var speechReady: Bool { ModelCatalog.cohereNano.ready(in: root) }
@@ -402,12 +416,19 @@ public struct CohereTranscriber: Transcribing {
 
     public func runLanguage(requested: String) async -> String? { nil }
 
-    public func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {}
+    public func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {
+        guard !models.speechReady, models.install != nil else { return }
+        try await install(progress)
+    }
 
-    public var assetInstallBytes: Int64 { CohereNanoInstall.requiredFreeBytes(root: models.root) }
+    public var assetInstallBytes: Int64 {
+        let missing = ModelPlan.of(root: models.root, speech: ModelCatalog.cohereNano).missing.filter { $0.part == .speech }
+        return ModelPlan(missing.isEmpty ? [ModelPlan.Item(.speech, [ModelCatalog.cohereNano, ModelCatalog.vad])] : missing).requiredFreeBytes
+    }
 
     public func transcribe(_ request: TranscriptionRequest,
                            events: @escaping @Sendable (TranscriptionEvent) -> Void) async throws -> TranscriptionResult {
+        try await prepareModels(allowDownload: request.allowDownload, events: events)
         try Task.checkCancellation()
         let files = CohereFiles(root: models.root)
         guard models.speechReady, files.present() else { throw TranscriptionError.failed(.model) }
@@ -442,6 +463,38 @@ public struct CohereTranscriber: Transcribing {
 }
 
 extension CohereTranscriber {
+    private func prepareModels(allowDownload: Bool,
+                               events: @escaping @Sendable (TranscriptionEvent) -> Void) async throws {
+        let speechReady = models.speechReady
+        let parts = ParakeetModels.request(speechReady: speechReady, detectorReady: models.detectorReady,
+                                           online: models.online())
+        guard !parts.isEmpty else { return }
+        if speechReady {
+            guard models.install != nil else { return }
+            do { try await install { events(.preparingModel($0)) } } catch is CancellationError {
+                throw CancellationError()
+            } catch {}
+            return
+        }
+        guard allowDownload else { throw TranscriptionError.needsConsent }
+        guard models.install != nil else { throw TranscriptionError.failed(.model) }
+        events(.preparingModel(.downloading(nil)))
+        try await install { events(.preparingModel($0)) }
+    }
+
+    private func install(_ report: @escaping @Sendable (InstallProgress) -> Void) async throws {
+        guard let install = models.install else { return }
+        let outcome = try await install([.speech]) { progress in
+            if progress.verifying { return report(.checking) }
+            report(.downloading(progress.totalBytes > 0 ? Double(progress.doneBytes) / Double(progress.totalBytes) : nil))
+        }
+        switch outcome {
+        case .installed: return
+        case .failed(_, let error, _): throw TranscriptionError.failed(.download(error))
+        case .needsConsent: throw TranscriptionError.needsConsent
+        }
+    }
+
     struct Run: Sendable {
         let files: CohereFiles
         let detectorURL: URL?

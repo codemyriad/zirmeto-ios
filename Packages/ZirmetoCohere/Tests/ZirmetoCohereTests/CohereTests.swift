@@ -92,15 +92,15 @@ import ZirmetoNotebook
             cohereLinked: true,
             cohereInstallation: .verified
         )
-        // Automatic prefers Parakeet Ultra; Cohere Nano never auto-promotes.
-        #expect(verifiedBoth.selected(preference: .automatic) == .parakeet)
-        #expect(verifiedBoth.selected(preference: .whistle) == .whistle)
+        // Automatic prefers Cohere Transcribe 2 Nano; Whistle is retired; explicit Parakeet is preserved.
+        #expect(verifiedBoth.selected(preference: .automatic) == .cohereNano)
+        #expect(verifiedBoth.selected(preference: .whistle) == .cohereNano)
         #expect(verifiedBoth.selected(preference: .parakeet) == .parakeet)
         #expect(verifiedBoth.selected(preference: .cohereNano) == .cohereNano)
 
-        // When only Cohere is verified (Parakeet missing), automatic STILL uses Whistle, never Cohere.
+        // When only Cohere is verified (Parakeet missing), automatic uses Cohere.
         let onlyCohereVerified = SpeechModelPolicy(
-            whistleAvailable: true,
+            whistleAvailable: false,
             parakeetLinked: true,
             physicalMemory: 4 << 30,
             availableMemory: 2 << 30,
@@ -110,7 +110,7 @@ import ZirmetoNotebook
             cohereLinked: true,
             cohereInstallation: .verified
         )
-        #expect(onlyCohereVerified.selected(preference: .automatic) == .whistle)
+        #expect(onlyCohereVerified.selected(preference: .automatic) == .cohereNano)
         #expect(onlyCohereVerified.selected(preference: .cohereNano) == .cohereNano)
 
         // When Cohere is chosen but missing or not runnable, falls back to Parakeet/Whistle without downloading.
@@ -141,7 +141,7 @@ import ZirmetoNotebook
         #expect(download.size == 297_453_684)
         #expect(download.sha256 == "6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7")
         #expect(download.url == "https://dist.gocassini.com/models/files/6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7/cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst")
-        #expect(!ModelCatalog.consented.contains(cohere))
+        #expect(ModelCatalog.consented.contains(cohere))
         #expect(ModelCatalog.all.contains(cohere))
         let run = TranscriptProvenance.cohereNanoRun(
             model: ModelCatalog.cohereNanoProvenanceModel,

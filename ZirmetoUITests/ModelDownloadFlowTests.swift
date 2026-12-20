@@ -30,7 +30,7 @@ final class ModelDownloadFlowTests: XCTestCase {
         let app = launchWithoutModels(parakeet: !DeviceUnderTest.appleSpeech)
         transcribeTheWalk(app)
         XCTAssertTrue(app.buttons["Download and transcribe"].exists)
-        XCTAssertTrue(part(app, "Telling speakers apart").label.hasSuffix("62 MB"))
+        XCTAssertTrue(part(app, "Telling speakers apart").label.hasSuffix("65 MB"))
         let language = app.staticTexts["speechLanguageLine"]
         if DeviceUnderTest.appleSpeech {
             XCTAssertTrue(app.staticTexts["Speech recognition"].exists, "iOS does not tell the size of Apple's assets")
@@ -44,8 +44,8 @@ final class ModelDownloadFlowTests: XCTestCase {
             XCTAssertTrue(!name.isEmpty && !name.contains("-") && !name.contains("_"),
                           "the language's name, as Settings shows it, not its code: \(name)")
         } else {
-            XCTAssertEqual(part(app, "Speech recognition").label, "Speech recognition, 444 MB")
-            XCTAssertTrue(text(app, containing: "one-time download of 532\u{00A0}MB.").exists)
+            XCTAssertEqual(part(app, "Speech recognition").label, "Speech recognition, 466 MB")
+            XCTAssertTrue(text(app, containing: "one-time download of 558\u{00A0}MB.").exists)
             XCTAssertFalse(language.exists, "Parakeet hears the language")
         }
 
@@ -69,11 +69,11 @@ final class ModelDownloadFlowTests: XCTestCase {
     @MainActor func testAParakeetDeviceShowsEachPartsDownloadAndTheTotal() {
         let app = launchWithoutModels(parakeet: true)
         transcribeTheWalk(app)
-        XCTAssertEqual(part(app, "Speech recognition").label, "Speech recognition, 444 MB")
-        XCTAssertEqual(part(app, "Telling speakers apart").label, "Telling speakers apart, 62 MB")
-        XCTAssertEqual(part(app, "Recognising saved voices").label, "Recognising saved voices, 26 MB")
+        XCTAssertEqual(part(app, "Speech recognition").label, "Speech recognition, 466 MB")
+        XCTAssertEqual(part(app, "Telling speakers apart").label, "Telling speakers apart, 65 MB")
+        XCTAssertEqual(part(app, "Recognising saved voices").label, "Recognising saved voices, 28 MB")
         // The figure keeps its unit on its line: a no-break space.
-        XCTAssertTrue(text(app, containing: "Zirmeto needs a one-time download of 532\u{00A0}MB.").exists)
+        XCTAssertTrue(text(app, containing: "Zirmeto needs a one-time download of 558\u{00A0}MB.").exists)
         let sources = app.buttons["modelDownloadSources"]
         XCTAssertTrue(sources.exists)
         XCTAssertTrue(sources.label.contains("Needs about 1.2 GB free to install. Each file is checked before it’s used."), sources.label)

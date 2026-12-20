@@ -31,9 +31,16 @@ extension TranscriptionCoordinator {
         await adoptsSelectedRecognizer(existing, selected: parts.selectedRecognizer)
     }
     func adoptsSelectedRecognizer(_ existing: Job?, selected: String?) async -> Bool {
-        guard let existing, existing.state == .failed, existing.kind != .speakersOnly,
+        guard let existing, existing.kind != .speakersOnly,
               let selected, SpeechRecognizer(rawValue: selected) != nil,
-              existing.recognizer != selected,
+              existing.recognizer != selected else { return false }
+        // Retired recognizer jobs (Whistle) always adopt the active selected recognizer regardless of state or fallbackFailure.
+        if let existingRecognizer = existing.recognizer,
+           parts.retiredRecognizers.contains(existingRecognizer),
+           !parts.retiredRecognizers.contains(selected) {
+            return true
+        }
+        guard existing.state == .failed,
               existing.recognizer.map({ SpeechRecognizer(rawValue: $0) != nil }) ?? true else { return false }
         return await parts.checkpoints.status(of: existing.noteID) == .missing
     }
@@ -73,6 +80,9 @@ extension TranscriptionCoordinator {
             recognizer: selected, replacingFailedRecognizer: adopts) }) != nil else {
             return .queued(changed: false)
         }
+        if adopts, let prev = existing?.recognizer, parts.retiredRecognizers.contains(prev) {
+            try? await parts.checkpoints.discardCheckpointOnly(noteID)
+        }
         trashed.remove(noteID)
         await beginTranscription(noteID, kind: kind, replacing: existing)
         await mirror(noteID)
@@ -93,7 +103,10 @@ extension TranscriptionCoordinator {
         case .queued:
             await write { try await $0.transition(noteID, now: now) { $0.state = .needsConsent } }
         default:
-            await write { try await $0.enqueue(noteID, kind: kind, language: language, now: now, waitingForConsent: true, recognizer: selected, replacingFailedRecognizer: adopts) }
+            if await write({ try await $0.enqueue(noteID, kind: kind, language: language, now: now, waitingForConsent: true, recognizer: selected, replacingFailedRecognizer: adopts) }) != nil,
+               adopts, let prev = existing?.recognizer, parts.retiredRecognizers.contains(prev) {
+                try? await parts.checkpoints.discardCheckpointOnly(noteID)
+            }
             await beginTranscription(noteID, kind: kind, replacing: existing)
         }
         await mirror(noteID)

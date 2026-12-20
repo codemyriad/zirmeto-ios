@@ -226,7 +226,8 @@ import ZirmetoEngineTesting
                 // written the files, never pre-authorize missing files or a failed/skipped part.
                 if case .installed(let skipped, let failed) = outcome {
                     for part in parts where !skipped.contains(part) && failed[part] == nil {
-                        for model in part.models { verification.markVerified(model, in: root) }
+                        let models = part == .speech ? [ModelCatalog.parakeet, ModelCatalog.vad] : part.models
+                        for model in models { verification.markVerified(model, in: root) }
                     }
                 }
                 return outcome

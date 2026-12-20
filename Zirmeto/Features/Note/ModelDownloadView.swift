@@ -85,6 +85,7 @@ private struct ModelDownloadContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 30
+    @State private var breakdownExpanded = true
     private var pad: Bool { sizeClass == .regular }
 
     var body: some View {
@@ -95,26 +96,42 @@ private struct ModelDownloadContent: View {
                         .font(.system(size: titleSize, weight: .bold)).foregroundStyle(Color.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader).accessibilityIdentifier("modelDownloadTitle")
-                    intro(total: plan.totalDownloadBytes).font(.body).foregroundStyle(Color.muted)
-                    VStack(spacing: 0) {
-                        ForEach(Array(plan.displayParts.enumerated()), id: \.element) { index, part in
-                            if index > 0 { Divider().padding(.leading, 16) }
-                            let layout = typeSize.isAccessibilitySize
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                : AnyLayout(HStackLayout(spacing: 12))
-                            layout {
-                                Text(part.label).font(.body).foregroundStyle(Color.ink)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                if let bytes = plan.displayBytes[part] {
-                                    Text(SizeCopy.text(bytes, locale: locale))
-                                        .font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
+                    intro(total: plan.totalTransferSize).font(.body).foregroundStyle(Color.muted)
+                    DisclosureGroup(isExpanded: $breakdownExpanded) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(plan.displayParts.enumerated()), id: \.element) { index, part in
+                                if index > 0 { Divider().padding(.leading, 16) }
+                                let layout = typeSize.isAccessibilitySize
+                                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                    : AnyLayout(HStackLayout(spacing: 12))
+                                layout {
+                                    Text(part.label).font(.body).foregroundStyle(Color.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if let bytes = plan.displayBytes[part] {
+                                        Text(SizeCopy.transfer(.init(bytes: bytes), locale: locale))
+                                            .font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
+                                    }
                                 }
+                                .padding(.horizontal, 16).padding(.vertical, 14)
+                                .accessibilityElement(children: .combine)
                             }
-                            .padding(.horizontal, 16).padding(.vertical, 14)
-                            .accessibilityElement(children: .combine)
                         }
-                    }.cardBackground(radius: 22)
+                    } label: {
+                        HStack {
+                            Text(SettingsPhase2Copy.moreDetail)
+                                .font(.subheadline.weight(.medium)).foregroundStyle(Color.ink)
+                            Spacer(minLength: 8)
+                            if let total = plan.totalTransferSize {
+                                Text(SizeCopy.transfer(total, locale: locale))
+                                    .font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
+                            }
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 14)
+                    }
+                    .tint(Color.muted)
+                    .cardBackground(radius: 22)
+                    .accessibilityIdentifier("modelDownloadBreakdown")
                     if let language = model.speechLanguage {
                         // D59 (2): Apple Speech hears only the language set in Settings.
                         Text("Zirmeto recognises speech in \(name(of: language)). To transcribe another language, change it in Settings › Speech language.", tableName: "Transcription", comment: "On the consent screen of devices that use Apple’s speech models. %@ is the speech language’s name, e.g. Italian (Italy). ‘Settings › Speech language’ names the screen and the setting.")
@@ -160,11 +177,11 @@ private struct ModelDownloadContent: View {
 
     /// The body, with the one-time download when every part tells its size (Parakeet devices): "about **531 MB**",
     /// the figure in bold ink and kept on one line (Android `ModelDownloadBody`).
-    private func intro(total: Int64?) -> Text {
+    private func intro(total: ModelDownloadPlan.TransferSize?) -> Text {
         guard let total else {
             return Text("Zirmeto needs a one-time download. After that, recognising words and telling voices apart happen on this device, even offline. Your audio stays here.", tableName: "Transcription")
         }
-        let size = SizeCopy.text(total, locale: locale).replacingOccurrences(of: " ", with: "\u{00A0}")
+        let size = SizeCopy.transfer(total, locale: locale).replacingOccurrences(of: " ", with: "\u{00A0}")
         var text = AttributedString((pad ? SettingsPhase2Copy.offerBodyIpad : SettingsPhase2Copy.offerBodyIphone)
             .replacingOccurrences(of: "{size}", with: size))
         if let range = text.range(of: size) {
@@ -177,6 +194,7 @@ private struct ModelDownloadContent: View {
 
 private struct ModelDownloadActions: View {
     let model: ModelDownloadModel
+    @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(spacing: 10) {
@@ -204,9 +222,13 @@ private struct ModelDownloadActions: View {
     }
 
     private var primaryLabel: Text {
-        if model.identifiesSpeakers { Text("Download and identify speakers", tableName: "Transcription") }
-        else if model.withNote { Text(SettingsPhase2Copy.offerDownload) }
-        else { Text("Download", tableName: "Transcription") }
+        if let total = model.plan?.totalTransferSize, !model.identifiesSpeakers, !model.withNote {
+            let size = SizeCopy.transfer(total, locale: locale)
+            return Text("Download \(size)", tableName: "Transcription", comment: "Model download button without a note showing the rounded-up transfer size, e.g. 'Download 390 MB'")
+        }
+        if model.identifiesSpeakers { return Text("Download and identify speakers", tableName: "Transcription") }
+        if model.withNote { return Text(SettingsPhase2Copy.offerDownload) }
+        return Text("Download", tableName: "Transcription")
     }
 }
 

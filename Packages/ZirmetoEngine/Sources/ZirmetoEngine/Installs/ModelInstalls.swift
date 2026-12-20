@@ -26,6 +26,8 @@ import ZirmetoNotebook
     public private(set) var download: DownloadFact?
     /// The parts whose last standalone install failed, until the next install of them.
     public private(set) var failures: [ModelPart: DownloadError] = [:]
+    /// Which speech recognizer produced `failures[.speech]`, so a Parakeet failure never marks Cohere failed.
+    public private(set) var speechFailureRecognizer: SpeechRecognizer?
 
     public private(set) var speechUnavailability: JobFailure?
     @ObservationIgnored private let availabilityTranscriber: (any Transcribing)?
@@ -37,10 +39,16 @@ import ZirmetoNotebook
     private var installing: Task<Void, Never>?
     /// Counts the standalone installs started and cancelled; an install whose number is no longer this one has ended.
     @ObservationIgnored private var installNumber = 0
+    private struct QueuedPart {
+        let part: ModelPart
+        let speechTranscriber: (any Transcribing)?
+        var speechRecognizer: SpeechRecognizer? { speechTranscriber?.recognizer }
+    }
     /// The parts the running standalone install still has to do, in order.
-    @ObservationIgnored private var queued: [ModelPart] = []
+    @ObservationIgnored private var queued: [QueuedPart] = []
     /// The part the running standalone install fetches now; nil during its closing refresh.
     @ObservationIgnored private var inFlight: ModelPart?
+    @ObservationIgnored private var inFlightSpeechRecognizer: SpeechRecognizer?
     /// The failures of the running standalone install, in the order they happened; a part asked for again drops its
     /// own. The first one left is `download` once the install ends.
     @ObservationIgnored private var installFailures: [DownloadFact] = []
@@ -176,9 +184,11 @@ import ZirmetoNotebook
         else { unavailability = snapshot.failure }
         let speakers = await analyzer.refreshModelStatus()
         guard language == self.language() else { return }
-        if speechFailureLanguage != language || speech == .ready || speech == .unsupported {
+        let failureMatchesDefault = speechFailureRecognizer == nil || speechFailureRecognizer == transcriber.recognizer
+        if speechFailureLanguage != language || (failureMatchesDefault && (speech == .ready || speech == .unsupported)) {
             failures[.speech] = nil
             speechFailureLanguage = nil
+            speechFailureRecognizer = nil
             installFailures.removeAll { $0.part == .speech }
             if download?.part == .speech, download?.failure != nil { download = nil }
         }
@@ -194,27 +204,35 @@ import ZirmetoNotebook
 
     /// Installs `parts` now, in `ModelPart` order. While a standalone install runs, the parts it does not cover are
     /// installed after it, even when they are asked for during its closing refresh.
-    public func install(_ parts: [ModelPart]) {
+    public func install(_ parts: [ModelPart], speechTranscriber: (any Transcribing)? = nil) {
         guard !isRemoving else { return }
         let parts = ModelPart.allCases.filter { $0 != .voices && (parts.contains($0) || ($0 == .speakers && parts.contains(.voices))) }
-        let added = parts.filter {
-            !queued.contains($0) && $0 != inFlight && ($0 != .speech || stored[.speech] != .unsupported)
+        let targetRecognizer = (speechTranscriber ?? transcriber).recognizer
+        let added: [QueuedPart] = parts.compactMap { part in
+            let override = part == .speech ? speechTranscriber : nil
+            let recognizer = part == .speech ? targetRecognizer : nil
+            let alreadyQueued = queued.contains { $0.part == part && (part != .speech || ($0.speechRecognizer ?? transcriber.recognizer) == recognizer) }
+            let alreadyInFlight = inFlight == part && (part != .speech || (inFlightSpeechRecognizer ?? transcriber.recognizer) == recognizer)
+            guard !alreadyQueued, !alreadyInFlight else { return nil }
+            if part == .speech, override == nil, stored[.speech] == .unsupported { return nil }
+            return QueuedPart(part: part, speechTranscriber: override)
         }
         guard !added.isEmpty else { return }
-        for part in added { failures[part] = nil }
-        installFailures.removeAll { added.contains($0.part) }
+        for item in added { failures[item.part] = nil; if item.part == .speech { speechFailureRecognizer = nil } }
+        let addedParts = Set(added.map(\.part))
+        installFailures.removeAll { addedParts.contains($0.part) }
         queued.append(contentsOf: added)
         if installing == nil { backgroundBytes = (0, 0) }
-        backgroundBytes.total += added.reduce(0) { $0 + bytes(of: $1) }
+        backgroundBytes.total += added.reduce(0) { $0 + bytes(of: $1.part, recognizer: ($1.speechRecognizer ?? transcriber.recognizer)) }
         guard installing == nil else {
             // During the closing refresh nothing is in flight: the part asked for shows as downloading at once.
-            if inFlight == nil { download = DownloadFact(part: queued[0], at: clock.now) }
+            if inFlight == nil { download = DownloadFact(part: queued[0].part, at: clock.now) }
             return
         }
         installFailures = []
         installNumber += 1
         let number = installNumber
-        download = DownloadFact(part: queued[0], at: clock.now)
+        download = DownloadFact(part: queued[0].part, at: clock.now)
         holdBackgroundTime(number)
         installing = Task { [weak self] in await self?.drain(number) }
     }
@@ -228,6 +246,7 @@ import ZirmetoNotebook
         installNumber += 1
         self.installing = nil
         inFlight = nil
+        inFlightSpeechRecognizer = nil
         queued = []
         installFailures = []
         download = nil
@@ -239,12 +258,14 @@ import ZirmetoNotebook
     /// in flight shows "Download stopped" until its next install. Runs before iOS's handler returns.
     private func stopBySystem(_ number: Int) {
         guard installNumber == number, let installing else { return }
-        let part = inFlight ?? queued.first
+        let part = inFlight ?? queued.first?.part
+        let expiredSpeechRecognizer = inFlight != nil ? (inFlightSpeechRecognizer ?? transcriber.recognizer) : (queued.first?.speechRecognizer ?? transcriber.recognizer)
         ModelInstallDiagnostics.failure(model: part?.rawValue ?? "models", stage: "background-expiration",
                                         error: ModelError(.modelDownload))
         installNumber += 1
         self.installing = nil
         inFlight = nil
+        inFlightSpeechRecognizer = nil
         queued = []
         installFailures = []
         installing.cancel()
@@ -252,7 +273,10 @@ import ZirmetoNotebook
         guard let part else { download = nil; return }
         let error = DownloadError.stoppedBySystem
         failures[part] = error
-        if part == .speech { speechFailureLanguage = language() }
+        if part == .speech {
+            speechFailureLanguage = language()
+            speechFailureRecognizer = expiredSpeechRecognizer
+        }
         download = DownloadFact(part: part, failure: error, at: clock.now)
     }
 
@@ -280,13 +304,16 @@ import ZirmetoNotebook
         defer { installsEnded += 1 }
         repeat {
             while installNumber == number, !queued.isEmpty {
-                let part = queued.removeFirst()
+                let item = queued.removeFirst()
+                let part = item.part
                 inFlight = part
+                inFlightSpeechRecognizer = item.speechRecognizer
                 download = DownloadFact(part: part, at: clock.now)
-                let failure = await install(part, number)
+                let failure = await install(part, number, speechTranscriber: item.speechTranscriber)
                 guard installNumber == number else { break }
                 inFlight = nil
-                backgroundBytes.done += bytes(of: part)
+                inFlightSpeechRecognizer = nil
+                backgroundBytes.done += bytes(of: part, recognizer: item.speechRecognizer ?? transcriber.recognizer)
                 if let failure {
                     download = failure
                     installFailures.append(failure)
@@ -309,15 +336,16 @@ import ZirmetoNotebook
     }
 
     /// Installs one part for install `number`; its failure, or nil. A cancel is no failure.
-    private func install(_ part: ModelPart, _ number: Int) async -> DownloadFact? {
+    private func install(_ part: ModelPart, _ number: Int, speechTranscriber: (any Transcribing)? = nil) async -> DownloadFact? {
         let report: @Sendable (InstallProgress) -> Void = { [weak self] progress in
             Task { @MainActor in self?.report(part, progress, number) }
         }
         let language = language()
+        let activeTranscriber = speechTranscriber ?? transcriber
         do {
             switch part {
             case .speech:
-                try await transcriber.installAssets(locale: Locale(identifier: language), progress: report)
+                try await activeTranscriber.installAssets(locale: Locale(identifier: language), progress: report)
             case .speakers, .voices:
                 try await analyzer.installModels(progress: report)
             }
@@ -326,9 +354,9 @@ import ZirmetoNotebook
             if error is CancellationError || Task.isCancelled || installNumber != number { return nil }
             var (failure, bytes) = Self.failure(error)
             // A speech failure carries no figure: "Free about N MB" says what the speech install asks for.
-            if part == .speech, bytes == 0 { bytes = transcriber.assetInstallBytes }
+            if part == .speech, bytes == 0 { bytes = activeTranscriber.assetInstallBytes }
             failures[part] = failure
-            if part == .speech { speechFailureLanguage = language }
+            if part == .speech { speechFailureLanguage = language; speechFailureRecognizer = activeTranscriber.recognizer }
             return DownloadFact(part: part, failure: failure, requiredFreeBytes: bytes, at: clock.now)
         }
     }
@@ -348,9 +376,11 @@ import ZirmetoNotebook
 
     /// A part's weight in the background progress: its download, or for Apple's speech assets, whose size iOS does not
     /// tell, the estimate of their install.
-    private func bytes(of part: ModelPart) -> Int64 {
-        part == .speech && transcriber.recognizer != .parakeet ? ModelDownloadPlan.speechInstallBytes
-            : ModelDownloadPlan.fullDownloadBytes(part)
+    private func bytes(of part: ModelPart, recognizer: SpeechRecognizer? = nil) -> Int64 {
+        let effective = recognizer ?? inFlightSpeechRecognizer ?? transcriber.recognizer
+        let downloadedSpeech = effective == .cohereNano || effective == .parakeet
+        return part == .speech && !downloadedSpeech ? ModelDownloadPlan.speechInstallBytes
+            : ModelDownloadPlan.fullDownloadBytes(part, recognizer: effective)
     }
 
     /// Reads the models again when the speech language changes, and when the running job's model download ends.

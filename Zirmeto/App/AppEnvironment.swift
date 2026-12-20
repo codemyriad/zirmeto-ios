@@ -57,6 +57,7 @@ import ZirmetoEngineTesting
     /// The local models that may refine titles (`qwen3.5-0.8b-q4_k_m` via `ZirmetoLlama` when installed and eligible).
     var titleModels: @Sendable () async -> [TitleRefinementModel] = { [] }
     var downloadTranscriber: (any Transcribing)?
+    var parakeetDownloadTranscriber: (any Transcribing)?
     /// Apple's on-device model for titles: only the live app has it, so no test's titles depend on the machine it runs on.
     var appleTitleModel: AppleTitleModel?
 
@@ -153,9 +154,10 @@ import ZirmetoEngineTesting
         #else
         let arm64 = false
         #endif
+        // Whistle is retired (D-1662 / D-1665); historical Whistle transcripts remain readable.
         let whistleCapability = WhistleCapability.bundled(arm64: arm64,
-            osSupported: LivePlatform.whistleOperatingSystemSupported, cpuSupported: LivePlatform.whistleCPUSupported,
-            bundleVerified: WhistleRuntime.cachedBundleVerification() == true, physicalMemory: ProcessInfo.processInfo.physicalMemory)
+            osSupported: false, cpuSupported: false,
+            bundleVerified: false, physicalMemory: ProcessInfo.processInfo.physicalMemory)
         let cohereLinked = CohereRuntime.isAvailable
         @MainActor final class StoreRef { weak var value: SpeechModelsStore? }
         let storeRef = StoreRef()
@@ -167,19 +169,9 @@ import ZirmetoEngineTesting
                     }
                 }
             })
-        let cohereInstall = CohereNanoInstall(
-            repository: models.repository,
-            storage: storage,
-            online: { NetworkPath.shared.isOnline },
-            onChange: { state in
-                Task { @MainActor in
-                    storeRef.value?.cohereInstallChanged(state)
-                }
-            }
-        )
         let speechModels = SpeechModelsStore(root: modelRoot, defaults: defaults, storage: storage,
             whistle: whistleCapability, parakeetLinked: SherpaRuntime.isLinked, platform: platform,
-            cohereLinked: cohereLinked, cohereInstaller: cohereInstall)
+            cohereLinked: cohereLinked)
         storeRef.value = speechModels
         @MainActor final class SemanticStoreRef { weak var value: SemanticSearchModelStore? }
         let semanticStoreRef = SemanticStoreRef()
@@ -237,11 +229,13 @@ import ZirmetoEngineTesting
             acceptanceProvider: { speechModels.whistleCapability })
         var candidates: [any Transcribing] = [apple, whistle]
         if first.recognizer == .parakeet { candidates.append(first) }
+        var cohereTranscriber: CohereTranscriber?
         if cohereLinked && SpeechCapability.cohereCapable(physicalMemory: ProcessInfo.processInfo.physicalMemory) {
             let cohere = CohereTranscriber(
-                models: .init(root: models.root),
+                models: .init(installer: models.installer, root: models.root, online: { NetworkPath.shared.isOnline }),
                 runtime: CohereRuntime.speech(makeDetector: SherpaRuntime.speech.makeDetector)
             )
+            cohereTranscriber = cohere
             candidates.append(cohere)
         }
         let speech = RoutedTranscriber(legacy: legacy, candidates: candidates) { speechModels.selectedRecognizer() }
@@ -301,7 +295,8 @@ import ZirmetoEngineTesting
                 ))
             }
         )
-        value.downloadTranscriber = first.recognizer == .parakeet ? first : speech
+        value.downloadTranscriber = cohereTranscriber ?? (first.recognizer == .parakeet ? first : speech)
+        value.parakeetDownloadTranscriber = first.recognizer == .parakeet ? first : nil
         value.appleTitleModel = .system
         if laboratory {
             value.models = modelRoot
@@ -499,25 +494,37 @@ extension AppEnvironment {
         let pacingStart = uiTestingNow
         value.transcriptionUptimeMs = { Int64((pacingClock.now.timeIntervalSince(pacingStart) * 1_000).rounded()) }
         if bundledSpeech {
-            let capability = WhistleCapability(arm64: true, operatingSystemSupported: true, bundleVerified: true,
-                pipelineAccepted: true, deviceAccepted: true)
+            let capability = WhistleCapability(arm64: true, operatingSystemSupported: false, bundleVerified: false,
+                pipelineAccepted: false, deviceAccepted: false)
             let parakeetDir = ModelCatalog.parakeet.directory(in: value.models)
+            let cohereDir = ModelCatalog.cohereNano.directory(in: value.models)
             if bundledVerified {
                 try? FileManager.default.createDirectory(at: parakeetDir, withIntermediateDirectories: true)
                 try? Data("notice".utf8).write(to: parakeetDir.appendingPathComponent(ModelDescriptor.noticeFile))
             }
+            if !modelsMissing {
+                try? FileManager.default.createDirectory(at: cohereDir, withIntermediateDirectories: true)
+                try? Data("notice".utf8).write(to: cohereDir.appendingPathComponent(ModelDescriptor.noticeFile))
+                defaults.set(NSNumber(value: Int64((uiTestingNow.timeIntervalSince1970 * 1000).rounded())), forKey: SettingsKeys.modelsConsentAt)
+            }
             let parakeetInstalled: @Sendable () -> Bool = {
                 bundledVerified && FileManager.default.fileExists(atPath: parakeetDir.path)
+            }
+            let cohereInstalled: @Sendable () -> Bool = {
+                FileManager.default.fileExists(atPath: cohereDir.path)
             }
             let speechModels = SpeechModelsStore(root: value.models, defaults: defaults, storage: FakeStorage(),
                 whistle: capability, parakeetLinked: true, platform: platform, physicalMemory: (bundledCapable ? 6 : 3) << 30,
                 availableMemory: { ParakeetMemory.beforeLoadBytes }, installed: parakeetInstalled,
-                verified: parakeetInstalled, verify: parakeetInstalled)
+                verified: parakeetInstalled, verify: parakeetInstalled,
+                cohereLinked: true, cohereInstalled: cohereInstalled, cohereVerified: cohereInstalled, verifyCohere: cohereInstalled)
+            let cohere = FakeTranscriber(script, status: modelsMissing ? .notDownloaded : .ready, recognizer: .cohereNano, clock: pacingClock, installRecorder: installRecorder)
             let parakeet = FakeTranscriber(script, status: bundledVerified ? .ready : .notDownloaded, recognizer: .parakeet, clock: pacingClock, installRecorder: installRecorder)
             let legacy = unavailable ?? FakeTranscriber(script, recognizer: .appleSpeech, clock: pacingClock, installRecorder: installRecorder)
-            let speech = RoutedTranscriber(legacy: legacy, candidates: [transcriber, parakeet]) { speechModels.selectedRecognizer() }
+            let speech = RoutedTranscriber(legacy: legacy, candidates: [transcriber, cohere, parakeet]) { speechModels.selectedRecognizer() }
             value.transcriber = speech
-            value.downloadTranscriber = bundledCapable ? parakeet : speech
+            value.downloadTranscriber = cohere
+            value.parakeetDownloadTranscriber = bundledCapable ? parakeet : nil
             value.speechModels = speechModels
         }
         if let speechFailure { value.transcriber = FakeUnavailableTranscriber(speechFailure == "hardware" ? .model : .unsupportedLanguage) }
@@ -619,7 +626,15 @@ struct PinnedModels: Sendable {
             decoder: ZstdDecompressor())
         self.root = root
         repository = ModelRepository(root: root, consent: DefaultsModelConsent(defaults: defaults), fetcher: fetcher)
-        installer = PinnedModelInstaller(models: repository, storage: storage, online: { NetworkPath.shared.isOnline }, onChange: onInstallChange)
+        installer = PinnedModelInstaller(models: repository, storage: storage, online: { NetworkPath.shared.isOnline },
+            bundledDetectorReady: {
+                guard let url = Bundle.main.resourceURL?
+                    .appendingPathComponent("Whistle", isDirectory: true)
+                    .appendingPathComponent("silero-vad-6.3.onnx"),
+                    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                    let size = (attrs[.size] as? NSNumber)?.int64Value else { return false }
+                return size == ModelCatalog.sileroVad.size
+            }, onChange: onInstallChange)
     }
 }
 

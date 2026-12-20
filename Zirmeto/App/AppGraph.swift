@@ -317,7 +317,7 @@ import ZirmetoWhistle
                 processing.parakeetDownload = ModelDownloadAdapter(settings: settings, processing: processing,
                     transcriber: environment.transcriber, analyzer: environment.analyzer, storage: environment.storage,
                     notices: noticeCenter, root: environment.root, models: environment.models, platform: environment.platform,
-                    downloadTranscriber: environment.downloadTranscriber, speechOnly: true)
+                    downloadTranscriber: environment.parakeetDownloadTranscriber ?? environment.downloadTranscriber, speechOnly: true)
             }
             speechModels.onDownload = { [weak router] in router?.push(.parakeetDownload) }
             speechModels.onChange = { [weak processing, weak recording, weak speechModels, precomputer] in
@@ -396,7 +396,8 @@ import ZirmetoWhistle
                         return ModelConsent(unavailability: { _, _ in .model }) { _, _ in false }
                     }
                     return .recorded(settings: settings, speech: speech, speakers: environment.analyzer,
-                        parakeetReady: { [models = environment.models] in ModelCatalog.parakeet.ready(in: models) })
+                        parakeetReady: { [models = environment.models] in ModelCatalog.parakeet.ready(in: models) },
+                        cohereReady: { [models = environment.models] in ModelCatalog.cohereNano.ready(in: models) })
                 },
                 fallbackRecognizer: { job, _ in await SpeechFallback.recognizer(for: job, transcriber: environment.transcriber) },
                 eventUptimeMs: environment.launch.marksLaunchFinished ? environment.transcriptionUptimeMs : nil,

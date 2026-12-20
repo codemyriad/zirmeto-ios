@@ -97,6 +97,7 @@ private struct SettingsForm: View {
     @State private var pendingSummaryModelRemoval = false
     let model: SettingsModel
     let page: SettingsPage?
+    @Environment(ProcessingStore.self) private var processing
     @Environment(SettingsStore.self) private var settings
     @Environment(SettingsAdapter.self) private var ports
     @Environment(Router.self) private var router
@@ -299,12 +300,14 @@ private struct SettingsForm: View {
         @Bindable var settings = settings
         return Group {
             Section {
-                if let store = ports.speechModels, store.whistleAvailable {
+                if let store = ports.speechModels, store.cohereCapable || store.parakeetCapable {
                     SpeechChoicesView(store: store, rows: model.models,
                                       canRemoveParakeet: model.canRemove(.speech),
                                       onRemoveParakeet: { model.requestRemoveModel(.speech) },
                                       canRemoveCohere: ports.canRemoveCohereNano && !isRemovingCohere,
-                                      onRemoveCohere: { pendingCohereRemoval = true })
+                                      onRemoveCohere: { pendingCohereRemoval = true },
+                                      cohereFailed: processing.models.failures[.speech] != nil && processing.models.speechFailureRecognizer == .cohereNano && store.cohereInstallation != .verified,
+                                      onCancelCohere: { processing.models.cancel() })
                 } else {
                     ForEach(model.models.filter { $0.part == .speech }) { row in
                         ModelRowView(row: row,
@@ -515,25 +518,12 @@ private struct SpeechChoicesView: View {
     let onRemoveParakeet: () -> Void
     let canRemoveCohere: Bool
     let onRemoveCohere: () -> Void
+    let cohereFailed: Bool
+    let onCancelCohere: () -> Void
     @Environment(\.locale) private var locale
     @Environment(Router.self) private var router
 
     var body: some View {
-        choice(.whistle, title: SettingsPhase2Copy.whistle, subtitle: SettingsPhase2Copy.whistleDescription)
-        if store.parakeetCapable {
-            if canRemoveParakeet {
-                choice(.parakeet, title: SettingsPhase2Copy.parakeet, subtitle: SettingsPhase2Copy.parakeetDescription)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(SettingsPhase2Copy.removeModel, action: onRemoveParakeet)
-                            .tint(Color.muted)
-                    }
-                    .contextMenu {
-                        Button(SettingsPhase2Copy.removeModel, action: onRemoveParakeet)
-                    }
-            } else {
-                choice(.parakeet, title: SettingsPhase2Copy.parakeet, subtitle: SettingsPhase2Copy.parakeetDescription)
-            }
-        }
         if store.cohereCapable {
             if canRemoveCohere {
                 cohereChoice
@@ -554,6 +544,20 @@ private struct SpeechChoicesView: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("cohereNanoTradeoffNote")
         }
+        if store.parakeetCapable {
+            if canRemoveParakeet {
+                choice(.parakeet, title: SettingsPhase2Copy.parakeet, subtitle: SettingsPhase2Copy.parakeetDescription)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(SettingsPhase2Copy.removeModel, action: onRemoveParakeet)
+                            .tint(Color.muted)
+                    }
+                    .contextMenu {
+                        Button(SettingsPhase2Copy.removeModel, action: onRemoveParakeet)
+                    }
+            } else {
+                choice(.parakeet, title: SettingsPhase2Copy.parakeet, subtitle: SettingsPhase2Copy.parakeetDescription)
+            }
+        }
     }
 
     private var cohereChoice: some View {
@@ -565,7 +569,7 @@ private struct SpeechChoicesView: View {
                 switch action {
                 case .choose: store.choose(.cohereNano)
                 case .verify: store.refreshCohere()
-                case .download: store.downloadCohereNano()
+                case .download: router.push(.modelDownload(noteID: nil, part: nil))
                 case .none: break
                 }
             } label: {
@@ -606,15 +610,15 @@ private struct SpeechChoicesView: View {
             if !installed {
                 VStack(spacing: 4) {
                     if action == .download {
-                        Button(SettingsPhase2Copy.download) { store.downloadCohereNano() }
+                        Button(SettingsPhase2Copy.download) { router.push(.modelDownload(noteID: nil, part: nil)) }
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                             .accessibilityIdentifier("downloadCohereNano")
                     } else if case .downloading = store.cohereInstallState {
-                        Button(Wave6Copy.commonCancel) { store.cancelCohereNanoDownload() }
+                        Button(Wave6Copy.commonCancel) { onCancelCohere() }
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                             .accessibilityIdentifier("cancelCohereNano")
                     }
-                    Text(SizeCopy.text(ModelCatalog.cohereNanoBytes, locale: locale)).font(.caption).foregroundStyle(Color.muted)
+                    Text(SizeCopy.transfer(.init(bytes: ModelCatalog.cohereNanoBytes), locale: locale)).font(.caption).foregroundStyle(Color.muted)
                     if let status, status != .notDownloaded {
                         Text(status.label).font(.caption).foregroundStyle(status.tone.color)
                     }
@@ -634,7 +638,7 @@ private struct SpeechChoicesView: View {
             case .checking: return .checking
             case .installing: return .downloading(percent: 0)
             case .unavailable: return .failed
-            case .missing: return .notDownloaded
+            case .missing: return cohereFailed ? .failed : .notDownloaded
             }
         }
     }
@@ -643,7 +647,7 @@ private struct SpeechChoicesView: View {
         let installed = recognizer == .whistle || store.installation == .verified
         let row = rows.first { $0.part == .speech }
         let action: SpeechModelRowAction = recognizer == .whistle ? .choose
-            : .parakeet(installation: store.installation, status: row?.status, runnable: store.canChooseParakeet)
+            : .parakeet(installation: store.installation, status: (store.cohereCapable && store.installation == .missing && row?.status == .pending) ? .notDownloaded : row?.status, runnable: store.canChooseParakeet)
         return HStack(alignment: .top, spacing: 12) {
             Button {
                 switch action {
@@ -661,7 +665,7 @@ private struct SpeechChoicesView: View {
                         Text(title).foregroundStyle(Color.ink)
                         Text(subtitle).font(.subheadline).foregroundStyle(Color.muted)
                         if recognizer == .parakeet, installed {
-                            if let detail = rows.first(where: { $0.part == .speech })?.size.label(locale: locale) {
+                            if let detail = ModelSize.precision(ModelCatalog.parakeetPrecision, bytes: ModelCatalog.parakeetBytes).label(locale: locale) {
                                 Text(detail).font(.caption).foregroundStyle(Color.muted)
                                     .accessibilityIdentifier("installedParakeetSize")
                             }
@@ -697,7 +701,7 @@ private struct SpeechChoicesView: View {
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                             .accessibilityIdentifier("downloadParakeet")
                     }
-                    Text(SizeCopy.text(ModelDownloadPlan.fullDownloadBytes(.speech), locale: locale)).font(.caption).foregroundStyle(Color.muted)
+                    Text(SizeCopy.transfer(.init(bytes: ModelDownloadPlan.fullDownloadBytes(.speech, recognizer: .parakeet)), locale: locale)).font(.caption).foregroundStyle(Color.muted)
                     if let row = rows.first(where: { $0.part == .speech }), row.status != .notDownloaded {
                         Text(row.status.label).font(.caption).foregroundStyle(row.status.tone.color)
                     }

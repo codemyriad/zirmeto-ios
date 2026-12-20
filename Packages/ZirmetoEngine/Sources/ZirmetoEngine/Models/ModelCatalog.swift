@@ -313,7 +313,7 @@ public enum ModelCatalog {
     }
 
     /// The models one consented download installs, in install order. The detector is fetched separately.
-    public static let consented: [ModelDescriptor] = [parakeet, diarization, voiceprint]
+    public static let consented: [ModelDescriptor] = [cohereNano, diarization, voiceprint]
 
     /// Every manifest-backed model of the catalog (`titleRefinement` and pinned summary models are installed
     /// directly by immutable URL pin).
@@ -364,7 +364,7 @@ public enum ModelCatalog {
     public static let semanticSearchInstalledBytes = semanticSearch.artifactBytes
     public static let titleRefinementBytes = titleRefinement.downloadBytes
     public static let titleRefinementInstalledBytes = titleRefinement.artifactBytes
-    public static let totalBytes = parakeetBytes + speakerBytes + voiceprintBytes
+    public static let totalBytes = cohereNanoBytes + speakerBytes + voiceprintBytes
 
     /// Whole MiB, rounded to tens from 100 MiB up, as Android writes `models_size`.
     public static func mebibytes(_ bytes: Int64) -> Int64 {

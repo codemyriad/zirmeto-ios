@@ -59,12 +59,12 @@ import ZirmetoNotebook
         #expect(repo.status == status)
         #expect(await !repo.consented())
         #expect(repo.plan().parts == ModelPart.allCases)
-        #expect(repo.plan().totalMebibytes == 538)
+        #expect(repo.plan().totalMebibytes == 378)
     }
 
     // ports: ModelRepositoryTest#markerFilesDecideReadiness (iOS: the revision directories, with their notices)
     @Test func markerFilesDecideReadiness() async throws {
-        install(ModelCatalog.parakeet, in: models)
+        install(ModelCatalog.cohereNano, in: models)
         install(ModelCatalog.diarization, in: models)
         try FileManager.default.removeItem(at: ModelCatalog.diarization.directory(in: models)
             .appendingPathComponent(ModelDescriptor.noticeFile))
@@ -145,19 +145,19 @@ import ZirmetoNotebook
 
     // ports: ModelRepositoryTest#aCancelledInstallShowsTheReadinessAgain
     @Test func aCancelledInstallShowsTheReadinessAgain() async {
-        let repo = repository(failing: [ModelCatalog.parakeet: .cancelled])
+        let repo = repository(failing: [ModelCatalog.cohereNano: .cancelled])
         await repo.refresh()
 
         _ = try? await repo.install(.speech)
 
         #expect(repo.status[.speech] == .missing(consented: false))
-        #expect(log.entries == [ModelCatalog.parakeet.pin], "no detector after a cancelled Parakeet")
+        #expect(log.entries == [ModelCatalog.cohereNano.pin], "no detector after a cancelled Parakeet")
     }
 
     // ports: ModelRepositoryTest#anInstallSkipsReadyModelsAndKeepsMarkersUntilVerified (iOS: the files go to the
     // staging directory, and only a complete one becomes the revision)
     @Test func anInstallSkipsReadyModelsAndKeepsMarkersUntilVerified() async throws {
-        install(ModelCatalog.parakeet, in: models)
+        install(ModelCatalog.cohereNano, in: models)
         let repo = repository()
         await repo.refresh()
 

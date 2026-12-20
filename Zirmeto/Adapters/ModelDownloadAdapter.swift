@@ -30,7 +30,8 @@ import ZirmetoNotebook
     /// note's job, with the sizes of what the catalog still has to install.
     func plan(for noteID: UUID?, part: ModelPart?) async -> ModelDownloadPlan {
         if speechOnly {
-            let plan = ModelPlan((await Self.catalog(at: models)).missing.filter { $0.part == .speech })
+            let speechModel = downloadTranscriber.recognizer == .parakeet ? ModelCatalog.parakeet : ModelCatalog.cohereNano
+            let plan = ModelPlan((await Self.catalog(at: models, speech: speechModel)).missing.filter { $0.part == .speech })
             return ModelDownloadPlan(missing: plan.parts, requiredFreeBytes: plan.requiredFreeBytes,
                                      downloadBytes: plan.downloadBytes)
         }
@@ -51,7 +52,7 @@ import ZirmetoNotebook
                                       speakers: await analyzer.modelStatus(), forNote: noteID != nil,
                                       identifySpeakers: settings.identifySpeakers, speakersOnly: speakersOnly,
                                       speakersInstallBytes: sizes.speakers, speechInstallBytes: sizes.speech,
-                                      recognizer: speech.recognizer, catalog: await Self.catalog(at: models), requestedPart: part)
+                                      recognizer: speech.recognizer, catalog: await Self.catalog(at: models, speech: speech.recognizer == .parakeet ? ModelCatalog.parakeet : ModelCatalog.cohereNano), requestedPart: part)
     }
 
     func speechLanguage(for noteID: UUID?) async -> String? {
@@ -74,7 +75,7 @@ import ZirmetoNotebook
         (speech.assetInstallBytes, analyzer.modelInstallBytes)
     }
 
-    @concurrent private static func catalog(at root: URL) async -> ModelPlan { ModelPlan.of(root: root) }
+    @concurrent private static func catalog(at root: URL, speech: ModelDescriptor = ModelCatalog.cohereNano) async -> ModelPlan { ModelPlan.of(root: root, speech: speech) }
     @concurrent private static func available(storage: any StorageProbe, root: URL) async -> Int64 {
         storage.availableBytes(at: root)
     }
@@ -101,7 +102,7 @@ import ZirmetoNotebook
     /// The parts are installed now, one after another, with their progress and failure in
     /// `ProcessingStore.models` (the Settings rows and the download notice).
     func downloadModels(_ parts: [ModelPart]) {
-        processing.models.install(parts)
+        processing.models.install(parts, speechTranscriber: speechOnly ? downloadTranscriber : nil)
     }
 
     func askNotificationsOnce() async { await notices.askNotificationsOnce() }

@@ -348,7 +348,7 @@ import ZirmetoNotebook
     /// the speakers part both speaker models', the body their total, and the space check asks for the whole install,
     /// the detector included (Android's `ModelPlan`). iOS shows the two speaker models as one part.
     @Test func aParakeetDeviceShowsEachPartsDownloadAndTheSpaceOfTheWholeInstall() {
-        let fresh = ModelPlan.of { _ in false }
+        let fresh = ModelPlan.of(ready: { _ in false }, speech: ModelCatalog.parakeet)
         let plan = ModelDownloadPlan.plan(speech: .notDownloaded, speakers: .notDownloaded, forNote: false,
                                           identifySpeakers: true, speakersInstallBytes: 1, recognizer: .parakeet,
                                           catalog: fresh)
@@ -366,7 +366,7 @@ import ZirmetoNotebook
     /// Only what is still missing counts: a speech detector already installed is neither shown nor asked room for,
     /// and an installed diarizer leaves CAM++ alone on the speakers row.
     @Test func aParakeetPlanCountsOnlyTheModelsStillMissing() {
-        let catalog = ModelPlan.of { $0 == ModelCatalog.vad || $0 == ModelCatalog.diarization }
+        let catalog = ModelPlan.of(ready: { $0 == ModelCatalog.vad || $0 == ModelCatalog.diarization }, speech: ModelCatalog.parakeet)
         let plan = ModelDownloadPlan.plan(speech: .notDownloaded, speakers: .notDownloaded, forNote: false,
                                           identifySpeakers: true, speakersInstallBytes: 1, recognizer: .parakeet,
                                           catalog: catalog)
@@ -398,5 +398,38 @@ import ZirmetoNotebook
         #expect(ModelDownloadPlan(missing: [], speakersInstallBytes: 1).requiredFreeBytes == 0)
         #expect(ModelDownloadPlan(missing: [.speakers], speakersInstallBytes: 54_000_000).requiredFreeBytes == 54_000_000,
                 "the screen asks for what the installer checks")
+    }
+
+    @Test func defaultThreeModelSetupComputesDynamicRemainingTotalAndRoundsUpOnce() {
+        // Fresh install: Cohere + Nemotron diarization + CAM++ = 389,507,830 B -> 390 MB rounded up.
+        let fresh = ModelPlan.of { _ in false }
+        let allMissing = ModelDownloadPlan.plan(
+            speech: .notDownloaded, speakers: .notDownloaded, forNote: false,
+            identifySpeakers: true, speakersInstallBytes: 1, recognizer: .cohereNano, catalog: fresh
+        )
+        #expect(allMissing.missing == [.speech, .speakers])
+        #expect(allMissing.displayParts == [.speech, .speakers, .voices])
+        #expect(allMissing.totalDownloadBytes == Int64(297_453_684 + 64_915_668 + 27_138_478))
+        #expect(allMissing.totalDownloadBytes == 389_507_830)
+        #expect(allMissing.totalTransferSize == .megabytes(390))
+
+        // Partial install (only CAM++ recognition missing): 27,138,478 B -> 28 MB rounded up.
+        let onlyVoicesCatalog = ModelPlan.of { $0 == ModelCatalog.cohereNano || $0 == ModelCatalog.vad || $0 == ModelCatalog.diarization }
+        let onlyVoices = ModelDownloadPlan.plan(
+            speech: .ready, speakers: .notDownloaded, forNote: false,
+            identifySpeakers: true, speakersInstallBytes: 1, recognizer: .cohereNano, catalog: onlyVoicesCatalog
+        )
+        #expect(onlyVoices.displayParts == [.voices])
+        #expect(onlyVoices.totalDownloadBytes == 27_138_478)
+        #expect(onlyVoices.totalTransferSize == .megabytes(28))
+
+        // All verified/ready: no prompt, zero bytes.
+        let ready = ModelDownloadPlan.plan(
+            speech: .ready, speakers: .ready, forNote: false,
+            identifySpeakers: true, speakersInstallBytes: 1, recognizer: .cohereNano,
+            catalog: ModelPlan.of { _ in true }
+        )
+        #expect(ready.isEmpty)
+        #expect(ready.totalDownloadBytes == nil)
     }
 }

@@ -7,7 +7,7 @@ import ZirmetoNotebook
 /// Android's ModelInstallerTest over a fake store: no file is written and nothing is fetched.
 @Suite struct ModelInstallerTests {
     private let all: Set<ModelPart> = [.speech, .speakers, .voices]
-    private let speechReady: Set<ModelDescriptor> = [ModelCatalog.parakeet, ModelCatalog.vad]
+    private let speechReady: Set<ModelDescriptor> = [ModelCatalog.cohereNano, ModelCatalog.vad]
 
     // ports: ModelInstallerTest#withoutConsentNothingIsFetchedAndTheNetworkIsNotAsked
     @Test func withoutConsentNothingIsFetchedAndTheNetworkIsNotAsked() async throws {
@@ -40,19 +40,19 @@ import ZirmetoNotebook
     // ports: ModelInstallerTest#offlineStillTriesSpeechAndReportsNoConnection
     @Test func offlineStillTriesSpeechAndReportsNoConnection() async throws {
         let store = FakeStore(online: false)
-        store.fail(ModelCatalog.parakeet, with: URLError(.cannotFindHost))
+        store.fail(ModelCatalog.cohereNano, with: URLError(.cannotFindHost))
         let outcome = try await ModelInstaller(store: store).install(all) { _ in }
         let speech = ModelPlan.of { _ in false }.missing.filter { $0.part == .speech }
         let required = ModelPlan(speech).requiredFreeBytes
         #expect(outcome == .failed(part: .speech, error: .noConnection, requiredFreeBytes: required))
-        #expect(store.attempts == [ModelCatalog.parakeet])
+        #expect(store.attempts == [ModelCatalog.cohereNano])
     }
 
     // ports: ModelInstallerTest#installsEveryPartInOrder
     @Test func installsEveryPartInOrder() async throws {
         let store = FakeStore()
         #expect(try await ModelInstaller(store: store).install(all) { _ in } == .installed())
-        #expect(store.attempts == [ModelCatalog.parakeet, ModelCatalog.vad, ModelCatalog.diarization, ModelCatalog.voiceprint])
+        #expect(store.attempts == [ModelCatalog.cohereNano, ModelCatalog.vad, ModelCatalog.diarization, ModelCatalog.voiceprint])
     }
 
     // ports: ModelInstallerTest#voicesWaitForTheDiarizer
@@ -69,16 +69,16 @@ import ZirmetoNotebook
         let store = FakeStore()
         store.fail(ModelCatalog.vad, with: ModelError(.modelDownload, "HTTP 503"))
         #expect(try await ModelInstaller(store: store).install([.speech]) { _ in } == .installed())
-        #expect(store.attempts == [ModelCatalog.parakeet, ModelCatalog.vad])
+        #expect(store.attempts == [ModelCatalog.cohereNano, ModelCatalog.vad])
     }
 
     // ports: ModelInstallerTest#aMissingDetectorIsFetchedAloneWhenOnline
     @Test func aMissingDetectorIsFetchedAloneWhenOnline() async throws {
-        let store = FakeStore(ready: [ModelCatalog.parakeet])
+        let store = FakeStore(ready: [ModelCatalog.cohereNano])
         #expect(try await ModelInstaller(store: store).install([.speech]) { _ in } == .installed())
         #expect(store.attempts == [ModelCatalog.vad])
 
-        let offline = FakeStore(ready: [ModelCatalog.parakeet], online: false)
+        let offline = FakeStore(ready: [ModelCatalog.cohereNano], online: false)
         #expect(try await ModelInstaller(store: offline).install([.speech]) { _ in } == .installed())
         #expect(offline.attempts.isEmpty)
     }
@@ -110,11 +110,11 @@ import ZirmetoNotebook
         let store = FakeStore(usable: speech)
         // Another app fills the phone while speech downloads: only what speech's files left stays free.
         store.onInstall = { [store] model, _ in
-            if model == ModelCatalog.parakeet { store.take(speech - model.artifactBytes) }
+            if model == ModelCatalog.cohereNano { store.take(speech - model.artifactBytes) }
         }
         let outcome = try await ModelInstaller(store: store).install(all) { _ in }
         #expect(outcome == .installed(failed: [.speakers: .notEnoughStorage, .voices: .notEnoughStorage]))
-        #expect(store.attempts == [ModelCatalog.parakeet, ModelCatalog.vad])
+        #expect(store.attempts == [ModelCatalog.cohereNano, ModelCatalog.vad])
     }
 
     // ports: ModelInstallerTest#notEnoughSpaceOnlyDegradesTheBestEffortParts
@@ -128,7 +128,7 @@ import ZirmetoNotebook
     // ports: ModelInstallerTest#progressCountsTheWholePartAndPassesVerifyingThrough
     @Test func progressCountsTheWholePartAndPassesVerifyingThrough() async throws {
         let store = FakeStore()
-        let parakeet = ModelCatalog.parakeet.downloadBytes
+        let parakeet = ModelCatalog.cohereNano.downloadBytes
         let vad = ModelCatalog.vad.downloadBytes
         store.onInstall = { model, progress in
             let size = model.downloadBytes
@@ -196,14 +196,14 @@ import ZirmetoNotebook
     // ports: ModelInstallerTest#aTimeoutDuringTheSpeechDownloadIsNoConnection
     @Test func aTimeoutDuringTheSpeechDownloadIsNoConnection() async throws {
         let store = FakeStore()
-        store.fail(ModelCatalog.parakeet, with: URLError(.timedOut))
+        store.fail(ModelCatalog.cohereNano, with: URLError(.timedOut))
         let outcome = try await ModelInstaller(store: store).install(all) { _ in }
         guard case .failed(_, let error, _) = outcome else {
             Issue.record("\(outcome)")
             return
         }
         #expect(error == .noConnection)
-        #expect(store.attempts == [ModelCatalog.parakeet])
+        #expect(store.attempts == [ModelCatalog.cohereNano])
     }
 
     // ports: ModelInstallerTest#aCancelledFetchIsNeverABestEffortFailure
@@ -236,7 +236,7 @@ import ZirmetoNotebook
         install.cancel()
         await #expect(throws: CancellationError.self, "The install must end cancelled") { try await install.value }
         #expect(interrupted.withLock { $0 })
-        #expect(store.attempts == [ModelCatalog.parakeet])
+        #expect(store.attempts == [ModelCatalog.cohereNano])
     }
 }
 
@@ -325,5 +325,19 @@ extension ModelInstallerTests {
         }
         #expect(ModelInstaller.isCancellation(ModelError(.modelDownload, urlErrorCode: .cancelled)))
         #expect(!ModelInstaller.isCancellation(ModelError(.modelDownload, urlErrorCode: .networkConnectionLost)))
+    }
+
+    @Test func bundledDetectorSkipsVADOnlyForCohereAndStillFetchesForParakeet() async throws {
+        let cohereStore = FakeStore(ready: [])
+        let cohereOutcome = try await ModelInstaller(store: cohereStore, bundledDetectorReady: { true })
+            .install([.speech], speech: ModelCatalog.cohereNano) { _ in }
+        #expect(cohereOutcome == .installed())
+        #expect(cohereStore.attempts == [ModelCatalog.cohereNano], "Cohere uses bundled Silero VAD without re-downloading")
+
+        let parakeetStore = FakeStore(ready: [])
+        let parakeetOutcome = try await ModelInstaller(store: parakeetStore, bundledDetectorReady: { true })
+            .install([.speech], speech: ModelCatalog.parakeet) { _ in }
+        #expect(parakeetOutcome == .installed())
+        #expect(parakeetStore.attempts == [ModelCatalog.parakeet, ModelCatalog.vad], "Parakeet still fetches its downloaded VAD")
     }
 }

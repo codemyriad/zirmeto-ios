@@ -613,4 +613,34 @@ import ZirmetoWhistle
         #expect(output.decoderCalls == 1)
         #expect(output.words.map(\.text) == ["越", "南"])
     }
+
+    @Test func missingCohereRequiresExplicitConsentBeforeAnyDownload() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-consent-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let installCalls = Mutex(0)
+        let transcriber = CohereTranscriber(
+            models: .init(
+                root: root,
+                online: { true },
+                install: { _, _ in
+                    installCalls.withLock { $0 += 1 }
+                    return .installed()
+                }
+            ),
+            runtime: CohereSpeechRuntime(
+                makeDecoder: { config in FakeCohereDecoder(config: config, result: CohereRecognizedWords(text: "", words: [])) },
+                makeDetector: { _ in FakeDetector() }
+            ),
+            availableMemory: { CohereMemory.beforeLoadBytes },
+            physicalCores: { 4 }
+        )
+        #expect(await transcriber.assetStatus(locale: Locale(identifier: "en-US")) == .notDownloaded)
+        await #expect(throws: TranscriptionError.needsConsent) {
+            _ = try await transcriber.transcribe(
+                TranscriptionRequest(url: root.appendingPathComponent("audio.wav"), language: "en-US", allowDownload: false)
+            ) { _ in }
+        }
+        #expect(installCalls.withLock { $0 } == 0, "No transfer may occur before explicit user consent")
+    }
 }
