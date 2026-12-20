@@ -184,7 +184,8 @@ import ZirmetoNotebook
         else { unavailability = snapshot.failure }
         let speakers = await analyzer.refreshModelStatus()
         guard language == self.language() else { return }
-        if speechFailureLanguage != language || speech == .ready || speech == .unsupported {
+        let failureMatchesDefault = speechFailureRecognizer == nil || speechFailureRecognizer == transcriber.recognizer
+        if speechFailureLanguage != language || (failureMatchesDefault && (speech == .ready || speech == .unsupported)) {
             failures[.speech] = nil
             speechFailureLanguage = nil
             speechFailureRecognizer = nil
@@ -258,6 +259,7 @@ import ZirmetoNotebook
     private func stopBySystem(_ number: Int) {
         guard installNumber == number, let installing else { return }
         let part = inFlight ?? queued.first?.part
+        let expiredSpeechRecognizer = inFlightSpeechRecognizer ?? queued.first?.speechRecognizer ?? transcriber.recognizer
         ModelInstallDiagnostics.failure(model: part?.rawValue ?? "models", stage: "background-expiration",
                                         error: ModelError(.modelDownload))
         installNumber += 1
@@ -271,7 +273,10 @@ import ZirmetoNotebook
         guard let part else { download = nil; return }
         let error = DownloadError.stoppedBySystem
         failures[part] = error
-        if part == .speech { speechFailureLanguage = language() }
+        if part == .speech {
+            speechFailureLanguage = language()
+            speechFailureRecognizer = expiredSpeechRecognizer
+        }
         download = DownloadFact(part: part, failure: error, at: clock.now)
     }
 
