@@ -18,6 +18,14 @@ SPEC.loader.exec_module(bundle_llama)
 
 
 class BundleLlamaTests(unittest.TestCase):
+    def test_numeric_framework_version(self):
+        self.assertEqual(bundle_llama.framework_version("b12847"), "12847")
+        self.assertEqual(bundle_llama.framework_version("1.2.3"), "1.2.3")
+        self.assertRegex(bundle_llama.framework_version(bundle_llama.ENGINE_VERSION), r"^[0-9]+([.][0-9]+){0,2}$")
+        for invalid in ("b", "v123", "b123-rc", "1.2.3.4"):
+            with self.assertRaises(ValueError):
+                bundle_llama.framework_version(invalid)
+
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)

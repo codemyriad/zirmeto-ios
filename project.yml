@@ -58,7 +58,7 @@ targets:
         INFOPLIST_FILE: Zirmeto/Resources/Info.plist
         # A higher memory limit where the device allows it, for the on-device models.
         CODE_SIGN_ENTITLEMENTS: Zirmeto/Zirmeto.entitlements
-        MARKETING_VERSION: '1.0'
+        MARKETING_VERSION: '1.0.1'
         CURRENT_PROJECT_VERSION: '4'
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -108,7 +108,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.activity
         INFOPLIST_FILE: ZirmetoActivity/Info.plist
         CODE_SIGN_ENTITLEMENTS: ZirmetoActivity/ZirmetoActivity.entitlements
-        MARKETING_VERSION: '1.0'
+        MARKETING_VERSION: '1.0.1'
         CURRENT_PROJECT_VERSION: '4'
         SWIFT_EMIT_LOC_STRINGS: YES
   ZirmetoUITests:

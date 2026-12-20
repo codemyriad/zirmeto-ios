@@ -41,6 +41,14 @@ EXPORTS = [
 ]
 
 
+def framework_version(tag: str) -> str:
+    """Apple requires numeric version components. Keep the upstream tag in the runtime manifest."""
+    version = tag.removeprefix("b")
+    if not re.fullmatch(r"[0-9]+(?:[.][0-9]+){0,2}", version):
+        raise ValueError(f"Invalid llama.cpp framework version: {tag}")
+    return version
+
+
 def digest(path: Path) -> str:
     hashed = hashlib.sha256()
     with path.open("rb") as source:
@@ -305,7 +313,7 @@ def bundle(cache: Path, offline: bool = False) -> None:
             "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundlePackageType": "FMWK",
             "CFBundleVersion": "1",
-            "CFBundleShortVersionString": ENGINE_VERSION,
+            "CFBundleShortVersionString": framework_version(ENGINE_VERSION),
             "MinimumOSVersion": DEPLOYMENT_TARGET,
             "CFBundleSupportedPlatforms": ["iPhoneSimulator" if kind == "ios-sim-arm64" else "iPhoneOS"],
         }))
