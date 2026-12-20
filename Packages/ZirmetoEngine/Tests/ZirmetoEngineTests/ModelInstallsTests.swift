@@ -476,6 +476,26 @@ import ZirmetoNotebook
             #expect(installs.failures[.speech] == .stoppedBySystem)
             #expect(installs.speechFailureRecognizer == .parakeet)
             #expect(installs.download?.failure == .stoppedBySystem)
+            try await until { parakeet.cancels == 1 }
+        }
+
+        // 3. Default Cohere in-flight + optional Parakeet queued -> expiration attributes failure to in-flight Cohere
+        do {
+            let background = FakeBackgroundRunner()
+            let cohere = RecognizerInstallTranscriber(recognizer: .cohereNano, status: .notDownloaded, hold: true)
+            let parakeet = RecognizerInstallTranscriber(recognizer: .parakeet, status: .notDownloaded, hold: true)
+            let installs = ModelInstalls(transcriber: cohere, analyzer: ScriptedAnalyzer(status: .ready),
+                                         clock: FakeClock(), background: background) { "en-US" }
+            await installs.refresh()
+            installs.install([.speech])
+            try await until { cohere.started }
+            installs.install([.speech], speechTranscriber: parakeet)
+            background.expireAll()
+            #expect(installs.failures[.speech] == .stoppedBySystem)
+            #expect(installs.speechFailureRecognizer == .cohereNano, "In-flight default Cohere must not be misattributed to queued Parakeet")
+            #expect(installs.download?.failure == .stoppedBySystem)
+            #expect(!parakeet.started)
+            try await until { cohere.cancels == 1 }
         }
     }
 
@@ -888,6 +908,7 @@ private final class RecognizerInstallTranscriber: Transcribing, Sendable {
     private let error: (any Error)?
     private let hold: Bool
     private let state = Mutex(false)
+    private let held = HeldInstall()
 
     init(recognizer: SpeechRecognizer, status: ModelPartStatus, error: (any Error)? = nil, hold: Bool = false) {
         self.recognizer = recognizer
@@ -897,16 +918,18 @@ private final class RecognizerInstallTranscriber: Transcribing, Sendable {
     }
 
     var started: Bool { state.withLock { $0 } }
+    var cancels: Int { held.cancels }
 
     func assetStatus(locale: Locale) async -> ModelPartStatus { status }
     func speechLanguages() async -> [SpeechLanguage] { [] }
     func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {
-        state.withLock { $0 = true }
+        let start: @Sendable () -> Void = { self.state.withLock { $0 = true } }
         if hold {
-            try await withTaskCancellationHandler {
-                try await Task.sleep(for: .seconds(60))
-            } onCancel: {}
+            try await held.wait(started: start)
+            return
         }
+        start()
+        Changes.signal()
         if let error { throw error }
     }
     func transcribe(_ request: TranscriptionRequest,

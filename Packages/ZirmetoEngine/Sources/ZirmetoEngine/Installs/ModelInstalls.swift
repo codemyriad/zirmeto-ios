@@ -259,7 +259,7 @@ import ZirmetoNotebook
     private func stopBySystem(_ number: Int) {
         guard installNumber == number, let installing else { return }
         let part = inFlight ?? queued.first?.part
-        let expiredSpeechRecognizer = inFlightSpeechRecognizer ?? queued.first?.speechRecognizer ?? transcriber.recognizer
+        let expiredSpeechRecognizer = inFlight != nil ? (inFlightSpeechRecognizer ?? transcriber.recognizer) : (queued.first?.speechRecognizer ?? transcriber.recognizer)
         ModelInstallDiagnostics.failure(model: part?.rawValue ?? "models", stage: "background-expiration",
                                         error: ModelError(.modelDownload))
         installNumber += 1
