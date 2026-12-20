@@ -76,7 +76,7 @@ public enum ModelRows {
     public static func size(of part: ModelPart, recognizer: SpeechRecognizer, platform: PlatformFacts) -> ModelSize {
         switch part {
         case .speech where recognizer == .parakeet:
-            .precision(ModelCatalog.parakeetPrecision, bytes: ModelDownloadPlan.fullDownloadBytes(.speech))
+            .precision(ModelCatalog.parakeetPrecision, bytes: ModelCatalog.parakeetBytes)
         case .speech where recognizer == .cohereNano:
             .precision(ModelCatalog.cohereNanoPrecision, bytes: ModelCatalog.cohereNanoBytes)
         case .speech where recognizer == .whistle: .included

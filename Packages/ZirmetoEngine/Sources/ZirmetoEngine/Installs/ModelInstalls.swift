@@ -349,8 +349,9 @@ import ZirmetoNotebook
     /// A part's weight in the background progress: its download, or for Apple's speech assets, whose size iOS does not
     /// tell, the estimate of their install.
     private func bytes(of part: ModelPart) -> Int64 {
-        part == .speech && transcriber.recognizer != .parakeet ? ModelDownloadPlan.speechInstallBytes
-            : ModelDownloadPlan.fullDownloadBytes(part)
+        let downloadedSpeech = transcriber.recognizer == .cohereNano || transcriber.recognizer == .parakeet
+        return part == .speech && !downloadedSpeech ? ModelDownloadPlan.speechInstallBytes
+            : ModelDownloadPlan.fullDownloadBytes(part, recognizer: transcriber.recognizer)
     }
 
     /// Reads the models again when the speech language changes, and when the running job's model download ends.

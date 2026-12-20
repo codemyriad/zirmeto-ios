@@ -65,22 +65,21 @@ public struct ModelDownloadPlan: Hashable, Sendable {
             (missing.contains(.speech) ? speechInstallBytes : 0) + (missing.contains(.speakers) ? speakersInstallBytes : 0),
             speakersOnly: speakersOnly)
         guard let catalog else { return plan }
-        let parakeet = recognizer == .parakeet
+        let downloadedSpeech = recognizer == .cohereNano || recognizer == .parakeet
         // The catalog's items of each missing part; the speakers row stands for both speaker models.
         func items(_ part: ModelPart) -> [ModelPlan.Item] {
             catalog.missing.filter { part == .speakers ? SpeakerModels.parts.contains($0.part) : $0.part == part }
         }
-        for part in plan.missing where part != .speech || parakeet {
+        for part in plan.missing where part != .speech || downloadedSpeech {
             if part == .speech {
-                // The speech part is missing exactly while Ultra is.
-                plan.downloadBytes[part] = fullDownloadBytes(.speech)
+                plan.downloadBytes[part] = fullDownloadBytes(.speech, recognizer: recognizer)
                 continue
             }
             let found = items(part)
             let models = found.isEmpty ? Self.models(of: part) : found.flatMap(\.models)
             plan.downloadBytes[part] = models.reduce(0) { $0 + $1.downloadBytes }
         }
-        if parakeet, plan.missing.contains(.speech) {
+        if downloadedSpeech, plan.missing.contains(.speech) {
             let all = plan.missing.flatMap(items)
             if !all.isEmpty { plan.requiredFreeBytes = ModelPlan(all).requiredFreeBytes }
         }
@@ -111,10 +110,37 @@ public struct ModelDownloadPlan: Hashable, Sendable {
     /// The download a part shows when nothing of it is installed: Ultra's for speech ("443 MB", D16; the speech
     /// detector has no row of its own), the diarizer and CAM++ for the speakers row (Settings shows the voices row as
     /// coming with it).
-    public static func fullDownloadBytes(_ part: ModelPart) -> Int64 {
-        if part == .speech { return part.primary.downloadBytes }
+    public static func fullDownloadBytes(_ part: ModelPart, recognizer: SpeechRecognizer = .cohereNano) -> Int64 {
+        if part == .speech {
+            return recognizer == .parakeet ? ModelCatalog.parakeet.downloadBytes : ModelCatalog.cohereNano.downloadBytes
+        }
         return models(of: part == .voices ? .speakers : part).reduce(0) { $0 + $1.downloadBytes }
     }
+
+    /// Rounded-up decimal transfer size (D-1662): rounds the remaining compressed byte total up once with decimal
+    /// units (e.g., 389,507,830 B -> 390 MB; 27,138,478 B -> 28 MB).
+    public enum TransferSize: Hashable, Sendable {
+        case kilobytes(Int64)
+        case megabytes(Int64)
+        case gigabyteTenths(Int64)
+
+        public init(bytes: Int64) {
+            let b = max(0, bytes)
+            if b == 0 { self = .kilobytes(0); return }
+            if b < 1_000_000 {
+                let kb = (b + 999) / 1_000
+                if kb < 1000 { self = .kilobytes(max(1, kb)); return }
+            }
+            let mb = (b + 999_999) / 1_000_000
+            if mb >= 1000 {
+                self = .gigabyteTenths((b + 99_999_999) / 100_000_000)
+            } else {
+                self = .megabytes(mb)
+            }
+        }
+    }
+
+    public var totalTransferSize: TransferSize? { totalDownloadBytes.map(TransferSize.init(bytes:)) }
 
     public var isEmpty: Bool { missing.isEmpty }
 

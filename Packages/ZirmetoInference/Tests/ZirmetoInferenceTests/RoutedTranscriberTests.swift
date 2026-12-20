@@ -7,26 +7,28 @@ import ZirmetoEngineTesting
 
 @Suite struct RoutedTranscriberTests {
     @Test func verificationChangesNewDefaultsButNeverAnExistingJobAdapter() throws {
-        let state = Mutex(SpeechModelPolicy(whistleAvailable: true, parakeetLinked: true,
+        let state = Mutex(SpeechModelPolicy(whistleAvailable: false, parakeetLinked: true,
             physicalMemory: SpeechCapability.minimumPhysicalMemory, availableMemory: nil,
-            parakeetInstallation: .missing, availableDiskBytes: .max, downloadPlan: ModelPlan.of { _ in false }))
+            parakeetInstallation: .missing, availableDiskBytes: .max, downloadPlan: ModelPlan.of { _ in false },
+            cohereLinked: true, cohereInstallation: .verified))
         let apple = FakeTranscriber(.returns([], total: 1), recognizer: .appleSpeech)
         let whistle = FakeTranscriber(.returns([], total: 1), recognizer: .whistle)
+        let cohere = FakeTranscriber(.returns([], total: 1), recognizer: .cohereNano)
         let parakeet = FakeTranscriber(.returns([], total: 1), recognizer: .parakeet)
-        let router = RoutedTranscriber(legacy: apple, candidates: [whistle, parakeet]) {
-            state.withLock { $0.selected() ?? .appleSpeech }
+        let router = RoutedTranscriber(legacy: apple, candidates: [whistle, cohere, parakeet]) {
+            state.withLock { $0.selected(preference: $0.parakeetInstallation == .verified ? .parakeet : .automatic) ?? .appleSpeech }
         }
-        #expect(router.recognizer == .whistle)
+        #expect(router.recognizer == .cohereNano)
         let existing = try router.forJob(recognizer: router.recognizer.rawValue)
         state.withLock { $0.parakeetInstallation = .checking }
-        #expect(router.recognizer == .whistle)
+        #expect(router.recognizer == .cohereNano)
         state.withLock { $0.parakeetInstallation = .verified }
         #expect(router.recognizer == .parakeet)
-        #expect(existing.recognizer == .whistle)
+        #expect(existing.recognizer == .cohereNano)
         #expect(try router.forJob(recognizer: "whistle").recognizer == .whistle)
         #expect(try router.forJob(recognizer: nil).recognizer == .appleSpeech)
         state.withLock { $0.parakeetInstallation = .missing }
-        #expect(router.recognizer == .whistle)
+        #expect(router.recognizer == .cohereNano)
     }
 
     @Test func aMissingCandidateCannotDecodeOrDownloadThroughAnotherBackend() async {

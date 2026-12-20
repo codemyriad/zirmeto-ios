@@ -519,21 +519,6 @@ private struct SpeechChoicesView: View {
     @Environment(Router.self) private var router
 
     var body: some View {
-        choice(.whistle, title: SettingsPhase2Copy.whistle, subtitle: SettingsPhase2Copy.whistleDescription)
-        if store.parakeetCapable {
-            if canRemoveParakeet {
-                choice(.parakeet, title: SettingsPhase2Copy.parakeet, subtitle: SettingsPhase2Copy.parakeetDescription)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(SettingsPhase2Copy.removeModel, action: onRemoveParakeet)
-                            .tint(Color.muted)
-                    }
-                    .contextMenu {
-                        Button(SettingsPhase2Copy.removeModel, action: onRemoveParakeet)
-                    }
-            } else {
-                choice(.parakeet, title: SettingsPhase2Copy.parakeet, subtitle: SettingsPhase2Copy.parakeetDescription)
-            }
-        }
         if store.cohereCapable {
             if canRemoveCohere {
                 cohereChoice
@@ -553,6 +538,20 @@ private struct SpeechChoicesView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("cohereNanoTradeoffNote")
+        }
+        if store.parakeetCapable {
+            if canRemoveParakeet {
+                choice(.parakeet, title: SettingsPhase2Copy.parakeet, subtitle: SettingsPhase2Copy.parakeetDescription)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(SettingsPhase2Copy.removeModel, action: onRemoveParakeet)
+                            .tint(Color.muted)
+                    }
+                    .contextMenu {
+                        Button(SettingsPhase2Copy.removeModel, action: onRemoveParakeet)
+                    }
+            } else {
+                choice(.parakeet, title: SettingsPhase2Copy.parakeet, subtitle: SettingsPhase2Copy.parakeetDescription)
+            }
         }
     }
 
@@ -697,7 +696,7 @@ private struct SpeechChoicesView: View {
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                             .accessibilityIdentifier("downloadParakeet")
                     }
-                    Text(SizeCopy.text(ModelDownloadPlan.fullDownloadBytes(.speech), locale: locale)).font(.caption).foregroundStyle(Color.muted)
+                    Text(SizeCopy.text(ModelDownloadPlan.fullDownloadBytes(.speech, recognizer: .parakeet), locale: locale)).font(.caption).foregroundStyle(Color.muted)
                     if let row = rows.first(where: { $0.part == .speech }), row.status != .notDownloaded {
                         Text(row.status.label).font(.caption).foregroundStyle(row.status.tone.color)
                     }

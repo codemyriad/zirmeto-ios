@@ -58,6 +58,14 @@ def admission(output):
                             'and unlock it with his Mac login password.')
 
 
+def verify_no_bundled_speech_weights(app: Path):
+    """D-1662 / D-1665: Cohere and other downloaded speech model weights must never ship inside the app bundle."""
+    bundled = sorted(p.relative_to(app).as_posix() for p in app.rglob("*.gguf"))
+    require(not bundled, "Bundled speech weights must not ship in app bundle: " + ", ".join(bundled))
+    require(not (app / "Cohere" / "cohere-transcribe-2.0-nano-Q4_K_M.gguf").exists(),
+            "Bundled Cohere GGUF must not ship in app bundle")
+
+
 def main(arguments):
     require(len(arguments) == 1, 'Usage: testflight-archive.py CONTEXT.json')
     require(platform.system() == 'Darwin' and platform.node().split('.')[0].lower() == 'drmeyers',
@@ -151,6 +159,7 @@ def main(arguments):
             require(sha256(Path(str(prefix) + '0')) == context[
                 ('distribution' if distribution else 'development') + '_certificate_sha256'], 'Signing identity changed')
         require(not (app / 'WhistleTests').exists(), 'Lab fixtures must not ship')
+        verify_no_bundled_speech_weights(app)
         for name in ('SherpaOnnxC.framework', 'onnxruntime.framework'):
             require(not (app / 'Frameworks' / name).exists(), 'Static framework stub must not ship')
         manifest = json.loads((app / 'Whistle/manifest.json').read_text())

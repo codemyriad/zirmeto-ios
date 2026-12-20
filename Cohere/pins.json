@@ -15,5 +15,34 @@
       "bytes": 1734,
       "sha256": "04119f1b41e0629a9872b724080c2f8470c9ccac3e14be702b3b05d64df662c0"
     }
-  ]
+  ],
+  "bundledWeights": false,
+  "model": {
+    "id": "cohere-transcribe-2-nano-q4km-v1",
+    "name": "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+    "bytes": 334728224,
+    "sha256": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+    "upstream": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano",
+    "quantized": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11",
+    "license": "Apache-2.0",
+    "download": {
+      "name": "cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst",
+      "url": "https://dist.gocassini.com/models/files/6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7/cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst",
+      "bytes": 297453684,
+      "sha256": "6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7"
+    }
+  },
+  "vad": {
+    "id": "silero-vad-6.3",
+    "name": "silero-vad-6.3.onnx",
+    "bytes": 2204103,
+    "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+    "license": "MIT",
+    "download": {
+      "name": "silero_vad.onnx.zst",
+      "url": "https://dist.gocassini.com/models/files/6f3f95fb26aa9f1b4418ff4f49463d6e6cf1ee0bd7a9f276ffe6d7b032435e78/silero_vad.onnx.zst",
+      "bytes": 1914337,
+      "sha256": "6f3f95fb26aa9f1b4418ff4f49463d6e6cf1ee0bd7a9f276ffe6d7b032435e78"
+    }
+  }
 }

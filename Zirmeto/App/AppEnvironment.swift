@@ -57,6 +57,7 @@ import ZirmetoEngineTesting
     /// The local models that may refine titles (`qwen3.5-0.8b-q4_k_m` via `ZirmetoLlama` when installed and eligible).
     var titleModels: @Sendable () async -> [TitleRefinementModel] = { [] }
     var downloadTranscriber: (any Transcribing)?
+    var parakeetDownloadTranscriber: (any Transcribing)?
     /// Apple's on-device model for titles: only the live app has it, so no test's titles depend on the machine it runs on.
     var appleTitleModel: AppleTitleModel?
 
@@ -153,9 +154,10 @@ import ZirmetoEngineTesting
         #else
         let arm64 = false
         #endif
+        // Whistle is retired (D-1662 / D-1665); historical Whistle transcripts remain readable.
         let whistleCapability = WhistleCapability.bundled(arm64: arm64,
-            osSupported: LivePlatform.whistleOperatingSystemSupported, cpuSupported: LivePlatform.whistleCPUSupported,
-            bundleVerified: WhistleRuntime.cachedBundleVerification() == true, physicalMemory: ProcessInfo.processInfo.physicalMemory)
+            osSupported: false, cpuSupported: false,
+            bundleVerified: false, physicalMemory: ProcessInfo.processInfo.physicalMemory)
         let cohereLinked = CohereRuntime.isAvailable
         @MainActor final class StoreRef { weak var value: SpeechModelsStore? }
         let storeRef = StoreRef()
@@ -237,11 +239,13 @@ import ZirmetoEngineTesting
             acceptanceProvider: { speechModels.whistleCapability })
         var candidates: [any Transcribing] = [apple, whistle]
         if first.recognizer == .parakeet { candidates.append(first) }
+        var cohereTranscriber: CohereTranscriber?
         if cohereLinked && SpeechCapability.cohereCapable(physicalMemory: ProcessInfo.processInfo.physicalMemory) {
             let cohere = CohereTranscriber(
-                models: .init(root: models.root),
+                models: .init(installer: models.installer, root: models.root, online: { NetworkPath.shared.isOnline }),
                 runtime: CohereRuntime.speech(makeDetector: SherpaRuntime.speech.makeDetector)
             )
+            cohereTranscriber = cohere
             candidates.append(cohere)
         }
         let speech = RoutedTranscriber(legacy: legacy, candidates: candidates) { speechModels.selectedRecognizer() }
@@ -301,7 +305,8 @@ import ZirmetoEngineTesting
                 ))
             }
         )
-        value.downloadTranscriber = first.recognizer == .parakeet ? first : speech
+        value.downloadTranscriber = cohereTranscriber ?? (first.recognizer == .parakeet ? first : speech)
+        value.parakeetDownloadTranscriber = first.recognizer == .parakeet ? first : nil
         value.appleTitleModel = .system
         if laboratory {
             value.models = modelRoot

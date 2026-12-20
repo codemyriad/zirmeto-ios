@@ -16,7 +16,7 @@ import ZirmetoNotebook
             let expected: [ModelPart] = part == .speech ? [.speech] : [.speakers]
             XCTAssertEqual(plan.missing, expected)
             XCTAssertEqual(Set(plan.downloadBytes.keys), Set(expected))
-            XCTAssertEqual(plan.totalDownloadBytes, ModelDownloadPlan.fullDownloadBytes(part))
+            XCTAssertEqual(plan.totalDownloadBytes, ModelDownloadPlan.fullDownloadBytes(part, recognizer: .parakeet))
         }
     }
     func testEachSettingsRowActuallyRequestsOnlyItsConsentedInstallGroup() async throws {

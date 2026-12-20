@@ -38,11 +38,13 @@ import ZirmetoNotebook
         #expect(await router.speechLanguages().isEmpty)
         await #expect(throws: TranscriptionError.failed(.model)) { try await router.transcribe(request) { _ in } }
         #expect(throws: Never.self) { try router.forJob(recognizer: "appleSpeech") }
-        facts.whistleAvailable = true
-        let available = RoutedTranscriber(legacy: UnavailableSpeechTranscriber(), candidates: [whistle]) { [facts] in
+        let cohere = FakeTranscriber(.returns([], total: 1), recognizer: .cohereNano)
+        facts.cohereLinked = true
+        facts.physicalMemory = SpeechCapability.minimumPhysicalMemory
+        let available = RoutedTranscriber(legacy: UnavailableSpeechTranscriber(), candidates: [cohere]) { [facts] in
             facts.recognizer(platform: .iOS18) ?? .appleSpeech
         }
-        #expect(available.recognizer == .whistle)
+        #expect(available.recognizer == .cohereNano)
         #expect(await available.unavailability(locale: .current) == nil)
     }
 }

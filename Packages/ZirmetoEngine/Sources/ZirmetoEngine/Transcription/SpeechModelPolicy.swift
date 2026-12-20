@@ -57,20 +57,23 @@ public struct SpeechModelPolicy: Sendable {
     /// Nil lets the caller consider a separately checked Apple candidate or show the unavailable state.
     /// Cohere Transcribe 2 Nano never auto-promotes: `.automatic` still selects Parakeet (once verified) or Whistle.
     public func selected(preference: SpeechModelPreference = .automatic) -> SpeechRecognizer? {
+        if preference == .parakeet, parakeetInstallation == .verified, parakeetRunnable { return .parakeet }
         if preference == .cohereNano, cohereInstallation == .verified, cohereRunnable { return .cohereNano }
-        if preference == .whistle, whistleAvailable { return .whistle }
+        if cohereInstallation == .verified, cohereRunnable { return .cohereNano }
         if parakeetInstallation == .verified, parakeetRunnable { return .parakeet }
-        return whistleAvailable ? .whistle : nil
+        return nil
     }
 
-    /// The recognizer new jobs use: `selected`, else Apple speech where the system has it (its adapter checks the
-    /// device and the locale before a job is admitted), else Parakeet where the device can hold it, so a Transcribe
-    /// asks for its download (Android picks Parakeet whenever the included model cannot run). Nil when no recognizer
-    /// can run here: the job is refused as `JobFailure.model`.
+    /// The recognizer new jobs use: `selected` (verified installed Cohere or explicit Parakeet), else the preferred
+    /// downloadable engine (Cohere Transcribe 2 Nano by default, or Parakeet when explicitly requested / when Cohere
+    /// is unsupported), else Apple speech where the system has it. Whistle is retired (D-1662 / D-1665).
     public func recognizer(preference: SpeechModelPreference = .automatic, platform: PlatformFacts) -> SpeechRecognizer? {
         if let selected = selected(preference: preference) { return selected }
+        if preference == .parakeet, parakeetCapable { return .parakeet }
+        if cohereCapable { return .cohereNano }
+        if parakeetCapable { return .parakeet }
         if platform.appleSpeech { return .appleSpeech }
-        return parakeetCapable ? .parakeet : nil
+        return nil
     }
 
     public var canSuggestParakeet: Bool {

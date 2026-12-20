@@ -8,7 +8,7 @@ extension ModelPart {
     /// The model that makes the part ready: Parakeet, the Nemotron diarizer, the CAM++ voiceprint model.
     public var primary: ModelDescriptor {
         switch self {
-        case .speech: ModelCatalog.parakeet
+        case .speech: ModelCatalog.cohereNano
         case .speakers: ModelCatalog.diarization
         case .voices: ModelCatalog.voiceprint
         }
@@ -79,13 +79,21 @@ public struct ModelPlan: Hashable, Sendable {
     /// install needs about 1231 MiB and shows 1230; the space check itself compares bytes).
     public var requiredFreeMebibytes: Int64 { missing.isEmpty ? 0 : ModelCatalog.mebibytes(requiredFreeBytes) }
 
-    /// The plan for the models `ready` reports, in `ModelPart` order.
-    public static func of(ready: (ModelDescriptor) -> Bool) -> ModelPlan {
-        ModelPlan(ModelPart.allCases.filter { !ready($0.primary) }.map { Item($0, $0.models.filter { !ready($0) }) })
+    /// The plan for the models `ready` reports, in `ModelPart` order, using `speech` for `.speech`.
+    public static func of(ready: (ModelDescriptor) -> Bool,
+                          speech: ModelDescriptor = ModelCatalog.cohereNano) -> ModelPlan {
+        ModelPlan(ModelPart.allCases.compactMap { part in
+            let primary = part == .speech ? speech : part.primary
+            guard !ready(primary) else { return nil }
+            let models = ([primary] + part.extras).filter { !ready($0) }
+            return Item(part, models)
+        })
     }
 
-    /// The plan for the models installed under `root`.
-    public static func of(root: URL) -> ModelPlan { of { $0.ready(in: root) } }
+    /// The plan for the models installed under `root`, using `speech` for `.speech`.
+    public static func of(root: URL, speech: ModelDescriptor = ModelCatalog.cohereNano) -> ModelPlan {
+        of(ready: { $0.ready(in: root) }, speech: speech)
+    }
 }
 
 /// A model install that failed, as Android's `UserFacingException` carries it: the core failure (`DOWNLOAD`,

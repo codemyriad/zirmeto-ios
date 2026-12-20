@@ -202,10 +202,10 @@ public final class ModelRepository: Sendable {
         }
     }
 
-    /// `models.consentAt` present or Parakeet installed.
+    /// `models.consentAt` present, or Cohere or Parakeet already installed.
     public func consented() async -> Bool {
         if await consent.consentAt() != nil { return true }
-        return ModelCatalog.parakeet.ready(in: root)
+        return ModelCatalog.cohereNano.ready(in: root) || ModelCatalog.parakeet.ready(in: root)
     }
 
     public func recordConsent() async {
@@ -216,7 +216,7 @@ public final class ModelRepository: Sendable {
     public func recordDeclined() async { await consent.recordDeclined() }
 
     /// What a download still has to install, with sizes and the free space it needs.
-    public func plan() -> ModelPlan { ModelPlan.of(root: root) }
+    public func plan(speech: ModelDescriptor = ModelCatalog.cohereNano) -> ModelPlan { ModelPlan.of(root: root, speech: speech) }
 
     public func ready(_ part: ModelPart) -> Bool { part.primary.ready(in: root) }
 
@@ -469,7 +469,7 @@ public final class ModelRepository: Sendable {
     public static func removePart(_ part: ModelPart, in root: URL,
                                   verifier: ModelVerifier = .shared) async throws {
         let targets: [ModelDescriptor] = switch part {
-        case .speech: ModelPart.speech.models + [ModelCatalog.legacyParakeet]
+        case .speech: ModelPart.speech.models + [ModelCatalog.parakeet, ModelCatalog.legacyParakeet]
         case .speakers, .voices: [ModelCatalog.diarization, ModelCatalog.voiceprint]
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in

@@ -48,7 +48,8 @@ public struct ParakeetTranscriber: Transcribing {
         /// The shared installer of `installer`'s repository root: what the app passes.
         public init(installer: PinnedModelInstaller, root: URL, online: @escaping @Sendable () -> Bool,
                     verifier: ModelVerifier = .shared) {
-            self.init(root: root, online: online, install: { try await installer.install($0, onProgress: $1) },
+            self.init(root: root, online: online,
+                      install: { try await installer.install($0, speech: ModelCatalog.parakeet, onProgress: $1) },
                       verifier: verifier)
         }
 
@@ -132,8 +133,8 @@ public struct ParakeetTranscriber: Transcribing {
     /// detector that is missing, plus the largest of their downloads (`ModelPlan`); a fresh install's figure once
     /// Ultra is installed (the figure of a later install, after the model was removed).
     public var assetInstallBytes: Int64 {
-        let missing = ModelPlan.of(root: models.root).missing.filter { $0.part == .speech }
-        return ModelPlan(missing.isEmpty ? [ModelPlan.Item(.speech, ModelPart.speech.models)] : missing).requiredFreeBytes
+        let missing = ModelPlan.of(root: models.root, speech: ModelCatalog.parakeet).missing.filter { $0.part == .speech }
+        return ModelPlan(missing.isEmpty ? [ModelPlan.Item(.speech, [ModelCatalog.parakeet, ModelCatalog.vad])] : missing).requiredFreeBytes
     }
 
     public func transcribe(_ request: TranscriptionRequest,

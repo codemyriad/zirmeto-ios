@@ -51,10 +51,11 @@ public struct ModelInstaller: Sendable {
 
     public init(store: any ModelStore) { self.store = store }
 
-    /// Installs the missing models of `parts`.
+    /// Installs the missing models of `parts`, using `speech` for `.speech`.
     public func install(_ parts: Set<ModelPart>,
+                        speech: ModelDescriptor = ModelCatalog.cohereNano,
                         onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> InstallOutcome {
-        let missing = ModelPlan.of(ready: store.ready).missing.filter { parts.contains($0.part) }
+        let missing = ModelPlan.of(ready: store.ready, speech: speech).missing.filter { parts.contains($0.part) }
         // A Parakeet installed earlier without its detector: the detector alone is fetched (best effort).
         let speechMissing = missing.contains { $0.part == .speech }
         let detectorOnly = parts.contains(.speech) && !speechMissing && !store.ready(ModelCatalog.vad)
@@ -123,7 +124,7 @@ public struct ModelInstaller: Sendable {
                 if Self.isCancellation(error) { throw CancellationError() }
                 failure = Self.downloadError(error, online: store.hasValidatedNetwork)
             }
-            if let failure, model == item.part.primary { return failure }
+            if let failure, model == item.models.first { return failure }
             completed += model.downloadBytes
         }
         return nil

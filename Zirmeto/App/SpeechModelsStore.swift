@@ -117,7 +117,7 @@ import ZirmetoWhistle
     var policy: SpeechModelPolicy {
         SpeechModelPolicy(whistleAvailable: whistle.withLock { $0.available }, parakeetLinked: parakeetCapable,
             physicalMemory: physicalMemory, availableMemory: availableMemory(), parakeetInstallation: effectiveInstallation(installation),
-            availableDiskBytes: storage.availableBytes(at: root), downloadPlan: ModelPlan.of(root: root),
+            availableDiskBytes: storage.availableBytes(at: root), downloadPlan: ModelPlan.of(root: root, speech: ModelCatalog.parakeet),
             cohereLinked: cohereCapable, cohereInstallation: effectiveCohereInstallation(cohereInstallation))
     }
 
@@ -174,7 +174,17 @@ import ZirmetoWhistle
         if let remove {
             try await remove(root, verifier)
         } else {
-            try await ModelRepository.removePart(.speech, in: root, verifier: verifier)
+            let root = root
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                DispatchQueue.global(qos: .utility).async {
+                    do {
+                        try ModelRepository.removeModels([ModelCatalog.parakeet, ModelCatalog.legacyParakeet], in: root, verifier: verifier)
+                        continuation.resume()
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
         }
         if preference == .parakeet {
             preference = .automatic

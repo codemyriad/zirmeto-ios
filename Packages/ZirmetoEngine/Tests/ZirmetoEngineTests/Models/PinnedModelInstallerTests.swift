@@ -71,7 +71,7 @@ import ZirmetoNotebook
         try await waitUntil { [fetcher] in fetcher.started }
         let job = Task { [owner, all] in try await owner.install(all) }
         try await waitUntil("The second install never waited for the first") { [owner] in owner.waitingForEnd == 1 }
-        #expect(fetcher.fetched == [Self.key(ModelCatalog.parakeet)], "the second install waits for the first")
+        #expect(fetcher.fetched == [Self.key(ModelPart.speech.primary)], "the second install waits for the first")
 
         release.open()
         #expect(try await job.value == .installed())
@@ -91,9 +91,9 @@ import ZirmetoNotebook
         try await waitUntil { [owner] in owner.status == .idle }
         #expect(release.interrupted)
         // The parts stay in the model's staging directory, and no revision appears.
-        let part = ModelCatalog.parakeet.staging(in: models.root).appendingPathComponent("encoder.int8.onnx.part")
+        let part = ModelPart.speech.primary.staging(in: models.root).appendingPathComponent("cohere-transcribe-2.0-nano-Q4_K_M.gguf.part")
         #expect(exists(part))
-        #expect(!exists(ModelCatalog.parakeet.directory(in: models.root)))
+        #expect(!exists(ModelPart.speech.primary.directory(in: models.root)))
         #expect(models.status[.speech] == .missing(consented: true))
     }
 
@@ -124,7 +124,7 @@ import ZirmetoNotebook
 
         release.open()
         #expect(try await job.value == .installed())
-        #expect(fetcher.fetched == [Self.key(ModelCatalog.parakeet), Self.key(ModelCatalog.vad)], "nothing else fetched")
+        #expect(fetcher.fetched == [Self.key(ModelPart.speech.primary), Self.key(ModelCatalog.vad)], "nothing else fetched")
     }
 
     /// The Cancel of a standalone download that nobody else waits on stops the install; its `.part` files stay.
@@ -137,7 +137,7 @@ import ZirmetoNotebook
         installs.cancel()
         try await waitUntil { [owner] in owner.status == .idle }
         #expect(release.interrupted)
-        #expect(exists(ModelCatalog.parakeet.staging(in: models.root).appendingPathComponent("encoder.int8.onnx.part")))
+        #expect(exists(ModelPart.speech.primary.staging(in: models.root).appendingPathComponent("cohere-transcribe-2.0-nano-Q4_K_M.gguf.part")))
     }
 
     // ports: ModelInstallOwnerTest#aRequestRightAfterACancelWaitsForTheCancelledFetchToEnd
@@ -151,7 +151,7 @@ import ZirmetoNotebook
         try await waitUntil("The request never waited for the cancelled fetch") { [owner, release] in
             release.interrupted && owner.waitingForEnd == 1
         }
-        #expect(fetcher.fetched == [Self.key(ModelCatalog.parakeet)], "no second fetch while the first one runs")
+        #expect(fetcher.fetched == [Self.key(ModelPart.speech.primary)], "no second fetch while the first one runs")
 
         release.open()
         #expect(try await again.value == .installed())
@@ -168,7 +168,7 @@ import ZirmetoNotebook
 
         try await waitUntil { [owner] in owner.status == .idle }
         #expect(release.interrupted)
-        #expect(fetcher.fetched == [Self.key(ModelCatalog.parakeet)])
+        #expect(fetcher.fetched == [Self.key(ModelPart.speech.primary)])
     }
 
     // ports: ModelInstallOwnerTest#anInstallCancelledBeforeItsBodyRunsLeavesTheOwnerIdle
@@ -261,8 +261,8 @@ private final class GatedFetcher: ModelFetching, Sendable {
             state.mostInFlight = max(state.mostInFlight, state.inFlight)
         }
         defer { state.withLock { $0.inFlight -= 1 } }
-        if model == ModelCatalog.parakeet {
-            let part = directory.appendingPathComponent("encoder.int8.onnx.part")
+        if model == ModelPart.speech.primary {
+            let part = directory.appendingPathComponent("cohere-transcribe-2.0-nano-Q4_K_M.gguf.part")
             try Data(count: 1024).write(to: part)
             state.withLock { $0.started = true }
             try await release.wait()

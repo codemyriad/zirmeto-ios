@@ -89,5 +89,23 @@ class MainCITriggerTests(unittest.TestCase):
         self.assertIn('python3 scripts/test-testflight-archive.py', workflow)
 
 
+
+
+class NoBundledSpeechWeightsTests(unittest.TestCase):
+    def test_clean_app_bundle_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Zirmeto.app"
+            (app / "Frameworks").mkdir(parents=True)
+            archive_worker.verify_no_bundled_speech_weights(app)
+
+    def test_bundled_cohere_gguf_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Zirmeto.app"
+            (app / "Cohere").mkdir(parents=True)
+            (app / "Cohere" / "cohere-transcribe-2.0-nano-Q4_K_M.gguf").write_bytes(b"GGUF")
+            with self.assertRaises(RuntimeError) as ctx:
+                archive_worker.verify_no_bundled_speech_weights(app)
+            self.assertIn("Bundled speech weights must not ship", str(ctx.exception))
+
 if __name__ == '__main__':
     unittest.main()

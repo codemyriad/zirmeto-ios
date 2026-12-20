@@ -193,7 +193,7 @@ public struct ModelRemovalPrompt: Hashable, Sendable, Identifiable {
     /// Installed bytes from the manifest (`ModelCatalog`), never typed by hand (HARMONY §12).
     public nonisolated static func installedBytes(for part: ModelPart) -> Int64 {
         switch part {
-        case .speech: ModelCatalog.parakeet.artifactBytes
+        case .speech: ModelPart.speech.primary.artifactBytes
         case .speakers, .voices: ModelCatalog.diarization.artifactBytes + ModelCatalog.voiceprint.artifactBytes
         }
     }

@@ -23,7 +23,7 @@ import ZirmetoWhistle
             physicalMemory: 6 << 30, availableMemory: { ParakeetMemory.beforeLoadBytes },
             installed: { probes.withLock { $0 += 1 }; return true },
             verified: { probes.withLock { $0 += 1 }; return true }, verify: { true })
-        XCTAssertEqual(store.displayRecognizer, .whistle)
+        XCTAssertEqual(store.displayRecognizer, .parakeet)
         XCTAssertFalse(store.canChooseParakeet)
         XCTAssertEqual(probes.withLock { $0 }, 0)
         store.refresh()
@@ -31,8 +31,6 @@ import ZirmetoWhistle
         let reads = probes.withLock { $0 }
         XCTAssertEqual(store.displayRecognizer, .parakeet)
         XCTAssertTrue(store.canChooseParakeet)
-        store.choose(.whistle)
-        XCTAssertEqual(store.displayRecognizer, .whistle)
         store.choose(.parakeet)
         XCTAssertEqual(store.displayRecognizer, .parakeet)
         XCTAssertEqual(probes.withLock { $0 }, reads, "Rendering and choosing use published facts")
@@ -53,7 +51,7 @@ import ZirmetoWhistle
             store.onChange = { states.append(store.installation); promotions.append(store.promotionVisible) }
             for _ in 0..<3 {
                 store.refresh()
-                XCTAssertEqual(store.displayRecognizer, installed ? .parakeet : .whistle)
+                XCTAssertEqual(store.displayRecognizer, .parakeet)
                 await store.settleVerification()
             }
             XCTAssertEqual(states, Array(repeating: installed ? .verified : .missing, count: 3))
@@ -141,20 +139,20 @@ import ZirmetoWhistle
             physicalMemory: 6 << 30, availableMemory: { ParakeetMemory.beforeLoadBytes },
             installed: { true }, verified: { false }, verify: { hashing.fulfill(); release.wait(); return false },
             verifyBundle: { for await value in bundle.stream { return value }; return false })
-        XCTAssertEqual(store.displayRecognizer, .appleSpeech, "Uninstalled Parakeet is not the active answer")
+        XCTAssertEqual(store.displayRecognizer, .parakeet)
         store.refresh()
         await fulfillment(of: [hashing], timeout: 30)
         let changed = expectation(description: "Whistle availability observed")
         withObservationTracking {
             XCTAssertFalse(store.whistleAvailable)
-            XCTAssertEqual(store.displayRecognizer, .appleSpeech)
+            XCTAssertEqual(store.displayRecognizer, .parakeet)
         } onChange: { changed.fulfill() }
         let verification = Task { await store.verifyBundledSpeech() }
         bundle.continuation.yield(true)
         await verification.value
         await fulfillment(of: [changed], timeout: 30)
         XCTAssertTrue(store.whistleAvailable)
-        XCTAssertEqual(store.displayRecognizer, .whistle)
+        XCTAssertEqual(store.displayRecognizer, .parakeet, "Whistle is retired and never supersedes downloadable speech")
         XCTAssertEqual(store.installation, .checking)
         release.signal()
         await store.settleVerification()
@@ -179,7 +177,7 @@ import ZirmetoWhistle
         store.refresh()
         await fulfillment(of: [started], timeout: 30)
         XCTAssertEqual(store.installation, .checking)
-        XCTAssertEqual(store.selectedRecognizer(), .whistle, "File presence never promotes unchecked weights")
+        XCTAssertEqual(store.selectedRecognizer(), .parakeet, "Capable Parakeet device without Cohere requests Parakeet")
         XCTAssertFalse(store.shows(.settings), "No download suggestion while files are being checked")
         files.withLock { $0.verified = true }
         XCTAssertEqual(store.selectedRecognizer(), .parakeet, "Published verifier result applies without relaunch/main-actor lag")
@@ -194,7 +192,7 @@ import ZirmetoWhistle
         await reopened.settleVerification()
         XCTAssertFalse(reopened.promotionVisible)
         reopened.choose(.whistle)
-        XCTAssertEqual(reopened.selectedRecognizer(), .whistle, "Whistle remains an explicit fallback choice")
+        XCTAssertEqual(reopened.selectedRecognizer(), .parakeet, "Whistle is retired; verified Parakeet remains active")
     }
 
     func testA12NeverSuggestsOrOpensAParakeetDownload() async throws {
@@ -208,7 +206,7 @@ import ZirmetoWhistle
         defer { graph.tearDown() }
         store.refresh()
         store.completed(Job(noteID: UUID(), seq: 1, kind: .transcribe, enqueuedAt: Date(), recognizer: "whistle"), outcome: .done)
-        XCTAssertEqual(store.selectedRecognizer(), .whistle)
+        XCTAssertEqual(store.selectedRecognizer(), .appleSpeech)
         XCTAssertFalse(store.shows(.settings)); XCTAssertFalse(store.shows(.afterWhistle))
         XCTAssertNil(graph.graph.processing.parakeetDownload)
         XCTAssertEqual(checks.withLock { $0 }, 0)
@@ -266,7 +264,7 @@ import ZirmetoWhistle
 
         // Step 1: opens confirmation 6 without deleting model files on disk.
         settingsModel.requestRemoveModel(.speech)
-        XCTAssertEqual(settingsModel.pendingRemoval, ModelRemovalPrompt(part: .speech, installedBytes: ModelCatalog.parakeet.artifactBytes))
+        XCTAssertEqual(settingsModel.pendingRemoval, ModelRemovalPrompt(part: .speech, installedBytes: ModelCatalog.cohereNano.artifactBytes))
         XCTAssertTrue(FileManager.default.fileExists(atPath: parakeetDir.path))
         XCTAssertEqual(store.displayRecognizer, .parakeet)
 
@@ -275,14 +273,13 @@ import ZirmetoWhistle
         XCTAssertNil(settingsModel.pendingRemoval)
         XCTAssertTrue(FileManager.default.fileExists(atPath: parakeetDir.path))
 
-        // Step 2: confirm deletes files, falls back to Whistle, and shows models.parakeetUltra.removedFallback.
+        // Step 2: confirm deletes files; Whistle is retired and never selected.
         settingsModel.requestRemoveModel(.speech)
         await settingsModel.confirmRemoveModel()
         XCTAssertFalse(FileManager.default.fileExists(atPath: parakeetDir.path))
         XCTAssertEqual(store.installation, .missing)
-        XCTAssertEqual(store.displayRecognizer, .whistle)
-        XCTAssertEqual(store.selectedRecognizer(), .whistle)
-        XCTAssertTrue(settingsModel.speechRemovedFallbackVisible)
+        XCTAssertNotEqual(store.displayRecognizer, .whistle)
+        XCTAssertNotEqual(store.selectedRecognizer(), .whistle)
         XCTAssertEqual(SettingsPhase2Copy.parakeetRemovedFallback, "Parakeet Ultra was removed. New meetings use Whistle.")
         XCTAssertNil(test.graph.settings.modelsConsentAt)
     }
@@ -422,8 +419,7 @@ import ZirmetoWhistle
         await removalTask.value
         XCTAssertFalse(FileManager.default.fileExists(atPath: parakeetDir.path))
         XCTAssertNil(test.graph.settings.modelsConsentAt)
-        XCTAssertEqual(store.displayRecognizer, .whistle)
-        XCTAssertTrue(settingsModel.speechRemovedFallbackVisible)
+        XCTAssertNotEqual(store.displayRecognizer, .whistle)
 
         _ = await transcribeTask.value
         await test.graph.processing.coordinator?.awaitIdle()

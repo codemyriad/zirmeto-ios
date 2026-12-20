@@ -31,6 +31,7 @@ public final class PinnedModelInstaller: Sendable {
     private struct Install {
         let number: Int
         let parts: Set<ModelPart>
+        let speech: ModelDescriptor
         var task: Task<InstallOutcome, any Error>?
         var waiting: [UUID: CheckedContinuation<InstallOutcome, any Error>] = [:]
         var listeners: [UUID: @Sendable (DownloadProgress) -> Void] = [:]
@@ -82,9 +83,9 @@ public final class PinnedModelInstaller: Sendable {
     /// caller stops its wait; the install goes on while another caller waits. `granted` says the caller has its
     /// consent already (the speaker models, which have a consent of their own on iOS); otherwise the install asks
     /// `ModelRepository.consented()`.
-    public func install(_ parts: Set<ModelPart>, granted: Bool = false,
+    public func install(_ parts: Set<ModelPart>, speech: ModelDescriptor = ModelCatalog.cohereNano, granted: Bool = false,
                         onProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }) async throws -> InstallOutcome {
-        try await install(parts, onProgress, granted: granted)
+        try await install(parts, speech: speech, onProgress, granted: granted)
     }
 
     /// Cancels the install that runs now, if any: every caller stops waiting with `CancellationError`. Its `.part`
@@ -103,7 +104,8 @@ public final class PinnedModelInstaller: Sendable {
         for waiter in waiting { waiter.resume(throwing: CancellationError()) }
     }
 
-    private func install(_ parts: Set<ModelPart>, _ onProgress: @escaping @Sendable (DownloadProgress) -> Void,
+    private func install(_ parts: Set<ModelPart>, speech: ModelDescriptor,
+                         _ onProgress: @escaping @Sendable (DownloadProgress) -> Void,
                          granted: Bool) async throws -> InstallOutcome {
         precondition(!parts.isEmpty, "No model part to install")
         while true {
@@ -112,7 +114,7 @@ public final class PinnedModelInstaller: Sendable {
             do {
                 return try await withTaskCancellationHandler {
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<InstallOutcome, any Error>) in
-                        attach(request, parts, onProgress, granted, continuation)
+                        attach(request, parts, speech, onProgress, granted, continuation)
                     }
                 } onCancel: {
                     // Publish before taking the owner lock: attachment either sees this flag or installs the
@@ -130,23 +132,24 @@ public final class PinnedModelInstaller: Sendable {
     /// Joins or starts the install of `parts`, or resumes `continuation` with `Busy` when another part set runs or the
     /// current install is being cancelled (its fetch can block until the read timeout, and a new install must not fetch
     /// the same files at the same time).
-    private func attach(_ request: RequestCancellation, _ parts: Set<ModelPart>, _ listener: @escaping @Sendable (DownloadProgress) -> Void,
+    private func attach(_ request: RequestCancellation, _ parts: Set<ModelPart>, _ speech: ModelDescriptor,
+                        _ listener: @escaping @Sendable (DownloadProgress) -> Void,
                         _ granted: Bool,
                         _ continuation: CheckedContinuation<InstallOutcome, any Error>) {
         let id = request.id
         enum Attached { case joined(Status), started(Task<InstallOutcome, any Error>, Int, Status), busy(Int), left }
         let attached: Attached = fields.withLock { fields in
             if request.isCancelled { return .left }
-            if let running = fields.current, running.cancelling || running.parts != parts { return .busy(running.number) }
+            if let running = fields.current, running.cancelling || running.parts != parts || running.speech != speech { return .busy(running.number) }
             var started: (Task<InstallOutcome, any Error>, Int)?
             if fields.current == nil {
                 fields.installs += 1
                 let number = fields.installs
                 // Only a real executor goes to `Task(executorPreference:)`: on iOS 18 a nil preference crashes the
                 // concurrency runtime (SIGSEGV in swift_task_create_commonImpl, seen on 18.2), while iOS 26 accepts it.
-                let operation: @Sendable () async throws -> InstallOutcome = { try await self.run(number, parts, granted: granted) }
+                let operation: @Sendable () async throws -> InstallOutcome = { try await self.run(number, parts, speech: speech, granted: granted) }
                 let task = if let executor { Task(executorPreference: executor, operation: operation) } else { Task(operation: operation) }
-                fields.current = Install(number: number, parts: parts, task: task)
+                fields.current = Install(number: number, parts: parts, speech: speech, task: task)
                 started = (task, number)
             }
             fields.current?.waiting[id] = continuation
@@ -210,7 +213,7 @@ public final class PinnedModelInstaller: Sendable {
     }
 
     /// The install task: Android's `ModelInstallOwner.run`.
-    private func run(_ number: Int, _ parts: Set<ModelPart>, granted: Bool) async throws -> InstallOutcome {
+    private func run(_ number: Int, _ parts: Set<ModelPart>, speech: ModelDescriptor, granted: Bool) async throws -> InstallOutcome {
         let ordered = ModelPart.allCases.filter(parts.contains)
         // A new install drops the failure an earlier one left in the status.
         for part in ordered { models.clearProgress(part) }
@@ -218,7 +221,7 @@ public final class PinnedModelInstaller: Sendable {
             try Task.checkCancellation()
             let store = RepositoryModelStore(models: models, storage: storage, online: online,
                                              consented: granted ? true : await models.consented())
-            let outcome = try await ModelInstaller(store: store).install(parts) { progress in
+            let outcome = try await ModelInstaller(store: store).install(parts, speech: speech) { progress in
                 self.models.publishProgress(progress.part, Self.statusOf(progress))
                 self.report(number, progress)
             }
