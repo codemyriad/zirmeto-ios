@@ -49,19 +49,10 @@ final class OnnxRuntimePrivacyTests: XCTestCase {
             XCTAssertTrue((0...1).contains(probability))
         }
 
-        #if arch(arm64)
+        // Whistle runtime & weights are retired and unbundled (D-1662 / D-1665); shared Silero VAD above still
+        // enforces ONNX Runtime telemetry opt-out.
         let verified = await WhistleRuntime.verifyBundle(.main)
-        XCTAssertTrue(verified)
-        let laboratory = WhistleCapability(arm64: true, operatingSystemSupported: true, bundleVerified: true,
-                                           pipelineAccepted: true, deviceAccepted: true)
-        for initial in [String?.none, "0"] {
-            if let initial { setenv(OnnxRuntimePrivacy.environmentKey, initial, 1) }
-            else { unsetenv(OnnxRuntimePrivacy.environmentKey) }
-            try await WhistleRuntime.shared.prepare(acceptance: laboratory)
-            XCTAssertEqual(OnnxRuntimePrivacy.currentValue, "1")
-            await WhistleRuntime.shared.close()
-        }
-        #endif
+        XCTAssertFalse(verified)
     }
 
     func testBothEngineOrdersKeepTelemetryOptOut() async throws {

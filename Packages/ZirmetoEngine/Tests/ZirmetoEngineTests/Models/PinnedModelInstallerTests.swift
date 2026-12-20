@@ -38,7 +38,7 @@ import ZirmetoNotebook
     private var allReady: [ModelPart: ModelStatus] { ModelPart.allCases.reduce(into: [:]) { $0[$1] = .ready } }
 
     private nonisolated static func waiters(_ owner: PinnedModelInstaller) -> Int? {
-        if case .installing(_, _, let waiters) = owner.status { waiters } else { nil }
+        if case .installing(_, _, let waiters, _) = owner.status { waiters } else { nil }
     }
 
     /// A caller that installs `parts` and waits on its own, as the standalone download from Settings does
@@ -198,6 +198,32 @@ import ZirmetoNotebook
         #expect(PinnedModelInstaller.statusOf(progress) == .downloading(percent: 25, bytes: 50, total: 200))
     }
 
+
+    @Test func concurrentCohereRequestsShareOneStagingInstallAndRespectSingleCallerCancellation() async throws {
+        let callerA = Task { [owner] in try await owner.install([.speech], speech: ModelCatalog.cohereNano) }
+        try await waitUntil { [fetcher] in fetcher.started }
+        let callerB = Task { [owner] in try await owner.install([.speech], speech: ModelCatalog.cohereNano) }
+        try await waitUntil { [owner] in Self.waiters(owner) == 2 }
+        if case .installing(let parts, _, let waiters, let speech) = owner.status {
+            #expect(parts == [.speech])
+            #expect(waiters == 2)
+            #expect(speech == ModelCatalog.cohereNano)
+        } else {
+            Issue.record("Expected installing status for shared Cohere owner")
+        }
+
+        // Cancelling one caller ends only its wait; the shared install continues for callerB without racing.
+        callerA.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await callerA.value }
+        try await waitUntil { [owner] in Self.waiters(owner) == 1 }
+        #expect(fetcher.mostInFlight == 1)
+
+        release.open()
+        let outcome = try await callerB.value
+        #expect(outcome == .installed())
+        #expect(fetcher.fetched == [Self.key(ModelCatalog.cohereNano), Self.key(ModelCatalog.vad)])
+        #expect(fetcher.mostInFlight == 1)
+    }
 }
 
 /// Speech over the shared installer, as Parakeet's standalone download installs it.

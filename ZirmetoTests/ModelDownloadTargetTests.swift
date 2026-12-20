@@ -69,4 +69,31 @@ import ZirmetoNotebook
         await fulfillment(of: [ended], timeout: 15)
     }
 
+
+    func testParakeetOfferDispatchesParakeetInstallerNotCohere() async throws {
+        let cohereRecorder = FakeModelInstallRecorder()
+        let parakeetInstalled = expectation(description: "Parakeet installer received speech request")
+        let parakeetRecorder = FakeModelInstallRecorder(onRequest: { part in
+            if part == .speech { parakeetInstalled.fulfill() }
+        })
+        let cohere = FakeTranscriber(.returns([], total: 1), status: .ready, recognizer: .cohereNano, installRecorder: cohereRecorder)
+        let parakeet = FakeTranscriber(.returns([], total: 1), status: .notDownloaded, recognizer: .parakeet, installRecorder: parakeetRecorder)
+        let test = TestGraph(transcriber: cohere, analyzer: FakeAnalyzer(modelIdentity: nil))
+        defer { test.tearDown() }
+        let parakeetPorts = ModelDownloadAdapter(
+            settings: test.graph.settings, processing: test.graph.processing,
+            transcriber: cohere, analyzer: FakeAnalyzer(modelIdentity: nil),
+            storage: FakeStorage(), notices: test.graph.noticeCenter,
+            root: test.root, models: test.root.appendingPathComponent("ZirmetoModels", isDirectory: true),
+            platform: .iOS26, downloadTranscriber: parakeet, speechOnly: true
+        )
+        let model = ModelDownloadModel(noteID: nil, ports: parakeetPorts, part: nil)
+        await model.load()
+        await model.download()
+        await fulfillment(of: [parakeetInstalled], timeout: 15)
+        await observeInstallEnd(test.graph.processing.models)
+        XCTAssertEqual(parakeetRecorder.snapshot.requested, [.speech], "Optional Parakeet offer must invoke the Parakeet installer")
+        XCTAssertEqual(parakeetRecorder.snapshot.completed, [.speech])
+        XCTAssertTrue(cohereRecorder.snapshot.requested.isEmpty, "Cohere installer must not be invoked for Parakeet offer")
+    }
 }

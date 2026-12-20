@@ -469,13 +469,27 @@ public final class ModelRepository: Sendable {
     public static func removePart(_ part: ModelPart, in root: URL,
                                   verifier: ModelVerifier = .shared) async throws {
         let targets: [ModelDescriptor] = switch part {
-        case .speech: ModelPart.speech.models + [ModelCatalog.parakeet, ModelCatalog.legacyParakeet]
+        case .speech: ModelPart.speech.models
         case .speakers, .voices: [ModelCatalog.diarization, ModelCatalog.voiceprint]
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             DispatchQueue.global(qos: .utility).async {
                 do {
                     try removeModels(targets, in: root, verifier: verifier)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Removes only optional Parakeet Ultra (current and legacy) off-main, leaving Cohere and shared Silero VAD intact.
+    public static func removeParakeet(in root: URL, verifier: ModelVerifier = .shared) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            DispatchQueue.global(qos: .utility).async {
+                do {
+                    try removeModels([ModelCatalog.parakeet, ModelCatalog.legacyParakeet], in: root, verifier: verifier)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)

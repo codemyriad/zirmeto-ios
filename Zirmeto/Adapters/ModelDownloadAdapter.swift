@@ -102,7 +102,7 @@ import ZirmetoNotebook
     /// The parts are installed now, one after another, with their progress and failure in
     /// `ProcessingStore.models` (the Settings rows and the download notice).
     func downloadModels(_ parts: [ModelPart]) {
-        processing.models.install(parts)
+        processing.models.install(parts, speechTranscriber: speechOnly ? downloadTranscriber : nil)
     }
 
     func askNotificationsOnce() async { await notices.askNotificationsOnce() }

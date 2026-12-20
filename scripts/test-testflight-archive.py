@@ -107,5 +107,23 @@ class NoBundledSpeechWeightsTests(unittest.TestCase):
                 archive_worker.verify_no_bundled_speech_weights(app)
             self.assertIn("Bundled speech weights must not ship", str(ctx.exception))
 
+
+    def test_bundled_whistle_cact_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Zirmeto.app"
+            (app / "Whistle").mkdir(parents=True)
+            (app / "Whistle" / "whistle.cact").write_bytes(b"CACT")
+            with self.assertRaises(RuntimeError) as ctx:
+                archive_worker.verify_no_bundled_speech_weights(app)
+            self.assertIn("Retired Whistle weights must not ship", str(ctx.exception))
+
+    def test_bundled_whistle_runtime_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Zirmeto.app"
+            (app / "Frameworks" / "ZirmetoWhistleRuntime.framework").mkdir(parents=True)
+            with self.assertRaises(RuntimeError) as ctx:
+                archive_worker.verify_no_bundled_speech_weights(app)
+            self.assertIn("Retired Whistle runtime must not ship", str(ctx.exception))
+
 if __name__ == '__main__':
     unittest.main()

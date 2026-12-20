@@ -47,7 +47,7 @@ public struct SpeakerModels: Sendable {
     /// left, or not downloaded. `linked` false (a build without the native runtime) is unsupported.
     public func status(linked: Bool) -> ModelPartStatus {
         guard linked else { return .unsupported }
-        if case .installing(let parts, let progress, _) = installer.status, !parts.isDisjoint(with: Self.parts) {
+        if case .installing(let parts, let progress, _, _) = installer.status, !parts.isDisjoint(with: Self.parts) {
             guard let progress, Self.parts.contains(progress.part) else { return .downloading(nil) }
             return progress.verifying ? .checking : .downloading(fraction(of: progress))
         }

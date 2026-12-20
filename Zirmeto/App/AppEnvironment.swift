@@ -169,19 +169,9 @@ import ZirmetoEngineTesting
                     }
                 }
             })
-        let cohereInstall = CohereNanoInstall(
-            repository: models.repository,
-            storage: storage,
-            online: { NetworkPath.shared.isOnline },
-            onChange: { state in
-                Task { @MainActor in
-                    storeRef.value?.cohereInstallChanged(state)
-                }
-            }
-        )
         let speechModels = SpeechModelsStore(root: modelRoot, defaults: defaults, storage: storage,
             whistle: whistleCapability, parakeetLinked: SherpaRuntime.isLinked, platform: platform,
-            cohereLinked: cohereLinked, cohereInstaller: cohereInstall)
+            cohereLinked: cohereLinked)
         storeRef.value = speechModels
         @MainActor final class SemanticStoreRef { weak var value: SemanticSearchModelStore? }
         let semanticStoreRef = SemanticStoreRef()

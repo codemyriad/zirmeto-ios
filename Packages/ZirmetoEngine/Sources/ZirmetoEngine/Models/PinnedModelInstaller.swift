@@ -25,7 +25,7 @@ public final class PinnedModelInstaller: Sendable {
         case idle
         /// An install of `parts` runs. `progress` is its latest report (nil before the first byte); `waiters` counts
         /// every caller that waits.
-        case installing(parts: Set<ModelPart>, progress: DownloadProgress?, waiters: Int)
+        case installing(parts: Set<ModelPart>, progress: DownloadProgress?, waiters: Int, speech: ModelDescriptor = ModelCatalog.cohereNano)
     }
 
     private struct Install {
@@ -277,7 +277,7 @@ public final class PinnedModelInstaller: Sendable {
     /// The status from the fields, stored in them.
     private static func publish(_ fields: inout Fields) -> Status {
         if let install = fields.current, !install.cancelling {
-            fields.status = .installing(parts: install.parts, progress: install.progress, waiters: install.waiting.count)
+            fields.status = .installing(parts: install.parts, progress: install.progress, waiters: install.waiting.count, speech: install.speech)
         }
         return fields.status
     }

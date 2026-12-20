@@ -16,14 +16,12 @@ import ZirmetoNotebook
     @ObservationIgnored let platform: PlatformFacts
     @ObservationIgnored private let modelsRoot: URL
     @ObservationIgnored private let verifier: ModelVerifier
-    @ObservationIgnored private let removePart: @Sendable (ModelPart, URL, ModelVerifier) async throws -> Void
+    @ObservationIgnored private let removePart: (@Sendable (ModelPart, URL, ModelVerifier) async throws -> Void)?
 
     init(settings: SettingsStore, library: LibraryStore, voices: VoicesStore, processing: ProcessingStore,
          notices: NoticeCenter, transcriber: any Transcribing, platform: PlatformFacts,
          modelsRoot: URL = ModelCatalog.defaultRoot, verifier: ModelVerifier = .shared,
-         removePart: @escaping @Sendable (ModelPart, URL, ModelVerifier) async throws -> Void = {
-             try await ModelRepository.removePart($0, in: $1, verifier: $2)
-         },
+         removePart: (@Sendable (ModelPart, URL, ModelVerifier) async throws -> Void)? = nil,
          defaults: UserDefaults = .standard) {
         self.settings = settings; self.library = library; self.voicesStore = voices; self.processing = processing
         self.notices = notices; self.transcriber = transcriber; self.platform = platform
@@ -133,18 +131,25 @@ import ZirmetoNotebook
             case .speech:
                 let fellBackToWhistle: Bool
                 if let speechModels {
-                    fellBackToWhistle = try await speechModels.removeParakeet(verifier: verifier) { root, verifier in
-                        try await removePart(.speech, root, verifier)
+                    if let removePart {
+                        fellBackToWhistle = try await speechModels.removeParakeet(verifier: verifier) { root, verifier in
+                            try await removePart(.speech, root, verifier)
+                        }
+                    } else {
+                        fellBackToWhistle = try await speechModels.removeParakeet(verifier: verifier)
                     }
-                } else {
+                } else if let removePart {
                     try await removePart(.speech, modelsRoot, verifier)
+                    fellBackToWhistle = false
+                } else {
+                    try await ModelRepository.removeParakeet(in: modelsRoot, verifier: verifier)
                     fellBackToWhistle = false
                 }
                 settings.modelsConsentAt = nil
                 await processing.models.refresh()
                 return fellBackToWhistle
             case .speakers:
-                try await removePart(.speakers, modelsRoot, verifier)
+                if let removePart { try await removePart(.speakers, modelsRoot, verifier) } else { try await ModelRepository.removePart(.speakers, in: modelsRoot, verifier: verifier) }
                 settings.speakerModelsConsentAt = nil
                 await processing.models.refresh()
                 return false

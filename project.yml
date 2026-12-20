@@ -64,11 +64,11 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_EMIT_LOC_STRINGS: YES
     postBuildScripts:
-      - name: Bundle the pinned private Whistle runtime and weights
+      - name: Bundle shared Silero VAD (Whistle weights retired)
         basedOnDependencyAnalysis: false
         script: |
           set -eu
-          /usr/bin/python3 "$SRCROOT/scripts/bundle-whistle.py" --cache "${ZIRMETO_WHISTLE_CACHE:-$SRCROOT/.tools/whistle}"
+          /usr/bin/python3 "$SRCROOT/scripts/bundle-whistle.py" --vad-only --cache "${ZIRMETO_WHISTLE_CACHE:-$SRCROOT/.tools/whistle}"
       - name: Bundle the pinned private Cohere (transcribe.cpp) runtime
         basedOnDependencyAnalysis: false
         script: |

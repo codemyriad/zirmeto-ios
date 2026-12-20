@@ -174,17 +174,7 @@ import ZirmetoWhistle
         if let remove {
             try await remove(root, verifier)
         } else {
-            let root = root
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                DispatchQueue.global(qos: .utility).async {
-                    do {
-                        try ModelRepository.removeModels([ModelCatalog.parakeet, ModelCatalog.legacyParakeet], in: root, verifier: verifier)
-                        continuation.resume()
-                    } catch {
-                        continuation.resume(throwing: error)
-                    }
-                }
-            }
+            try await ModelRepository.removeParakeet(in: root, verifier: verifier)
         }
         if preference == .parakeet {
             preference = .automatic
@@ -292,14 +282,36 @@ import ZirmetoWhistle
     }
 
     func installerChanged(_ status: PinnedModelInstaller.Status) {
-        let wasInstalling = speechInstalling
-        if case .installing(let parts, _, _) = status { speechInstalling = parts.contains(.speech) }
-        else { speechInstalling = false }
-        if wasInstalling != speechInstalling { installationRevision += 1 }
-        if speechInstalling {
-            if installation != .verified { publish(.installing) }
-        } else if case .idle = status { refresh() }
-        else if wasInstalling { refresh() }
+        let wasParakeetInstalling = speechInstalling
+        let wasCohereInstalling = isCohereInstalling(cohereInstallState)
+        if case .installing(let parts, let progress, _, let speech) = status, parts.contains(.speech) {
+            if speech == ModelCatalog.cohereNano {
+                speechInstalling = false
+                if !wasCohereInstalling { cohereInstallationRevision += 1 }
+                if let progress {
+                    cohereInstallState = progress.verifying ? .verifying : .downloading(percent: progress.percent)
+                } else {
+                    cohereInstallState = .downloading(percent: 0)
+                }
+                if cohereInstallation != .verified { publishCohere(.installing) }
+            } else {
+                speechInstalling = true
+                if !wasParakeetInstalling { installationRevision += 1 }
+                if installation != .verified { publish(.installing) }
+            }
+        } else {
+            speechInstalling = false
+            if wasParakeetInstalling { installationRevision += 1 }
+            if wasCohereInstalling {
+                cohereInstallationRevision += 1
+                cohereInstallState = .idle
+            }
+            if case .idle = status {
+                refresh()
+            } else if wasParakeetInstalling || wasCohereInstalling {
+                refresh()
+            }
+        }
     }
 
     /// Resolve installed-model verification before releasing cold-start queue/recording/import admission.

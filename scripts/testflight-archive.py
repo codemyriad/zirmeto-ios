@@ -59,11 +59,17 @@ def admission(output):
 
 
 def verify_no_bundled_speech_weights(app: Path):
-    """D-1662 / D-1665: Cohere and other downloaded speech model weights must never ship inside the app bundle."""
-    bundled = sorted(p.relative_to(app).as_posix() for p in app.rglob("*.gguf"))
-    require(not bundled, "Bundled speech weights must not ship in app bundle: " + ", ".join(bundled))
+    """D-1662 / D-1665: No Cohere or retired Whistle speech model weights/runtime may ship inside the app bundle."""
+    bundled_gguf = sorted(p.relative_to(app).as_posix() for p in app.rglob("*.gguf"))
+    require(not bundled_gguf, "Bundled speech weights must not ship in app bundle: " + ", ".join(bundled_gguf))
+    bundled_cact = sorted(p.relative_to(app).as_posix() for p in app.rglob("*.cact"))
+    require(not bundled_cact, "Retired Whistle weights must not ship in app bundle: " + ", ".join(bundled_cact))
     require(not (app / "Cohere" / "cohere-transcribe-2.0-nano-Q4_K_M.gguf").exists(),
             "Bundled Cohere GGUF must not ship in app bundle")
+    require(not (app / "Whistle" / "whistle.cact").exists(),
+            "Retired Whistle weights must not ship in app bundle")
+    require(not (app / "Frameworks" / "ZirmetoWhistleRuntime.framework").exists(),
+            "Retired Whistle runtime must not ship in app bundle")
 
 
 def main(arguments):
@@ -162,16 +168,9 @@ def main(arguments):
         verify_no_bundled_speech_weights(app)
         for name in ('SherpaOnnxC.framework', 'onnxruntime.framework'):
             require(not (app / 'Frameworks' / name).exists(), 'Static framework stub must not ship')
-        manifest = json.loads((app / 'Whistle/manifest.json').read_text())
-        require(manifest['identitySchema'] == 'zirmeto-whistle-sections-v1' and manifest['target'] == 'ios-arm64'
-                and manifest['engineRevision'] == pins['engineRevision']
-                and manifest['minimumOS'] == pins['deploymentTarget'], 'Whistle metadata disagrees with pins')
-        runtime = app / 'Frameworks/ZirmetoWhistleRuntime.framework/ZirmetoWhistleRuntime'
-        require(identity(runtime.read_bytes()) == manifest['runtimeIdentity'], 'Whistle runtime identity mismatch')
-        for name in ('whistle.cact', 'silero-vad-6.3.onnx'):
-            file, pin = app / 'Whistle' / name, pins['artifacts'][name]
-            require(file.stat().st_size == pin['bytes'] and sha256(file) == pin['sha256'], 'Whistle artifact mismatch')
-        require(manifest['modelSha256'] == pins['artifacts']['whistle.cact']['sha256'], 'Whistle model metadata mismatch')
+        vad_file, vad_pin = app / 'Whistle/silero-vad-6.3.onnx', pins['artifacts']['silero-vad-6.3.onnx']
+        require(vad_file.stat().st_size == vad_pin['bytes'] and sha256(vad_file) == vad_pin['sha256'],
+                'Shared Silero VAD artifact mismatch')
         run(label + '-minimum-os', [sys.executable, str(source / 'scripts/check-embedded-minos.py'), str(app)], timeout=60)
 
     verify(archive / 'Products/Applications/Zirmeto.app', False)

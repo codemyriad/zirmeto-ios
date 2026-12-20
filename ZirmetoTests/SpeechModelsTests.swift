@@ -76,7 +76,7 @@ import ZirmetoWhistle
                 }, verified: { files.withLock { $0 } }, verify: { XCTFail("No hashing needed"); return false })
             store.refresh()
             await fulfillment(of: [started], timeout: 30)
-            store.installerChanged(.installing(parts: [.speech], progress: nil, waiters: 1))
+            store.installerChanged(.installing(parts: [.speech], progress: nil, waiters: 1, speech: ModelCatalog.parakeet))
             var states: [ParakeetInstallation] = []
             store.onChange = { states.append(store.installation) }
             if finishesDuringPrecheck {
@@ -384,7 +384,7 @@ import ZirmetoWhistle
             removePart: { part, modelsRoot, verifier in
                 deletionEntered.fulfill()
                 for await _ in releaseGate.stream { break }
-                try await ModelRepository.removePart(part, in: modelsRoot, verifier: verifier)
+                if part == .speech { try await ModelRepository.removeParakeet(in: modelsRoot, verifier: verifier) } else { try await ModelRepository.removePart(part, in: modelsRoot, verifier: verifier) }
             },
             defaults: defaults)
         let settingsModel = SettingsModel(ports: gatedAdapter)
@@ -423,5 +423,40 @@ import ZirmetoWhistle
 
         _ = await transcribeTask.value
         await test.graph.processing.coordinator?.awaitIdle()
+    }
+
+    func testRemovingParakeetViaSettingsAdapterPreservesCohereAndSileroVAD() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let suite = "zirmeto.d1665.parakeet-rm.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let parakeetDir = try seedModelDirectory(ModelCatalog.parakeet, in: root)
+        let cohereDir = try seedModelDirectory(ModelCatalog.cohereNano, in: root)
+        let vadDir = try seedModelDirectory(ModelCatalog.vad, in: root)
+        let store = SpeechModelsStore(root: root, defaults: defaults, storage: FakeStorage(),
+            whistle: WhistleCapability(arm64: true, operatingSystemSupported: false, bundleVerified: false, pipelineAccepted: false, deviceAccepted: false),
+            parakeetLinked: true, platform: .iOS26, physicalMemory: 6 << 30, availableMemory: { ParakeetMemory.beforeLoadBytes },
+            installed: { FileManager.default.fileExists(atPath: parakeetDir.path) },
+            verified: { FileManager.default.fileExists(atPath: parakeetDir.path) },
+            verify: { FileManager.default.fileExists(atPath: parakeetDir.path) },
+            cohereLinked: true,
+            cohereInstalled: { FileManager.default.fileExists(atPath: cohereDir.path) },
+            cohereVerified: { FileManager.default.fileExists(atPath: cohereDir.path) },
+            verifyCohere: { FileManager.default.fileExists(atPath: cohereDir.path) })
+        let parakeet = FakeTranscriber(.returns([], total: 1), status: .ready, recognizer: .parakeet)
+        let test = TestGraph(root: root, suite: suite, transcriber: parakeet, speechModels: store, modelRoot: root)
+        defer { test.tearDown() }
+        let settingsModel = SettingsModel(ports: test.graph.settingsPorts)
+        await settingsModel.appeared()
+        XCTAssertTrue(settingsModel.canRemove(.speech))
+
+        settingsModel.requestRemoveModel(.speech)
+        await settingsModel.confirmRemoveModel()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: parakeetDir.path), "Parakeet files must be deleted")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cohereDir.path), "Cohere must survive Parakeet removal")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vadDir.path), "Shared Silero VAD must survive Parakeet removal")
+        XCTAssertEqual(store.installation, .missing)
+        XCTAssertEqual(store.cohereInstallation, .verified)
+        XCTAssertEqual(store.displayRecognizer, .cohereNano)
     }
 }

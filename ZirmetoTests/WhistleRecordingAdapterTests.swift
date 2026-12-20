@@ -9,6 +9,8 @@ import ZirmetoWhistle
 
 final class WhistleRecordingAdapterTests: XCTestCase {
     func testAdmissionHeadroomCanRecoverWithoutRelaunchAndLoadChecksItAgain() async throws {
+        let whistleBundled = await WhistleRuntime.verifyBundle(.main)
+        try XCTSkipUnless(whistleBundled, "Whistle weights/runtime retired (D-1662 / D-1665)")
         let free = Mutex<Int64>(1)
         let transcriber = WhistleTranscriber(acceptance: .init(arm64: true, operatingSystemSupported: true,
             bundleVerified: true, pipelineAccepted: true, deviceAccepted: true), availableMemory: { free.withLock { $0 } })
@@ -30,6 +32,8 @@ final class WhistleRecordingAdapterTests: XCTestCase {
                            availableMemory: { Int64.max }) // Simulator laboratory admission only.
     }
     func testBundledEnglishRecordingRunsThroughFIRVADAndNeedle() async throws {
+        let whistleBundled = await WhistleRuntime.verifyBundle(.main)
+        try XCTSkipUnless(whistleBundled, "Whistle weights/runtime retired (D-1662 / D-1665)")
         let url = try XCTUnwrap(Bundle.main.resourceURL?.appendingPathComponent("WhistleTests/jfk.wav"))
         let languages = Mutex<[String]>([])
         let result = try await transcriber().transcribe(.init(url: url, language: "it-IT", allowDownload: false)) {
@@ -44,6 +48,8 @@ final class WhistleRecordingAdapterTests: XCTestCase {
     /// The saved snapshot is serialized as it is by the real job. A new session restores the FIR and VAD
     /// and uses the actual embedded Needle decoder for the remaining segments.
     func testRepeatedResumeHasExactWordsAndTimingsAndSkipsFinalizedWindows() async throws {
+        let whistleBundled = await WhistleRuntime.verifyBundle(.main)
+        try XCTSkipUnless(whistleBundled, "Whistle weights/runtime retired (D-1662 / D-1665)")
         let source = try XCTUnwrap(Bundle.main.resourceURL?.appendingPathComponent("WhistleTests/jfk.wav"))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -115,6 +121,8 @@ final class WhistleRecordingAdapterTests: XCTestCase {
     }
 
     func testNativeInterruptionResumesAFreshJobFromDiskWithinTheRedoBounds() async throws {
+        let whistleBundled = await WhistleRuntime.verifyBundle(.main)
+        try XCTSkipUnless(whistleBundled, "Whistle weights/runtime retired (D-1662 / D-1665)")
         let source = try XCTUnwrap(Bundle.main.resourceURL?.appendingPathComponent("WhistleTests/jfk.wav"))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("whistle-interruption-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

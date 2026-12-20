@@ -97,6 +97,7 @@ private struct SettingsForm: View {
     @State private var pendingSummaryModelRemoval = false
     let model: SettingsModel
     let page: SettingsPage?
+    @Environment(ProcessingStore.self) private var processing
     @Environment(SettingsStore.self) private var settings
     @Environment(SettingsAdapter.self) private var ports
     @Environment(Router.self) private var router
@@ -304,7 +305,8 @@ private struct SettingsForm: View {
                                       canRemoveParakeet: model.canRemove(.speech),
                                       onRemoveParakeet: { model.requestRemoveModel(.speech) },
                                       canRemoveCohere: ports.canRemoveCohereNano && !isRemovingCohere,
-                                      onRemoveCohere: { pendingCohereRemoval = true })
+                                      onRemoveCohere: { pendingCohereRemoval = true },
+                                      onCancelCohere: { processing.models.cancel() })
                 } else {
                     ForEach(model.models.filter { $0.part == .speech }) { row in
                         ModelRowView(row: row,
@@ -515,6 +517,7 @@ private struct SpeechChoicesView: View {
     let onRemoveParakeet: () -> Void
     let canRemoveCohere: Bool
     let onRemoveCohere: () -> Void
+    let onCancelCohere: () -> Void
     @Environment(\.locale) private var locale
     @Environment(Router.self) private var router
 
@@ -564,7 +567,7 @@ private struct SpeechChoicesView: View {
                 switch action {
                 case .choose: store.choose(.cohereNano)
                 case .verify: store.refreshCohere()
-                case .download: store.downloadCohereNano()
+                case .download: router.push(.modelDownload(noteID: nil, part: nil))
                 case .none: break
                 }
             } label: {
@@ -605,11 +608,11 @@ private struct SpeechChoicesView: View {
             if !installed {
                 VStack(spacing: 4) {
                     if action == .download {
-                        Button(SettingsPhase2Copy.download) { store.downloadCohereNano() }
+                        Button(SettingsPhase2Copy.download) { router.push(.modelDownload(noteID: nil, part: nil)) }
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                             .accessibilityIdentifier("downloadCohereNano")
                     } else if case .downloading = store.cohereInstallState {
-                        Button(Wave6Copy.commonCancel) { store.cancelCohereNanoDownload() }
+                        Button(Wave6Copy.commonCancel) { onCancelCohere() }
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                             .accessibilityIdentifier("cancelCohereNano")
                     }
