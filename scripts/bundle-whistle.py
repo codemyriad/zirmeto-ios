@@ -191,7 +191,6 @@ def bundle_vad_only(cache, offline=False, env=os.environ):
     resources = app / "Whistle"
     framework = app / "Frameworks/ZirmetoWhistleRuntime.framework"
     shutil.rmtree(framework, ignore_errors=True)
-    shutil.rmtree(app / "WhistleTests", ignore_errors=True)
     for retired in ("whistle.cact", "manifest.json"):
         retired_path = resources / retired
         if retired_path.exists():
@@ -200,6 +199,14 @@ def bundle_vad_only(cache, offline=False, env=os.environ):
     resources.mkdir(exist_ok=True)
     shutil.copyfile(vad, resources / "silero-vad-6.3.onnx")
     verify(resources / "silero-vad-6.3.onnx", PINS["artifacts"]["silero-vad-6.3.onnx"])
+    fixtures = app / "WhistleTests"
+    if env.get("CONFIGURATION") == "Debug" or env.get("ZIRMETO_WHISTLE_LAB_FIXTURES") == "1":
+        fixtures.mkdir(exist_ok=True)
+        shutil.copyfile(fetch(cache, "jfk.wav", offline), fixtures / "jfk.wav")
+        verify(fixtures / "jfk.wav", PINS["artifacts"]["jfk.wav"])
+        shutil.copyfile(ROOT / "Whistle/jfk-golden.json", fixtures / "golden.json")
+    else:
+        shutil.rmtree(fixtures, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -31,9 +31,16 @@ extension TranscriptionCoordinator {
         await adoptsSelectedRecognizer(existing, selected: parts.selectedRecognizer)
     }
     func adoptsSelectedRecognizer(_ existing: Job?, selected: String?) async -> Bool {
-        guard let existing, existing.state == .failed, existing.kind != .speakersOnly,
+        guard let existing, existing.kind != .speakersOnly,
               let selected, SpeechRecognizer(rawValue: selected) != nil,
-              existing.recognizer != selected,
+              existing.recognizer != selected else { return false }
+        // Retired Whistle jobs always adopt the active selected recognizer (discarding any incompatible Whistle checkpoint),
+        // unless this job was explicitly handed over via fallbackRecognizer in tests (`fallbackFailure != nil`).
+        if existing.recognizer == SpeechRecognizer.whistle.rawValue, selected != SpeechRecognizer.whistle.rawValue,
+           await parts.notes.note(existing.noteID)?.fallbackFailure == nil {
+            return true
+        }
+        guard existing.state == .failed,
               existing.recognizer.map({ SpeechRecognizer(rawValue: $0) != nil }) ?? true else { return false }
         return await parts.checkpoints.status(of: existing.noteID) == .missing
     }
@@ -69,6 +76,9 @@ extension TranscriptionCoordinator {
         let existing = await parts.jobs.job(noteID)
         if let existing, existing.state == .queued || existing.state == .running { return .queued(changed: false) }
         let adopts = await adoptsSelectedRecognizer(existing, selected: selected)
+        if adopts, existing?.recognizer == SpeechRecognizer.whistle.rawValue {
+            try? await parts.checkpoints.discard(noteID)
+        }
         guard await write({ try await $0.enqueue(noteID, kind: kind, language: language, now: self.parts.clock.now,
             recognizer: selected, replacingFailedRecognizer: adopts) }) != nil else {
             return .queued(changed: false)
@@ -87,6 +97,9 @@ extension TranscriptionCoordinator {
         let now = parts.clock.now
         let existing = await parts.jobs.job(noteID)
         let adopts = await adoptsSelectedRecognizer(existing, selected: selected)
+        if adopts, existing?.recognizer == SpeechRecognizer.whistle.rawValue {
+            try? await parts.checkpoints.discard(noteID)
+        }
         switch existing?.state {
         case .running:
             return .queued(changed: false)

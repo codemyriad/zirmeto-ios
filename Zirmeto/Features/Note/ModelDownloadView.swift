@@ -109,7 +109,7 @@ private struct ModelDownloadContent: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     if let bytes = plan.displayBytes[part] {
-                                        Text(SizeCopy.text(bytes, locale: locale))
+                                        Text(SizeCopy.transfer(.init(bytes: bytes), locale: locale))
                                             .font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
                                     }
                                 }
@@ -224,7 +224,7 @@ private struct ModelDownloadActions: View {
     private var primaryLabel: Text {
         if let total = model.plan?.totalTransferSize, !model.identifiesSpeakers, !model.withNote {
             let size = SizeCopy.transfer(total, locale: locale)
-            return Text(verbatim: "\(SettingsPhase2Copy.download) \(size)")
+            return Text("Download \(size)", tableName: "Transcription", comment: "Model download button without a note showing the rounded-up transfer size, e.g. 'Download 390 MB'")
         }
         if model.identifiesSpeakers { return Text("Download and identify speakers", tableName: "Transcription") }
         if model.withNote { return Text(SettingsPhase2Copy.offerDownload) }

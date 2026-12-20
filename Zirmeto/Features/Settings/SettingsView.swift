@@ -306,6 +306,7 @@ private struct SettingsForm: View {
                                       onRemoveParakeet: { model.requestRemoveModel(.speech) },
                                       canRemoveCohere: ports.canRemoveCohereNano && !isRemovingCohere,
                                       onRemoveCohere: { pendingCohereRemoval = true },
+                                      cohereFailed: processing.models.failures[.speech] != nil && store.cohereInstallation != .verified,
                                       onCancelCohere: { processing.models.cancel() })
                 } else {
                     ForEach(model.models.filter { $0.part == .speech }) { row in
@@ -517,6 +518,7 @@ private struct SpeechChoicesView: View {
     let onRemoveParakeet: () -> Void
     let canRemoveCohere: Bool
     let onRemoveCohere: () -> Void
+    let cohereFailed: Bool
     let onCancelCohere: () -> Void
     @Environment(\.locale) private var locale
     @Environment(Router.self) private var router
@@ -636,7 +638,7 @@ private struct SpeechChoicesView: View {
             case .checking: return .checking
             case .installing: return .downloading(percent: 0)
             case .unavailable: return .failed
-            case .missing: return .notDownloaded
+            case .missing: return cohereFailed ? .failed : .notDownloaded
             }
         }
     }

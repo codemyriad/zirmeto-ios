@@ -232,7 +232,7 @@ import ZirmetoNotebook
 
         // Step 1: opens confirmation 6 with manifest size and does not delete files.
         model.requestRemoveModel(.speech)
-        #expect(model.pendingRemoval == ModelRemovalPrompt(part: .speech, installedBytes: ModelCatalog.cohereNano.artifactBytes))
+        #expect(model.pendingRemoval == ModelRemovalPrompt(part: .speech, installedBytes: ModelCatalog.parakeet.artifactBytes))
         #expect(ports.removedParts.isEmpty)
         #expect(FileManager.default.fileExists(atPath: parakeetDir.path))
         #expect(!model.speechRemovedFallbackVisible)

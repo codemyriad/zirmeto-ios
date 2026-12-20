@@ -1981,7 +1981,7 @@ final class HandsetQualificationTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "io.codemyriad.zirmeto.qual.\(UUID().uuidString)")!
         defaults.set(NSNumber(value: Int64((Date().timeIntervalSince1970 * 1000).rounded())), forKey: SettingsKeys.modelsConsentAt)
         let pinned = PinnedModels(root: cacheRoot, defaults: defaults, storage: UnlimitedStorage())
-        _ = try await pinned.installer.install([.speech, .speakers, .voices], granted: true) { _ in }
+        _ = try await pinned.installer.install([.speech, .speakers, .voices], speech: ModelCatalog.parakeet, granted: true) { _ in }
         XCTAssertTrue(ModelCatalog.parakeet.ready(in: cacheRoot))
         XCTAssertTrue(ModelCatalog.diarization.ready(in: cacheRoot))
         XCTAssertTrue(ModelCatalog.voiceprint.ready(in: cacheRoot))

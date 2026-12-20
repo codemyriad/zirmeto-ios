@@ -157,7 +157,7 @@ import ZirmetoNotebook
         let models = try texts.text(.models)
         #expect(models.hasPrefix("Speech recognition models\n"))
         #expect(models.contains("Downloaded models\n"))
-        #expect(models.contains("Included in the app\n\n") && models.contains("Whistle weights and Needle engine"),
+        #expect(models.contains("Included in the app\n\n") && !models.contains("Whistle weights and Needle engine") && models.contains("Silero VAD 6.3"),
                 "the bundled models")
         #expect(!thirdParty.contains("Included in the app") && !thirdParty.contains("Whistle weights"))
         #expect(models.contains("OpenMDW License Agreement"), "from the installed notices")

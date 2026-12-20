@@ -188,7 +188,7 @@ final class SettingsFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["modelDownloadTitle"].waitForExistence(within: 5))
         XCTAssertTrue(app.buttons["modelDownloadPrimary"].exists)
         XCTAssertTrue(app.buttons["modelDownloadPrimary"].label.hasPrefix("Download"))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Speech recognition, 444 MB")).firstMatch
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Speech recognition, 466 MB")).firstMatch
             .exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Telling speakers apart"))
             .firstMatch.exists, "The speech row downloads only speech")

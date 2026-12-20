@@ -976,18 +976,12 @@ https://datatracker.ietf.org/ipr/1526/
 
 Speech recognition models
 
-On iOS 26 and later, where neither Whistle nor a downloaded Parakeet Ultra can be used, speech recognition uses Apple's on-device speech models (SpeechAnalyzer and SpeechTranscriber). They are part of iOS: iOS downloads, installs and updates them, under the terms of the iOS software license agreement. Zirmeto does not ship or change them.
+On iOS 26 and later, where neither Cohere Transcribe 2 Nano nor Parakeet Ultra can be used, speech recognition uses Apple's on-device speech models (SpeechAnalyzer and SpeechTranscriber). They are part of iOS: iOS downloads, installs and updates them, under the terms of the iOS software license agreement. Zirmeto does not ship or change them.
 
 
 Included in the app
 
-Whistle weights and Needle engine 3.3.0 — Cactus Compute
-
-Licensed under the Apache License, Version 2.0 (Whistle-Apache-2.0.txt).
-Engine revision93e88ede867e4311c39151285e74df513e4b835b; weights revisionca5287601bef25af26dcf2e1b2bdc0843a7c19e5.
-Published hash-verified inputs are used unchanged; see Whistle/pins.json and the documented minimum-OS exception (Whistle/README.md).
-
-Silero VAD 6.3 — bundled speech detector for Whistle
+Silero VAD 6.3 — bundled speech detector for Cohere Transcribe 2 Nano and Parakeet Ultra
 
 Pinned model revision 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01; SHA-256 f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31.
 Uses the existing pinned ONNX Runtime 1.27.1 CPU runtime; ONNX notices above apply.

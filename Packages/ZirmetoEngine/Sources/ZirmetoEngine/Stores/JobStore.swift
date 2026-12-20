@@ -64,7 +64,7 @@ public actor JobStore {
         if let existing = jobs[noteID], existing.state == .queued || existing.state == .running { return existing }
         var job = jobs[noteID]?.requeued(seq: nextSeq, kind: kind, language: language, now: now)
             ?? Job(noteID: noteID, seq: nextSeq, kind: kind, language: language ?? "", enqueuedAt: now, recognizer: recognizer)
-        if replacingFailedRecognizer, jobs[noteID]?.state == .failed {
+        if replacingFailedRecognizer, (jobs[noteID]?.state == .failed || jobs[noteID]?.recognizer == SpeechRecognizer.whistle.rawValue) {
             job.recognizer = recognizer; job.doneMs = 0; job.totalMs = nil; job.words = 0
         }
         if waitingForConsent { job.state = .needsConsent }

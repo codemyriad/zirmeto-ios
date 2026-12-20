@@ -103,6 +103,9 @@ import ZirmetoNotebook
         return try await processing.withIdleModelExclusion {
             guard store.cohereCapable && store.cohereInstallation == .verified else { return false }
             let fellBackToWhistle = try await store.removeCohereNano(verifier: verifier)
+            if store.installation != .verified {
+                settings.modelsConsentAt = nil
+            }
             await processing.models.refresh()
             return fellBackToWhistle
         } ?? false
@@ -112,7 +115,7 @@ import ZirmetoNotebook
         switch part {
         case .speech:
             if let speechModels {
-                return speechModels.parakeetCapable && speechModels.installation == .verified && modelStatuses[.speech] == .ready
+                return speechModels.parakeetCapable && speechModels.installation == .verified
             }
             return recognizer == .parakeet && modelStatuses[.speech] == .ready
         case .speakers:

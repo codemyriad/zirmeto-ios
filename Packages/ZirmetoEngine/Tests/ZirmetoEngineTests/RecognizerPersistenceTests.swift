@@ -4,7 +4,7 @@ import ZirmetoEngine
 import ZirmetoEngineTesting
 import ZirmetoNotebook
 
-@MainActor private final class RestoreChoice { var value = "whistle" }
+@MainActor private final class RestoreChoice { var value = "cohereNano" }
 
 @MainActor @Suite struct RecognizerPersistenceTests {
     @Test func trashRestorePreservesTheQueuedBackendAfterChangingTheDefault() async throws {
@@ -16,23 +16,23 @@ import ZirmetoNotebook
         h.settings.queueHold = .system
         await h.coordinator.transcribe(id, origin: .automatic)
         let trashed = try #require(h.coordinator.moveToTrash(id))
-        #expect(trashed.recognizer == "whistle")
+        #expect(trashed.recognizer == "cohereNano")
         try await h.waitUntil("the queued job left") { await h.job(id) == nil }
         choice.value = "appleSpeech"
         let persisted = try JSONDecoder().decode(TrashedJob.self, from: JSONEncoder().encode(trashed))
         await h.coordinator.restore(id, trashedJob: persisted)
-        #expect(await h.job(id)?.recognizer == "whistle")
-        #expect(await h.coordinator.modelDownloadContext(for: id).recognizer == "whistle")
+        #expect(await h.job(id)?.recognizer == "cohereNano")
+        #expect(await h.coordinator.modelDownloadContext(for: id).recognizer == "cohereNano")
     }
 
     @Test func damagedQueueRebuildRecoversIdentityFromTheCheckpoint() async throws {
         let h = try QueueHarness(recognizer: "appleSpeech")
         defer { h.tearDown() }
         let id = try await h.note("English meeting")
-        h.checkpoints.save(id, .saved(doneMs: 30_000, totalMs: 60_000, words: 4), recognizer: "whistle")
+        h.checkpoints.save(id, .saved(doneMs: 30_000, totalMs: 60_000, words: 4), recognizer: "cohereNano")
         try Data("{broken".utf8).write(to: h.root.appendingPathComponent(JobRepository.filename))
         await #expect(throws: JobStore.Failure.self) { try await h.start(visible: false) }
-        #expect(await h.job(id)?.recognizer == "whistle")
+        #expect(await h.job(id)?.recognizer == "cohereNano")
         #expect(await h.job(id)?.state == .paused)
         #expect(h.checkpoints.hasWork(id))
     }
@@ -50,7 +50,7 @@ import ZirmetoNotebook
     }
 
     @Test func downloadContextUsesPendingIdentityAndSavedLanguage() async throws {
-        let h = try QueueHarness(recognizer: "whistle")
+        let h = try QueueHarness(recognizer: "cohereNano")
         defer { h.tearDown() }
         try await h.start(visible: false)
         for state in [JobState.needsConsent, .paused] {

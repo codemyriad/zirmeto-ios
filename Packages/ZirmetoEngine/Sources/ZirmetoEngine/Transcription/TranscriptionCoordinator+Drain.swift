@@ -93,10 +93,29 @@ extension TranscriptionCoordinator {
                 log.error("Cannot claim the next job: \(String(describing: error))")
                 return nil
             }
-            guard let job = claimed else { return nil }
+            guard var job = claimed else { return nil }
             guard let note = await parts.notes.note(job.noteID) else {
                 await write { try await $0.remove(job.noteID) }
                 continue
+            }
+            // Re-route queued/paused retired Whistle jobs to the active selected recognizer, discarding incompatible
+            // Whistle checkpoints while preserving audio (D-1662 / D-1665).
+            if job.recognizer == SpeechRecognizer.whistle.rawValue, job.kind != .speakersOnly,
+               note.fallbackFailure == nil,
+               let selected = parts.selectedRecognizer,
+               selected != SpeechRecognizer.whistle.rawValue,
+               SpeechRecognizer(rawValue: selected) != nil {
+                try? await parts.checkpoints.discard(job.noteID)
+                if let migrated = (await write({
+                    try await $0.transition(job.noteID, now: self.parts.clock.now) { entry in
+                        entry.recognizer = selected
+                        entry.doneMs = 0
+                        entry.totalMs = nil
+                        entry.words = 0
+                    }
+                })) ?? nil {
+                    job = migrated
+                }
             }
             let current = Active(job: job, title: note.title)
             holdBackgroundTime(for: current)

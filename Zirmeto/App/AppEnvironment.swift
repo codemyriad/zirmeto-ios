@@ -502,9 +502,9 @@ extension AppEnvironment {
                 try? FileManager.default.createDirectory(at: parakeetDir, withIntermediateDirectories: true)
                 try? Data("notice".utf8).write(to: parakeetDir.appendingPathComponent(ModelDescriptor.noticeFile))
             }
-            try? FileManager.default.createDirectory(at: cohereDir, withIntermediateDirectories: true)
-            try? Data("notice".utf8).write(to: cohereDir.appendingPathComponent(ModelDescriptor.noticeFile))
             if !modelsMissing {
+                try? FileManager.default.createDirectory(at: cohereDir, withIntermediateDirectories: true)
+                try? Data("notice".utf8).write(to: cohereDir.appendingPathComponent(ModelDescriptor.noticeFile))
                 defaults.set(NSNumber(value: Int64((uiTestingNow.timeIntervalSince1970 * 1000).rounded())), forKey: SettingsKeys.modelsConsentAt)
             }
             let parakeetInstalled: @Sendable () -> Bool = {
@@ -518,7 +518,7 @@ extension AppEnvironment {
                 availableMemory: { ParakeetMemory.beforeLoadBytes }, installed: parakeetInstalled,
                 verified: parakeetInstalled, verify: parakeetInstalled,
                 cohereLinked: true, cohereInstalled: cohereInstalled, cohereVerified: cohereInstalled, verifyCohere: cohereInstalled)
-            let cohere = FakeTranscriber(script, status: .ready, recognizer: .cohereNano, clock: pacingClock, installRecorder: installRecorder)
+            let cohere = FakeTranscriber(script, status: modelsMissing ? .notDownloaded : .ready, recognizer: .cohereNano, clock: pacingClock, installRecorder: installRecorder)
             let parakeet = FakeTranscriber(script, status: bundledVerified ? .ready : .notDownloaded, recognizer: .parakeet, clock: pacingClock, installRecorder: installRecorder)
             let legacy = unavailable ?? FakeTranscriber(script, recognizer: .appleSpeech, clock: pacingClock, installRecorder: installRecorder)
             let speech = RoutedTranscriber(legacy: legacy, candidates: [transcriber, cohere, parakeet]) { speechModels.selectedRecognizer() }

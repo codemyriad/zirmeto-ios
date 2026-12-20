@@ -49,16 +49,28 @@ public enum InstallOutcome: Hashable, Sendable {
 public struct ModelInstaller: Sendable {
     private let store: any ModelStore
 
+    /// True when the app bundle already ships the pinned shared Silero VAD v6.3 (avoiding a redundant 1.9 MB fetch).
+    private static func bundledVADReady() -> Bool {
+        guard let url = Bundle.main.resourceURL?
+            .appendingPathComponent("Whistle", isDirectory: true)
+            .appendingPathComponent("silero-vad-6.3.onnx") else { return false }
+        return ModelFiles.length(of: url) == ModelCatalog.sileroVad.size
+    }
+
     public init(store: any ModelStore) { self.store = store }
 
     /// Installs the missing models of `parts`, using `speech` for `.speech`.
     public func install(_ parts: Set<ModelPart>,
                         speech: ModelDescriptor = ModelCatalog.cohereNano,
                         onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> InstallOutcome {
-        let missing = ModelPlan.of(ready: store.ready, speech: speech).missing.filter { parts.contains($0.part) }
-        // A Parakeet installed earlier without its detector: the detector alone is fetched (best effort).
+        let bundledVADReady = Self.bundledVADReady()
+        let isReady: (ModelDescriptor) -> Bool = { model in
+            store.ready(model) || (model == ModelCatalog.vad && bundledVADReady)
+        }
+        let missing = ModelPlan.of(ready: isReady, speech: speech).missing.filter { parts.contains($0.part) }
+        // A speech model installed earlier without its detector: the detector alone is fetched (best effort).
         let speechMissing = missing.contains { $0.part == .speech }
-        let detectorOnly = parts.contains(.speech) && !speechMissing && !store.ready(ModelCatalog.vad)
+        let detectorOnly = parts.contains(.speech) && !speechMissing && !isReady(ModelCatalog.vad)
         if missing.isEmpty && !detectorOnly { return .installed() }
         // Parakeet installed means consent, so a refusal here always has something missing to report.
         guard await store.consented() else { return .needsConsent(missingBytes: ModelPlan(missing).totalBytes) }

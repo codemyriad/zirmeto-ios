@@ -37,7 +37,7 @@ A host receives the IP address of your device, the name of the file, and Zirmeto
 
 Before Zirmeto uses a downloaded model for the first time after it starts, it checks the SHA-256 hash of every file again. A model that fails this check is deleted and has to be downloaded again.
 
-Zirmeto includes the Whistle speech model and its engine in the app. Whistle runs on this device and downloads nothing. Internal test builds also keep memory diagnostics, which contain only memory, thermal and outcome numbers, with no audio, transcript text or recording identifiers.
+Internal test builds also keep memory diagnostics, which contain only memory, thermal and outcome numbers, with no audio, transcript text or recording identifiers.
 
 ## Permissions
 

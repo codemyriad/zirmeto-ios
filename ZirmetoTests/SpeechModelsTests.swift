@@ -264,7 +264,7 @@ import ZirmetoWhistle
 
         // Step 1: opens confirmation 6 without deleting model files on disk.
         settingsModel.requestRemoveModel(.speech)
-        XCTAssertEqual(settingsModel.pendingRemoval, ModelRemovalPrompt(part: .speech, installedBytes: ModelCatalog.cohereNano.artifactBytes))
+        XCTAssertEqual(settingsModel.pendingRemoval, ModelRemovalPrompt(part: .speech, installedBytes: ModelCatalog.parakeet.artifactBytes))
         XCTAssertTrue(FileManager.default.fileExists(atPath: parakeetDir.path))
         XCTAssertEqual(store.displayRecognizer, .parakeet)
 
@@ -458,5 +458,69 @@ import ZirmetoWhistle
         XCTAssertEqual(store.installation, .missing)
         XCTAssertEqual(store.cohereInstallation, .verified)
         XCTAssertEqual(store.displayRecognizer, .cohereNano)
+    }
+
+    func testRemovingCohereClearsConsentSoNextJobNeedsConsent() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let suite = "zirmeto.d1665.cohere-consent.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let cohereDir = try seedModelDirectory(ModelCatalog.cohereNano, in: root)
+        let store = SpeechModelsStore(root: root, defaults: defaults, storage: FakeStorage(),
+            whistle: WhistleCapability(arm64: true, operatingSystemSupported: false, bundleVerified: false, pipelineAccepted: false, deviceAccepted: false),
+            parakeetLinked: true, platform: .iOS26, physicalMemory: 6 << 30, availableMemory: { ParakeetMemory.beforeLoadBytes },
+            installed: { false }, verified: { false }, verify: { false },
+            cohereLinked: true,
+            cohereInstalled: { FileManager.default.fileExists(atPath: cohereDir.path) },
+            cohereVerified: { FileManager.default.fileExists(atPath: cohereDir.path) },
+            verifyCohere: { FileManager.default.fileExists(atPath: cohereDir.path) })
+        let cohere = FakeTranscriber(.returns([], total: 1), status: .notDownloaded, recognizer: .cohereNano)
+        let test = TestGraph(root: root, suite: suite, transcriber: cohere, speechModels: store, modelRoot: root)
+        defer { test.tearDown() }
+        test.graph.settings.recordConsent()
+        await store.settleVerification()
+        store.refreshCohere()
+        await store.settleVerification()
+        XCTAssertTrue(test.graph.settingsPorts.canRemoveCohereNano)
+
+        _ = try await test.graph.settingsPorts.removeCohereNano()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cohereDir.path))
+        XCTAssertNil(test.graph.settings.modelsConsentAt, "Removing Cohere with no other speech model must clear consent")
+        let consent = ModelConsent.recorded(
+            settings: test.graph.settings, speech: cohere, speakers: test.graph.environment.analyzer,
+            parakeetReady: { false }, cohereReady: { false }
+        )
+        let allowed = await consent.allows(.transcribe, "en-US")
+        XCTAssertFalse(allowed, "Next transcription must prompt for consent instead of silently re-downloading")
+    }
+
+    func testParakeetOnlyInstallCanBeRemovedWhenCohereIsAbsent() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let suite = "zirmeto.d1665.parakeet-only.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let parakeetDir = try seedModelDirectory(ModelCatalog.parakeet, in: root)
+        let store = SpeechModelsStore(root: root, defaults: defaults, storage: FakeStorage(),
+            whistle: WhistleCapability(arm64: true, operatingSystemSupported: false, bundleVerified: false, pipelineAccepted: false, deviceAccepted: false),
+            parakeetLinked: true, platform: .iOS26, physicalMemory: 6 << 30, availableMemory: { ParakeetMemory.beforeLoadBytes },
+            installed: { FileManager.default.fileExists(atPath: parakeetDir.path) },
+            verified: { FileManager.default.fileExists(atPath: parakeetDir.path) },
+            verify: { FileManager.default.fileExists(atPath: parakeetDir.path) },
+            cohereLinked: true, cohereInstalled: { false }, cohereVerified: { false }, verifyCohere: { false })
+        // Default speech transcriber is Cohere (notDownloaded) while Parakeet is installed & verified.
+        let cohere = FakeTranscriber(.returns([], total: 1), status: .notDownloaded, recognizer: .cohereNano)
+        let test = TestGraph(root: root, suite: suite, transcriber: cohere, speechModels: store, modelRoot: root)
+        defer { test.tearDown() }
+        let settingsModel = SettingsModel(ports: test.graph.settingsPorts)
+        await settingsModel.appeared()
+
+        XCTAssertEqual(store.cohereInstallation, .missing)
+        XCTAssertEqual(store.installation, .verified)
+        XCTAssertTrue(settingsModel.canRemove(.speech), "Parakeet-only install must remain removable when Cohere is absent")
+
+        settingsModel.requestRemoveModel(.speech)
+        XCTAssertEqual(settingsModel.pendingRemoval, ModelRemovalPrompt(part: .speech, installedBytes: ModelCatalog.parakeet.artifactBytes))
+        await settingsModel.confirmRemoveModel()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: parakeetDir.path))
+        XCTAssertEqual(store.installation, .missing)
     }
 }
