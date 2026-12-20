@@ -8,7 +8,7 @@ How to build Zirmeto for TestFlight and the App Store, and what is still missing
 |---|---|---|
 | Name | "Zirmeto" (`CFBundleDisplayName`, D45) | "Zirmeto" |
 | Bundle ID | `io.codemyriad.zirmeto` | `io.codemyriad.zirmeto.activity` |
-| Version | `MARKETING_VERSION` 1.0 | 1.0 |
+| Version | `MARKETING_VERSION` 1.0.1 | 1.0.1 |
 | Build | `CURRENT_PROJECT_VERSION` 4 | 4 |
 
 The app and extension must carry the same version and build. The [internal TestFlight controller](daily-testflight.md)
