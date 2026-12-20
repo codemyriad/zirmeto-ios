@@ -642,7 +642,7 @@ private struct SpeechChoicesView: View {
         let installed = recognizer == .whistle || store.installation == .verified
         let row = rows.first { $0.part == .speech }
         let action: SpeechModelRowAction = recognizer == .whistle ? .choose
-            : .parakeet(installation: store.installation, status: row?.status, runnable: store.canChooseParakeet)
+            : .parakeet(installation: store.installation, status: (store.cohereCapable && store.installation == .missing && row?.status == .pending) ? .notDownloaded : row?.status, runnable: store.canChooseParakeet)
         return HStack(alignment: .top, spacing: 12) {
             Button {
                 switch action {

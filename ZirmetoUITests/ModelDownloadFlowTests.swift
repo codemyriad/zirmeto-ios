@@ -73,7 +73,7 @@ final class ModelDownloadFlowTests: XCTestCase {
         XCTAssertEqual(part(app, "Telling speakers apart").label, "Telling speakers apart, 62 MB")
         XCTAssertEqual(part(app, "Recognising saved voices").label, "Recognising saved voices, 26 MB")
         // The figure keeps its unit on its line: a no-break space.
-        XCTAssertTrue(text(app, containing: "Zirmeto needs a one-time download of 532\u{00A0}MB.").exists)
+        XCTAssertTrue(text(app, containing: "Zirmeto needs a one-time download of 558\u{00A0}MB.").exists)
         let sources = app.buttons["modelDownloadSources"]
         XCTAssertTrue(sources.exists)
         XCTAssertTrue(sources.label.contains("Needs about 1.2 GB free to install. Each file is checked before it’s used."), sources.label)
