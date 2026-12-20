@@ -67,13 +67,13 @@ import ZirmetoWhistle
                 availableMemory: { ParakeetMemory.beforeLoadBytes }, installed: { false }, verified: { false }, verify: { false })
                 .selectedRecognizer()
         }
-        XCTAssertEqual(recognizer(a12, memory: 3 << 30, platform: .iOS18), .whistle)
-        XCTAssertEqual(recognizer(a12, memory: 3 << 30, platform: .iOS26, major: 26), .whistle, "unchanged on iOS 26")
+        XCTAssertEqual(recognizer(a12, memory: 3 << 30, platform: .iOS18), .appleSpeech, "Whistle is retired; 3 GB without Cohere falls through")
+        XCTAssertEqual(recognizer(a12, memory: 3 << 30, platform: .iOS26, major: 26), .appleSpeech, "Whistle is retired on iOS 26")
         XCTAssertEqual(recognizer(a12, memory: 3 << 30, platform: .iOS18, major: 17), .appleSpeech, "below the floor nothing runs")
         XCTAssertEqual(recognizer(a10, memory: 6 << 30, platform: .iOS18), .parakeet, "Transcribe asks for the Parakeet download")
         let unanswered = WhistleCPUFeatures(reading: { _ in nil })
-        XCTAssertEqual(recognizer(unanswered, memory: 3 << 30, platform: .iOS26, major: 26), .whistle,
-                       "iOS 26 keeps Whistle even if the system answers no CPU key")
+        XCTAssertEqual(recognizer(unanswered, memory: 3 << 30, platform: .iOS26, major: 26), .appleSpeech,
+                       "Whistle is retired on iOS 26")
         XCTAssertEqual(recognizer(unanswered, memory: 3 << 30, platform: .iOS18), .appleSpeech, "no answer on iOS 18 refuses")
 
         // The A10 iPad: no recognizer, so the Apple identity reaches the candidate that refuses before a job is queued.
@@ -122,7 +122,7 @@ import ZirmetoWhistle
                 parakeetLinked: true, platform: platform, physicalMemory: memory,
                 availableMemory: { ParakeetMemory.beforeLoadBytes }, installed: { false }, verified: { false }, verify: { false })
         }
-        XCTAssertEqual(store(.iOS26, memory: 6 << 30).selectedRecognizer(), .appleSpeech)
+        XCTAssertEqual(store(.iOS26, memory: 6 << 30).selectedRecognizer(), .parakeet, "Capable 6 GB device prefers downloadable speech over Apple Speech")
         XCTAssertEqual(store(.iOS26, memory: 3 << 30).selectedRecognizer(), .appleSpeech)
         XCTAssertEqual(store(.iOS18, memory: 6 << 30).selectedRecognizer(), .parakeet)
         XCTAssertEqual(store(.iOS18, memory: 3 << 30).selectedRecognizer(), .appleSpeech,

@@ -109,7 +109,7 @@ private struct ModelDownloadContent: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     if let bytes = plan.displayBytes[part] {
-                                        Text(SizeCopy.transfer(.init(bytes: bytes), locale: locale))
+                                        Text(SizeCopy.text(bytes, locale: locale))
                                             .font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
                                     }
                                 }

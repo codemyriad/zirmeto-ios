@@ -169,7 +169,8 @@ final class SettingsFlowTests: XCTestCase {
         // D59: the download screen does not point at the Speech language picker Settings hides.
         speakers.tap()
         XCTAssertTrue(app.staticTexts["modelDownloadTitle"].waitForExistence(within: 5))
-        XCTAssertTrue(app.buttons["Download"].exists)
+        XCTAssertTrue(app.buttons["modelDownloadPrimary"].exists)
+        XCTAssertTrue(app.buttons["modelDownloadPrimary"].label.hasPrefix("Download"))
         // The line would come with the plan, which lists the speaker models.
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Telling speakers apart"))
             .firstMatch.waitForExistence(within: 5))
@@ -185,7 +186,8 @@ final class SettingsFlowTests: XCTestCase {
         XCTAssertEqual(speech.label, "Speech recognition, INT8 · 444 MB, Not downloaded")
         speech.tap()
         XCTAssertTrue(app.staticTexts["modelDownloadTitle"].waitForExistence(within: 5))
-        XCTAssertTrue(app.buttons["Download"].exists)
+        XCTAssertTrue(app.buttons["modelDownloadPrimary"].exists)
+        XCTAssertTrue(app.buttons["modelDownloadPrimary"].label.hasPrefix("Download"))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Speech recognition, 444 MB")).firstMatch
             .exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Telling speakers apart"))
@@ -200,7 +202,8 @@ final class SettingsFlowTests: XCTestCase {
             let selected = row(app, startingWith: label)
             reveal(selected, in: app)
             selected.tap()
-            XCTAssertTrue(app.buttons["Download"].waitForExistence(within: 5))
+            XCTAssertTrue(app.buttons["modelDownloadPrimary"].waitForExistence(within: 5))
+            XCTAssertTrue(app.buttons["modelDownloadPrimary"].label.hasPrefix("Download"))
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Telling speakers apart"))
                 .firstMatch.exists)
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Speech recognition"))
@@ -226,8 +229,10 @@ final class SettingsFlowTests: XCTestCase {
         reveal(speakers, in: app)
         speakers.tap()
         XCTAssertTrue(app.staticTexts["modelDownloadTitle"].waitForExistence(within: 5))
-        XCTAssertTrue(app.buttons["Download"].exists, "with no note the screen offers a standalone Download")
-        app.buttons["Download"].tap()
+        let primary = app.buttons["modelDownloadPrimary"]
+        XCTAssertTrue(primary.exists, "with no note the screen offers a standalone Download")
+        XCTAssertTrue(primary.label.hasPrefix("Download"), primary.label)
+        primary.tap()
         XCTAssertTrue(app.navigationBars["Speakers"].waitForExistence(within: 5))
         // The fake models install nothing: agreed to and still missing, the row waits for the next transcription.
         let pending = element(app, startingWith: "Telling speakers apart")
@@ -238,29 +243,28 @@ final class SettingsFlowTests: XCTestCase {
     @MainActor func testInstalledModelChoiceKeepsItsSizeAndSurvivesRelaunch() {
         let app = openSettings(["--d78", "--d78-capable", "--d78-verified"])
         openPage(app, "transcriptionRow", title: "Transcription")
-        let whistle = app.buttons["chooseWhistle"], parakeet = app.buttons["chooseParakeet"]
-        XCTAssertTrue(parakeet.wait(until: NSPredicate(format: "selected == true"), within: 15))
+        let cohere = app.buttons["chooseCohereNano"], parakeet = app.buttons["chooseParakeet"]
+        XCTAssertTrue(cohere.wait(until: NSPredicate(format: "selected == true"), within: 15))
+        XCTAssertFalse(app.buttons["chooseWhistle"].exists, "Whistle is retired")
         XCTAssertTrue(app.staticTexts["installedParakeetSize"].label.contains("444 MB"))
         XCTAssertFalse(app.buttons["downloadParakeet"].exists)
-        let promotion = app.staticTexts["New meetings now use Parakeet Ultra."]
-        XCTAssertTrue(app.scroll { promotion.exists && app.frame.contains(promotion.frame) },
-                      "The one-time announcement remains readable after loading: \(app.debugDescription)")
-        app.scroll(up: false) { whistle.isHittable }
-        whistle.tap()
-        XCTAssertTrue(whistle.wait(until: NSPredicate(format: "selected == true"), within: 15))
+        parakeet.tap()
+        XCTAssertTrue(parakeet.wait(until: NSPredicate(format: "selected == true"), within: 15))
         app.launchArguments.removeAll { $0 == "--reset-test-data" }
         app.launchAndWait(fresh: true)
         app.buttons["settingsButton"].tap()
         openPage(app, "transcriptionRow", title: "Transcription")
-        XCTAssertTrue(whistle.wait(until: NSPredicate(format: "selected == true"), within: 15))
-        parakeet.tap()
         XCTAssertTrue(parakeet.wait(until: NSPredicate(format: "selected == true"), within: 15))
+        cohere.tap()
+        XCTAssertTrue(cohere.wait(until: NSPredicate(format: "selected == true"), within: 15))
     }
 
     @MainActor func testRemovingParakeetRequiresConfirmationAndDeletesOnSecondTap() {
         let app = openSettings(["--d78", "--d78-capable", "--d78-verified"])
         openPage(app, "transcriptionRow", title: "Transcription")
-        let whistle = app.buttons["chooseWhistle"], parakeet = app.buttons["chooseParakeet"]
+        let cohere = app.buttons["chooseCohereNano"], parakeet = app.buttons["chooseParakeet"]
+        XCTAssertTrue(cohere.wait(until: NSPredicate(format: "selected == true"), within: 15))
+        parakeet.tap()
         XCTAssertTrue(parakeet.wait(until: NSPredicate(format: "selected == true"), within: 15))
 
         // Step 1: low-prominence overflow menu opens confirmation 6; Cancel keeps Parakeet selected.
@@ -277,16 +281,14 @@ final class SettingsFlowTests: XCTestCase {
         alert.buttons["Cancel"].tap()
         XCTAssertTrue(alert.waitForNonExistence(within: 5))
         XCTAssertTrue(parakeet.isSelected)
-        XCTAssertFalse(app.staticTexts["parakeetRemovedFallback"].exists)
 
-        // Step 2: confirming Remove deletes files, falls back to Whistle, and shows the fallback line.
+        // Step 2: confirming Remove deletes Parakeet files and falls back to Cohere.
         options.tap()
         XCTAssertTrue(removeTrigger.waitForExistence(within: 5))
         removeTrigger.tap()
         XCTAssertTrue(alert.waitForExistence(within: 5))
         alert.buttons["Remove"].tap()
-        XCTAssertTrue(whistle.wait(until: NSPredicate(format: "selected == true"), within: 15))
-        XCTAssertTrue(app.staticTexts["parakeetRemovedFallback"].waitForExistence(within: 10))
+        XCTAssertTrue(cohere.wait(until: NSPredicate(format: "selected == true"), within: 15))
         XCTAssertFalse(options.exists)
     }
 

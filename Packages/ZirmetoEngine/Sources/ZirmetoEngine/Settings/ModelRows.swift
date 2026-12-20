@@ -111,7 +111,11 @@ public enum SpeechModelRowAction: Sendable, Equatable {
         switch installation {
         case .verified: runnable ? .choose : .none
         case .unavailable: .verify
-        case .missing: status?.opensModelDownload == true ? .download : .none
+        case .missing:
+            switch status {
+            case .downloading, .checking, .pending: .none
+            default: .download
+            }
         case .checking, .installing: .none
         }
     }

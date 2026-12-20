@@ -504,25 +504,37 @@ extension AppEnvironment {
         let pacingStart = uiTestingNow
         value.transcriptionUptimeMs = { Int64((pacingClock.now.timeIntervalSince(pacingStart) * 1_000).rounded()) }
         if bundledSpeech {
-            let capability = WhistleCapability(arm64: true, operatingSystemSupported: true, bundleVerified: true,
-                pipelineAccepted: true, deviceAccepted: true)
+            let capability = WhistleCapability(arm64: true, operatingSystemSupported: false, bundleVerified: false,
+                pipelineAccepted: false, deviceAccepted: false)
             let parakeetDir = ModelCatalog.parakeet.directory(in: value.models)
+            let cohereDir = ModelCatalog.cohereNano.directory(in: value.models)
             if bundledVerified {
                 try? FileManager.default.createDirectory(at: parakeetDir, withIntermediateDirectories: true)
                 try? Data("notice".utf8).write(to: parakeetDir.appendingPathComponent(ModelDescriptor.noticeFile))
             }
+            try? FileManager.default.createDirectory(at: cohereDir, withIntermediateDirectories: true)
+            try? Data("notice".utf8).write(to: cohereDir.appendingPathComponent(ModelDescriptor.noticeFile))
+            if !modelsMissing {
+                defaults.set(NSNumber(value: Int64((uiTestingNow.timeIntervalSince1970 * 1000).rounded())), forKey: SettingsKeys.modelsConsentAt)
+            }
             let parakeetInstalled: @Sendable () -> Bool = {
                 bundledVerified && FileManager.default.fileExists(atPath: parakeetDir.path)
+            }
+            let cohereInstalled: @Sendable () -> Bool = {
+                FileManager.default.fileExists(atPath: cohereDir.path)
             }
             let speechModels = SpeechModelsStore(root: value.models, defaults: defaults, storage: FakeStorage(),
                 whistle: capability, parakeetLinked: true, platform: platform, physicalMemory: (bundledCapable ? 6 : 3) << 30,
                 availableMemory: { ParakeetMemory.beforeLoadBytes }, installed: parakeetInstalled,
-                verified: parakeetInstalled, verify: parakeetInstalled)
+                verified: parakeetInstalled, verify: parakeetInstalled,
+                cohereLinked: true, cohereInstalled: cohereInstalled, cohereVerified: cohereInstalled, verifyCohere: cohereInstalled)
+            let cohere = FakeTranscriber(script, status: .ready, recognizer: .cohereNano, clock: pacingClock, installRecorder: installRecorder)
             let parakeet = FakeTranscriber(script, status: bundledVerified ? .ready : .notDownloaded, recognizer: .parakeet, clock: pacingClock, installRecorder: installRecorder)
             let legacy = unavailable ?? FakeTranscriber(script, recognizer: .appleSpeech, clock: pacingClock, installRecorder: installRecorder)
-            let speech = RoutedTranscriber(legacy: legacy, candidates: [transcriber, parakeet]) { speechModels.selectedRecognizer() }
+            let speech = RoutedTranscriber(legacy: legacy, candidates: [transcriber, cohere, parakeet]) { speechModels.selectedRecognizer() }
             value.transcriber = speech
-            value.downloadTranscriber = bundledCapable ? parakeet : speech
+            value.downloadTranscriber = cohere
+            value.parakeetDownloadTranscriber = bundledCapable ? parakeet : nil
             value.speechModels = speechModels
         }
         if let speechFailure { value.transcriber = FakeUnavailableTranscriber(speechFailure == "hardware" ? .model : .unsupportedLanguage) }

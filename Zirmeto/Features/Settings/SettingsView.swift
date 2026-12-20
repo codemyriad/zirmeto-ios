@@ -299,7 +299,7 @@ private struct SettingsForm: View {
         @Bindable var settings = settings
         return Group {
             Section {
-                if let store = ports.speechModels, store.whistleAvailable {
+                if let store = ports.speechModels, store.cohereCapable || store.parakeetCapable {
                     SpeechChoicesView(store: store, rows: model.models,
                                       canRemoveParakeet: model.canRemove(.speech),
                                       onRemoveParakeet: { model.requestRemoveModel(.speech) },
@@ -660,7 +660,7 @@ private struct SpeechChoicesView: View {
                         Text(title).foregroundStyle(Color.ink)
                         Text(subtitle).font(.subheadline).foregroundStyle(Color.muted)
                         if recognizer == .parakeet, installed {
-                            if let detail = rows.first(where: { $0.part == .speech })?.size.label(locale: locale) {
+                            if let detail = ModelSize.precision(ModelCatalog.parakeetPrecision, bytes: ModelCatalog.parakeetBytes).label(locale: locale) {
                                 Text(detail).font(.caption).foregroundStyle(Color.muted)
                                     .accessibilityIdentifier("installedParakeetSize")
                             }

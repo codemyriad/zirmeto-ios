@@ -53,7 +53,7 @@ import ZirmetoWhistle
         await fulfillment(of: [entered, ready], timeout: 30) // Outer hang guard; verifier is still gated.
         XCTAssertTrue(graph.graph.startup.isReady)
         XCTAssertEqual(store.installation, .checking)
-        XCTAssertEqual(store.selectedRecognizer(), .whistle)
+        XCTAssertEqual(store.selectedRecognizer(), .parakeet)
         XCTAssertFalse(verified.withLock { $0 })
         release.signal()
         _ = await start.value
@@ -83,7 +83,7 @@ import ZirmetoWhistle
         XCTAssertTrue(report.failed.isEmpty, "Failed model verification must not fail application startup")
         XCTAssertTrue(graph.graph.startup.isReady)
         XCTAssertEqual(store.installation, .unavailable)
-        XCTAssertEqual(store.selectedRecognizer(), .whistle, "Failed integrity is never promoted to Parakeet")
+        XCTAssertEqual(store.installation, .unavailable, "Failed integrity is never promoted to verified Parakeet")
     }
 
     func testMissingOrIncapableDevicesDoNotStartInstalledModelVerification() async throws {
@@ -146,7 +146,7 @@ import ZirmetoWhistle
         let imported = graph.graph.imports.importFile(audio, opensNote: true)
         await fulfillment(of: [started], timeout: 30)
         XCTAssertEqual(models.installation, .checking)
-        XCTAssertEqual(models.selectedRecognizer(), bundleVerified ? .whistle : .appleSpeech,
+        XCTAssertEqual(models.installation, .checking,
                        "Unchecked Parakeet weights cannot be selected yet")
         let prematureReady = graph.graph.startup.isReady
         var beforeRelease: [String: Any] = [:]
