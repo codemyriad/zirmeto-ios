@@ -98,14 +98,13 @@ extension TranscriptionCoordinator {
                 await write { try await $0.remove(job.noteID) }
                 continue
             }
-            // Re-route queued/paused retired Whistle jobs to the active selected recognizer, discarding incompatible
-            // Whistle checkpoints while preserving audio (D-1662 / D-1665).
-            if job.recognizer == SpeechRecognizer.whistle.rawValue, job.kind != .speakersOnly,
-               note.fallbackFailure == nil,
+            // Re-route queued retired Whistle jobs to the active selected recognizer regardless of fallbackFailure,
+            // discarding only incompatible checkpoint cursor files AFTER the write succeeds so draft speaker names
+            // and audio are preserved (D-1662 / D-1665).
+            if let prev = job.recognizer, parts.retiredRecognizers.contains(prev), job.kind != .speakersOnly,
                let selected = parts.selectedRecognizer,
-               selected != SpeechRecognizer.whistle.rawValue,
+               !parts.retiredRecognizers.contains(selected),
                SpeechRecognizer(rawValue: selected) != nil {
-                try? await parts.checkpoints.discard(job.noteID)
                 if let migrated = (await write({
                     try await $0.transition(job.noteID, now: self.parts.clock.now) { entry in
                         entry.recognizer = selected
@@ -114,6 +113,7 @@ extension TranscriptionCoordinator {
                         entry.words = 0
                     }
                 })) ?? nil {
+                    try? await parts.checkpoints.discardCheckpointOnly(job.noteID)
                     job = migrated
                 }
             }

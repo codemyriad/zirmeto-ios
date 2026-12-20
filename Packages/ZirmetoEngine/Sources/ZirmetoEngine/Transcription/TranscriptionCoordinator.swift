@@ -33,6 +33,8 @@ public final class TranscriptionCoordinator {
         /// The recognizer that takes over a job whose own recognizer failed with `failure` (`RecognizerFallback`), or
         /// nil when the job fails as it is. Asked only for failures a second recognizer can get past.
         public var fallbackRecognizer: (@MainActor @Sendable (_ job: Job, _ failure: JobFailure) async -> String?)?
+        /// Retired recognizers whose stored jobs always migrate to the active selected recognizer (D-1662 / D-1665).
+        public var retiredRecognizers: Set<String> = [SpeechRecognizer.whistle.rawValue]
         public var notifier: any Notifier
         public var background: any BackgroundRunner
         public var clock: any AppClock
@@ -62,6 +64,7 @@ public final class TranscriptionCoordinator {
                     recognizerChoice: (@MainActor @Sendable () -> String?)? = nil,
                     consentForRecognizer: (@MainActor @Sendable (String?) -> ModelConsent)? = nil,
                     fallbackRecognizer: (@MainActor @Sendable (_ job: Job, _ failure: JobFailure) async -> String?)? = nil,
+                    retiredRecognizers: Set<String> = [SpeechRecognizer.whistle.rawValue],
                     eventUptimeMs: (@Sendable () -> Int64)? = nil,
                     onPreemptPrecompute: (@MainActor @Sendable () async -> Void)? = nil,
                     onBeginAudioWork: (@Sendable () async -> Void)? = nil,
@@ -71,7 +74,7 @@ public final class TranscriptionCoordinator {
             self.backgroundTitle = backgroundTitle; self.backgroundSubtitle = backgroundSubtitle
             self.eventUptimeMs = eventUptimeMs
             self.progress = progress; self.recognizer = recognizer; self.recognizerChoice = recognizerChoice; self.consentForRecognizer = consentForRecognizer
-            self.fallbackRecognizer = fallbackRecognizer
+            self.fallbackRecognizer = fallbackRecognizer; self.retiredRecognizers = retiredRecognizers
             self.onPreemptPrecompute = onPreemptPrecompute
             self.onBeginAudioWork = onBeginAudioWork
             self.onEndAudioWork = onEndAudioWork

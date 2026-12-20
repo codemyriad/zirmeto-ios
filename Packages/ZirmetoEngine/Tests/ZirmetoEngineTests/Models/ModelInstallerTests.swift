@@ -326,4 +326,18 @@ extension ModelInstallerTests {
         #expect(ModelInstaller.isCancellation(ModelError(.modelDownload, urlErrorCode: .cancelled)))
         #expect(!ModelInstaller.isCancellation(ModelError(.modelDownload, urlErrorCode: .networkConnectionLost)))
     }
+
+    @Test func bundledDetectorSkipsVADOnlyForCohereAndStillFetchesForParakeet() async throws {
+        let cohereStore = FakeStore(ready: [])
+        let cohereOutcome = try await ModelInstaller(store: cohereStore, bundledDetectorReady: { true })
+            .install([.speech], speech: ModelCatalog.cohereNano) { _ in }
+        #expect(cohereOutcome == .installed())
+        #expect(cohereStore.attempts == [ModelCatalog.cohereNano], "Cohere uses bundled Silero VAD without re-downloading")
+
+        let parakeetStore = FakeStore(ready: [])
+        let parakeetOutcome = try await ModelInstaller(store: parakeetStore, bundledDetectorReady: { true })
+            .install([.speech], speech: ModelCatalog.parakeet) { _ in }
+        #expect(parakeetOutcome == .installed())
+        #expect(parakeetStore.attempts == [ModelCatalog.parakeet, ModelCatalog.vad], "Parakeet still fetches its downloaded VAD")
+    }
 }

@@ -306,7 +306,7 @@ private struct SettingsForm: View {
                                       onRemoveParakeet: { model.requestRemoveModel(.speech) },
                                       canRemoveCohere: ports.canRemoveCohereNano && !isRemovingCohere,
                                       onRemoveCohere: { pendingCohereRemoval = true },
-                                      cohereFailed: processing.models.failures[.speech] != nil && store.cohereInstallation != .verified,
+                                      cohereFailed: processing.models.failures[.speech] != nil && processing.models.speechFailureRecognizer == .cohereNano && store.cohereInstallation != .verified,
                                       onCancelCohere: { processing.models.cancel() })
                 } else {
                     ForEach(model.models.filter { $0.part == .speech }) { row in
@@ -618,7 +618,7 @@ private struct SpeechChoicesView: View {
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                             .accessibilityIdentifier("cancelCohereNano")
                     }
-                    Text(SizeCopy.text(ModelCatalog.cohereNanoBytes, locale: locale)).font(.caption).foregroundStyle(Color.muted)
+                    Text(SizeCopy.transfer(.init(bytes: ModelCatalog.cohereNanoBytes), locale: locale)).font(.caption).foregroundStyle(Color.muted)
                     if let status, status != .notDownloaded {
                         Text(status.label).font(.caption).foregroundStyle(status.tone.color)
                     }
@@ -701,7 +701,7 @@ private struct SpeechChoicesView: View {
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                             .accessibilityIdentifier("downloadParakeet")
                     }
-                    Text(SizeCopy.text(ModelDownloadPlan.fullDownloadBytes(.speech, recognizer: .parakeet), locale: locale)).font(.caption).foregroundStyle(Color.muted)
+                    Text(SizeCopy.transfer(.init(bytes: ModelDownloadPlan.fullDownloadBytes(.speech, recognizer: .parakeet)), locale: locale)).font(.caption).foregroundStyle(Color.muted)
                     if let row = rows.first(where: { $0.part == .speech }), row.status != .notDownloaded {
                         Text(row.status.label).font(.caption).foregroundStyle(row.status.tone.color)
                     }

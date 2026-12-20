@@ -49,6 +49,14 @@ public final class FakeCheckpoints: JobCheckpoints {
         state.withLock { $0.statuses[noteID] != nil || $0.named.contains(noteID) }
     }
 
+    public func discardCheckpointOnly(_ noteID: UUID) async throws {
+        state.withLock {
+            $0.statuses.removeValue(forKey: noteID)
+            $0.languages.removeValue(forKey: noteID)
+            $0.recognizers.removeValue(forKey: noteID)
+        }
+    }
+
     public func discard(_ noteID: UUID) async throws {
         state.withLock {
             $0.named.remove(noteID)

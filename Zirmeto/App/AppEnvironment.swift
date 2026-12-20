@@ -626,7 +626,15 @@ struct PinnedModels: Sendable {
             decoder: ZstdDecompressor())
         self.root = root
         repository = ModelRepository(root: root, consent: DefaultsModelConsent(defaults: defaults), fetcher: fetcher)
-        installer = PinnedModelInstaller(models: repository, storage: storage, online: { NetworkPath.shared.isOnline }, onChange: onInstallChange)
+        installer = PinnedModelInstaller(models: repository, storage: storage, online: { NetworkPath.shared.isOnline },
+            bundledDetectorReady: {
+                guard let url = Bundle.main.resourceURL?
+                    .appendingPathComponent("Whistle", isDirectory: true)
+                    .appendingPathComponent("silero-vad-6.3.onnx"),
+                    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                    let size = (attrs[.size] as? NSNumber)?.int64Value else { return false }
+                return size == ModelCatalog.sileroVad.size
+            }, onChange: onInstallChange)
     }
 }
 

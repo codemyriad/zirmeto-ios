@@ -30,7 +30,7 @@ final class ModelDownloadFlowTests: XCTestCase {
         let app = launchWithoutModels(parakeet: !DeviceUnderTest.appleSpeech)
         transcribeTheWalk(app)
         XCTAssertTrue(app.buttons["Download and transcribe"].exists)
-        XCTAssertTrue(part(app, "Telling speakers apart").label.hasSuffix("62 MB"))
+        XCTAssertTrue(part(app, "Telling speakers apart").label.hasSuffix("65 MB"))
         let language = app.staticTexts["speechLanguageLine"]
         if DeviceUnderTest.appleSpeech {
             XCTAssertTrue(app.staticTexts["Speech recognition"].exists, "iOS does not tell the size of Apple's assets")
@@ -45,7 +45,7 @@ final class ModelDownloadFlowTests: XCTestCase {
                           "the language's name, as Settings shows it, not its code: \(name)")
         } else {
             XCTAssertEqual(part(app, "Speech recognition").label, "Speech recognition, 466 MB")
-            XCTAssertTrue(text(app, containing: "one-time download of 532\u{00A0}MB.").exists)
+            XCTAssertTrue(text(app, containing: "one-time download of 558\u{00A0}MB.").exists)
             XCTAssertFalse(language.exists, "Parakeet hears the language")
         }
 

@@ -13,7 +13,7 @@ import ZirmetoNotebook
 
     @Test func aRunWithoutMemoryOrModelIsRunAgainByTheFallbackFromTheStart() async throws {
         for failure in [JobFailure.memory, .model] {
-            let h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: Self.whistleAfterParakeet)
+            let h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: Self.whistleAfterParakeet)
             defer { h.tearDown() }
             try await h.start(visible: false)
             let id = try await h.note("English recording")
@@ -53,7 +53,7 @@ import ZirmetoNotebook
     }
 
     @Test func theFallbackRunFailsAsItIsWhenItFailsToo() async throws {
-        let h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: Self.whistleAfterParakeet)
+        let h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: Self.whistleAfterParakeet)
         defer { h.tearDown() }
         try await h.start(visible: false)
         let id = try await h.note("English recording")
@@ -73,7 +73,7 @@ import ZirmetoNotebook
 
     @Test func otherFailuresSpeakerJobsAndJobsWithoutAFallbackFail() async throws {
         // A failure that another recognizer would meet too.
-        var h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: Self.whistleAfterParakeet)
+        var h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: Self.whistleAfterParakeet)
         try await h.start(visible: false)
         var id = try await h.note("English recording")
         #expect(await h.coordinator.transcribe(id) == .queued(changed: true))
@@ -86,7 +86,7 @@ import ZirmetoNotebook
         h.tearDown()
 
         // Nothing to fall back to.
-        h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: { _, _ in nil })
+        h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: { _, _ in nil })
         try await h.start(visible: false)
         id = try await h.note("English recording")
         #expect(await h.coordinator.transcribe(id) == .queued(changed: true))
@@ -98,7 +98,7 @@ import ZirmetoNotebook
         h.tearDown()
 
         // The speakers of an existing transcript: no recognizer runs, so none takes over.
-        h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: { _, _ in "whistle" })
+        h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: { _, _ in "whistle" })
         defer { h.tearDown() }
         try await h.start(visible: false)
         id = try await h.note("English recording")
@@ -114,7 +114,7 @@ import ZirmetoNotebook
     /// with either fails as it is, and Try again continues it.
     @Test func aRunWithSavedProgressOrDraftNamesFailsAndKeepsThem() async throws {
         for names in [false, true] {
-            let h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: Self.whistleAfterParakeet)
+            let h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: Self.whistleAfterParakeet)
             defer { h.tearDown() }
             try await h.start(visible: false)
             let id = try await h.note("English recording")
@@ -136,7 +136,7 @@ import ZirmetoNotebook
     /// `names.json` holds only what a fresh run writes is handed over, and that file stays too.
     @Test func realWorkFilesWithADraftAreKeptAndAFreshRunsAreHandedOver() async throws {
         let draftsBox = Box<DraftNamesStore>()
-        let h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: Self.whistleAfterParakeet, work: { notes in
+        let h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: Self.whistleAfterParakeet, work: { notes in
             let drafts = DraftNamesStore(notes: notes)
             draftsBox.value = drafts
             return NoteWorkFolders(notes: notes, drafts: drafts)
@@ -196,7 +196,7 @@ import ZirmetoNotebook
     @Test func aStopDuringTheHandOverLeavesTheJobFailedAndStartsNoNewRun() async throws {
         let (entered, enter) = AsyncStream.makeStream(of: Void.self)
         let (released, release) = AsyncStream.makeStream(of: Void.self)
-        let h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: { _, _ in
+        let h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: { _, _ in
             enter.yield()
             for await _ in released { break }
             return "whistle"
@@ -222,7 +222,7 @@ import ZirmetoNotebook
     @Test func aStopFromOutsideOrFromBeforeTheRunEndedAlsoPreventsTheHandOver() async throws {
         let (entered, enter) = AsyncStream.makeStream(of: Void.self)
         let (released, release) = AsyncStream.makeStream(of: Void.self)
-        var h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: { _, _ in
+        var h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: { _, _ in
             enter.yield()
             for await _ in released { break }
             return "whistle"
@@ -243,7 +243,7 @@ import ZirmetoNotebook
         h.tearDown()
 
         let asked = Box<Bool>()
-        h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: { _, _ in asked.value = true; return "whistle" })
+        h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: { _, _ in asked.value = true; return "whistle" })
         defer { h.tearDown() }
         try await h.start(visible: false)
         id = try await h.note("English recording")
@@ -265,7 +265,7 @@ import ZirmetoNotebook
     @Test func aStopAfterTheJobIsWrittenForWhistleUndoesTheHandOver() async throws {
         let (entered, enter) = AsyncStream.makeStream(of: Void.self)
         let (released, release) = AsyncStream.makeStream(of: Void.self)
-        let h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: { _, _ in
+        let h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: { _, _ in
             enter.yield()
             for await _ in released { break }
             return "whistle"
@@ -296,7 +296,7 @@ import ZirmetoNotebook
     /// The reason stays through a pause and Resume of the Whistle run and through a later Identify speakers; a new
     /// transcription of the note ends it.
     @Test func theReasonStaysThroughResumeAndSpeakersAndEndsWithANewTranscription() async throws {
-        let h = try QueueHarness(recognizer: "parakeet", fallbackRecognizer: Self.whistleAfterParakeet)
+        let h = try QueueHarness(recognizer: "parakeet", retiredRecognizers: [], fallbackRecognizer: Self.whistleAfterParakeet)
         defer { h.tearDown() }
         try await h.start(visible: false)
         let id = try await h.note("English recording")

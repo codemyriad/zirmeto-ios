@@ -64,14 +64,17 @@ public final class PinnedModelInstaller: Sendable {
     private let online: @Sendable () -> Bool
     private let executor: (any TaskExecutor)?
     private let onChange: @Sendable (Status) -> Void
+    private let bundledDetectorReady: @Sendable () -> Bool
     private let fields = Mutex(Fields())
 
     /// `online` tells whether the device has a network path now; `executor` runs the installs (tests pass a gated
     /// one); `onChange` receives every new `status`.
     public init(models: ModelRepository, storage: any StorageProbe, online: @escaping @Sendable () -> Bool,
-                executor: (any TaskExecutor)? = nil, onChange: @escaping @Sendable (Status) -> Void = { _ in }) {
+                executor: (any TaskExecutor)? = nil,
+                bundledDetectorReady: @escaping @Sendable () -> Bool = { false },
+                onChange: @escaping @Sendable (Status) -> Void = { _ in }) {
         self.models = models; self.storage = storage; self.online = online; self.executor = executor
-        self.onChange = onChange
+        self.bundledDetectorReady = bundledDetectorReady; self.onChange = onChange
     }
 
     public var status: Status { fields.withLock { $0.status } }
@@ -221,7 +224,7 @@ public final class PinnedModelInstaller: Sendable {
             try Task.checkCancellation()
             let store = RepositoryModelStore(models: models, storage: storage, online: online,
                                              consented: granted ? true : await models.consented())
-            let outcome = try await ModelInstaller(store: store).install(parts, speech: speech) { progress in
+            let outcome = try await ModelInstaller(store: store, bundledDetectorReady: bundledDetectorReady).install(parts, speech: speech) { progress in
                 self.models.publishProgress(progress.part, Self.statusOf(progress))
                 self.report(number, progress)
             }

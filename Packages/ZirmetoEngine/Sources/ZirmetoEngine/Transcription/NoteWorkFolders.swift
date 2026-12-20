@@ -70,6 +70,10 @@ public struct NoteWorkFolders: JobCheckpoints {
         drafts?.release(noteID)
     }
 
+    public func discardCheckpointOnly(_ noteID: UUID) async throws {
+        try files.discardPrecomputeCursor(noteID)
+    }
+
     /// Every note folder under the root with a `work/` folder, whether or not its note can be read.
     public func notesWithWork() async -> Set<UUID> {
         let folders = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []

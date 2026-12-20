@@ -26,6 +26,8 @@ import ZirmetoNotebook
     public private(set) var download: DownloadFact?
     /// The parts whose last standalone install failed, until the next install of them.
     public private(set) var failures: [ModelPart: DownloadError] = [:]
+    /// Which speech recognizer produced `failures[.speech]`, so a Parakeet failure never marks Cohere failed.
+    public private(set) var speechFailureRecognizer: SpeechRecognizer?
 
     public private(set) var speechUnavailability: JobFailure?
     @ObservationIgnored private let availabilityTranscriber: (any Transcribing)?
@@ -185,6 +187,7 @@ import ZirmetoNotebook
         if speechFailureLanguage != language || speech == .ready || speech == .unsupported {
             failures[.speech] = nil
             speechFailureLanguage = nil
+            speechFailureRecognizer = nil
             installFailures.removeAll { $0.part == .speech }
             if download?.part == .speech, download?.failure != nil { download = nil }
         }
@@ -214,7 +217,7 @@ import ZirmetoNotebook
             return QueuedPart(part: part, speechTranscriber: override)
         }
         guard !added.isEmpty else { return }
-        for item in added { failures[item.part] = nil }
+        for item in added { failures[item.part] = nil; if item.part == .speech { speechFailureRecognizer = nil } }
         let addedParts = Set(added.map(\.part))
         installFailures.removeAll { addedParts.contains($0.part) }
         queued.append(contentsOf: added)
@@ -348,7 +351,7 @@ import ZirmetoNotebook
             // A speech failure carries no figure: "Free about N MB" says what the speech install asks for.
             if part == .speech, bytes == 0 { bytes = activeTranscriber.assetInstallBytes }
             failures[part] = failure
-            if part == .speech { speechFailureLanguage = language }
+            if part == .speech { speechFailureLanguage = language; speechFailureRecognizer = activeTranscriber.recognizer }
             return DownloadFact(part: part, failure: failure, requiredFreeBytes: bytes, at: clock.now)
         }
     }

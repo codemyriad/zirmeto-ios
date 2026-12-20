@@ -48,24 +48,21 @@ public enum InstallOutcome: Hashable, Sendable {
 /// Cancelling the caller cancels the fetch, which keeps its `.part` files, and ends in `CancellationError`.
 public struct ModelInstaller: Sendable {
     private let store: any ModelStore
+    private let bundledDetectorReady: @Sendable () -> Bool
 
-    /// True when the app bundle already ships the pinned shared Silero VAD v6.3 (avoiding a redundant 1.9 MB fetch).
-    private static func bundledVADReady() -> Bool {
-        guard let url = Bundle.main.resourceURL?
-            .appendingPathComponent("Whistle", isDirectory: true)
-            .appendingPathComponent("silero-vad-6.3.onnx") else { return false }
-        return ModelFiles.length(of: url) == ModelCatalog.sileroVad.size
+    public init(store: any ModelStore, bundledDetectorReady: @escaping @Sendable () -> Bool = { false }) {
+        self.store = store
+        self.bundledDetectorReady = bundledDetectorReady
     }
-
-    public init(store: any ModelStore) { self.store = store }
 
     /// Installs the missing models of `parts`, using `speech` for `.speech`.
     public func install(_ parts: Set<ModelPart>,
                         speech: ModelDescriptor = ModelCatalog.cohereNano,
                         onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> InstallOutcome {
-        let bundledVADReady = Self.bundledVADReady()
+        // Cohere uses the shared bundled Silero VAD when verified present; Parakeet keeps its own downloaded detector.
+        let skipBundledVAD = speech == ModelCatalog.cohereNano && bundledDetectorReady()
         let isReady: (ModelDescriptor) -> Bool = { model in
-            store.ready(model) || (model == ModelCatalog.vad && bundledVADReady)
+            store.ready(model) || (model == ModelCatalog.vad && skipBundledVAD)
         }
         let missing = ModelPlan.of(ready: isReady, speech: speech).missing.filter { parts.contains($0.part) }
         // A speech model installed earlier without its detector: the detector alone is fetched (best effort).

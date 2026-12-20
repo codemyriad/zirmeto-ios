@@ -1,3 +1,3 @@
-- Set up offline transcription (Cohere Transcribe 2 Nano), speaker separation (Nemotron), and saved-voice recognition (CAM++) together in one ~390 MB download, with no bundled speech weights in the app download.
-- Retired the bundled Whistle speech model while keeping historical transcripts readable and Parakeet Ultra available as an optional download.
-- Persisted downloaded models in Application Support (excluded from backups) so app updates reuse verified models without re-downloading.
+kind: new
+---
+Zirmeto now sets up offline transcription and speaker recognition in one download of about 390 MB, and keeps the models when the app updates.

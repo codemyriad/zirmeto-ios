@@ -34,10 +34,10 @@ extension TranscriptionCoordinator {
         guard let existing, existing.kind != .speakersOnly,
               let selected, SpeechRecognizer(rawValue: selected) != nil,
               existing.recognizer != selected else { return false }
-        // Retired Whistle jobs always adopt the active selected recognizer (discarding any incompatible Whistle checkpoint),
-        // unless this job was explicitly handed over via fallbackRecognizer in tests (`fallbackFailure != nil`).
-        if existing.recognizer == SpeechRecognizer.whistle.rawValue, selected != SpeechRecognizer.whistle.rawValue,
-           await parts.notes.note(existing.noteID)?.fallbackFailure == nil {
+        // Retired recognizer jobs (Whistle) always adopt the active selected recognizer regardless of state or fallbackFailure.
+        if let existingRecognizer = existing.recognizer,
+           parts.retiredRecognizers.contains(existingRecognizer),
+           !parts.retiredRecognizers.contains(selected) {
             return true
         }
         guard existing.state == .failed,
@@ -76,12 +76,12 @@ extension TranscriptionCoordinator {
         let existing = await parts.jobs.job(noteID)
         if let existing, existing.state == .queued || existing.state == .running { return .queued(changed: false) }
         let adopts = await adoptsSelectedRecognizer(existing, selected: selected)
-        if adopts, existing?.recognizer == SpeechRecognizer.whistle.rawValue {
-            try? await parts.checkpoints.discard(noteID)
-        }
         guard await write({ try await $0.enqueue(noteID, kind: kind, language: language, now: self.parts.clock.now,
             recognizer: selected, replacingFailedRecognizer: adopts) }) != nil else {
             return .queued(changed: false)
+        }
+        if adopts, let prev = existing?.recognizer, parts.retiredRecognizers.contains(prev) {
+            try? await parts.checkpoints.discardCheckpointOnly(noteID)
         }
         trashed.remove(noteID)
         await beginTranscription(noteID, kind: kind, replacing: existing)
@@ -97,16 +97,16 @@ extension TranscriptionCoordinator {
         let now = parts.clock.now
         let existing = await parts.jobs.job(noteID)
         let adopts = await adoptsSelectedRecognizer(existing, selected: selected)
-        if adopts, existing?.recognizer == SpeechRecognizer.whistle.rawValue {
-            try? await parts.checkpoints.discard(noteID)
-        }
         switch existing?.state {
         case .running:
             return .queued(changed: false)
         case .queued:
             await write { try await $0.transition(noteID, now: now) { $0.state = .needsConsent } }
         default:
-            await write { try await $0.enqueue(noteID, kind: kind, language: language, now: now, waitingForConsent: true, recognizer: selected, replacingFailedRecognizer: adopts) }
+            if await write({ try await $0.enqueue(noteID, kind: kind, language: language, now: now, waitingForConsent: true, recognizer: selected, replacingFailedRecognizer: adopts) }) != nil,
+               adopts, let prev = existing?.recognizer, parts.retiredRecognizers.contains(prev) {
+                try? await parts.checkpoints.discardCheckpointOnly(noteID)
+            }
             await beginTranscription(noteID, kind: kind, replacing: existing)
         }
         await mirror(noteID)

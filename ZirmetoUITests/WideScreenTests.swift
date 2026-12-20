@@ -87,7 +87,7 @@ final class WideScreenTests: XCTestCase {
         app.buttons["Transcribe"].tap()
         let title = app.staticTexts["modelDownloadTitle"]
         XCTAssertTrue(title.waitForExistence(within: 5))
-        let speech = app.staticTexts[DeviceUnderTest.appleSpeech ? "Speech recognition" : "Speech recognition, 444 MB"]
+        let speech = app.staticTexts[DeviceUnderTest.appleSpeech ? "Speech recognition" : "Speech recognition, 466 MB"]
         assertCentred([title, speech, app.buttons["Download and transcribe"]], in: app.windows.firstMatch.frame)
     }
 
