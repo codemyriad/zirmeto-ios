@@ -299,9 +299,23 @@ def bundle(cache: Path, offline: bool = False) -> None:
         (resources / "manifest.json").write_text(json.dumps(manifest, sort_keys=True) + "\n")
 
 
+def samples_dir(cache: Path, offline: bool = False) -> Path:
+    source_dir = fetch_source(cache, offline=offline)
+    directory = source_dir / "samples"
+    for name in ("fleurs-en.wav", "jfk.wav"):
+        if not (directory / name).is_file():
+            raise FileNotFoundError(f"Missing pinned transcribe.cpp sample: {directory / name}")
+    return directory
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--print-samples", action="store_true",
+                        help="Verify/extract the pinned transcribe.cpp archive and print its samples/ directory.")
     args = parser.parse_args()
-    bundle(args.cache, args.offline)
+    if args.print_samples:
+        print(samples_dir(args.cache, args.offline))
+    else:
+        bundle(args.cache, args.offline)

@@ -524,6 +524,21 @@ Set `ZIRMETO_TEST_COHERE_CPU_RUNS=8` for repeated decodes of the same PCM after 
 Compare the `COHERE_CPU_RUN` hashes before comparing elapsed times. Each measurement includes the native
 decode and its Swift result conversion. Loading, VAD and cache lookup happen outside the timer.
 
+To measure warm Cohere Metal and forced CPU throughput on the pinned `transcribe.cpp` `fcdf11ce` public
+fixtures (`samples/fleurs-en.wav` and `samples/jfk.wav`) through the physical-device C bridge, run the
+opt-in command:
+
+```sh
+scripts/cohere-bench.sh --device <UDID> --fetch
+```
+
+Use `--simulator` (the default when `--device` is omitted) for a CPU-only simulator smoke run; simulator
+reports are labeled distinctly as `ios-simulator-smoke-not-device-measurement` and are not device
+measurements. The benchmark reports model load separately from warm decode-through-word-retrieval (one
+warm-up and at least three measured passes per clip, four CPU threads where supported), checks the actual
+backend and cross-pass stability without logging transcripts, and writes machine-readable JSON to
+`.tools/bench/`.
+
 Every iOS build links sherpa-onnx from the same fork and commit as Android, codemyriad/sherpa-onnx `0c2ee3f` (D16 §1:
 the NeMo frontend, Ultra's TDT selection by its plain URL, Nemotron-3 diarization), against ONNX Runtime 1.27.1, with
 the C API and without TTS. Like Android it has speaker diarization on and applies Android's

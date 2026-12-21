@@ -277,4 +277,184 @@ final class CohereFinalGoldenTests: XCTestCase {
             }
         }
     }
+
+    /// Opt-in warm benchmark on the pinned transcribe.cpp public fixtures (`fleurs-en.wav`, `jfk.wav`)
+    /// through the physical-device C bridge (`CohereDecoder` -> `CCohereBridge`).
+    /// Measures model load separately from warm decode-through-word-retrieval, runs Metal and forced CPU
+    /// independently, verifies the actual backend and output stability across passes without logging transcripts,
+    /// and labels simulator smoke runs distinctly from physical-device measurements.
+    func testWarmCohereSharedFixturesBenchmark() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let rawModel = env["ZIRMETO_COHERE_BENCH_MODEL"], !rawModel.isEmpty,
+              let rawFixtureDir = env["ZIRMETO_COHERE_BENCH_FIXTURE_DIR"], !rawFixtureDir.isEmpty else {
+            throw XCTSkip("Set ZIRMETO_COHERE_BENCH_MODEL and ZIRMETO_COHERE_BENCH_FIXTURE_DIR to run the warm Cohere benchmark.")
+        }
+
+        let modelURL = try resolveBenchmarkModelURL(rawModel)
+        let fixtureDir = resolveBenchmarkPath(rawFixtureDir, isDirectory: true)
+        XCTAssertEqual(try sha256File(modelURL), ModelCatalog.cohereNanoRevision, "Pinned Nano Q4_K_M GGUF digest mismatch")
+
+        let manifestURL = try XCTUnwrap(
+            Bundle.main.resourceURL?.appendingPathComponent("Cohere", isDirectory: true).appendingPathComponent("manifest.json"),
+            "Missing bundled Cohere/manifest.json"
+        )
+        let manifest = try JSONDecoder().decode(CohereRuntimeManifest.self, from: Data(contentsOf: manifestURL))
+
+        #if targetEnvironment(simulator)
+        let environmentKind = CohereBenchmarkEnvironmentKind.simulatorSmoke
+        let deviceModel = env["SIMULATOR_MODEL_IDENTIFIER"] ?? hardwareMachineIdentifier()
+        let osName = "iOS Simulator"
+        let osVersion = env["SIMULATOR_RUNTIME_VERSION"] ?? operatingSystemVersionString()
+        #else
+        let environmentKind = CohereBenchmarkEnvironmentKind.physicalDevice
+        let deviceModel = hardwareMachineIdentifier()
+        let osName = "iOS"
+        let osVersion = operatingSystemVersionString()
+        #endif
+
+        let backends = try CohereWarmBenchmark.parseBackends(
+            env["ZIRMETO_COHERE_BENCH_BACKENDS"],
+            environmentKind: environmentKind
+        )
+        if environmentKind == .simulatorSmoke && backends.contains(.metal) {
+            XCTFail("Metal is unavailable on iOS Simulator; use cpu for simulator smoke runs.")
+            return
+        }
+
+        let measuredPasses: Int
+        if let rawPasses = env["ZIRMETO_COHERE_BENCH_PASSES"], !rawPasses.isEmpty {
+            guard let parsed = Int(rawPasses), parsed >= CohereWarmBenchmark.minimumMeasuredPasses else {
+                XCTFail("ZIRMETO_COHERE_BENCH_PASSES must be >= \(CohereWarmBenchmark.minimumMeasuredPasses)")
+                return
+            }
+            measuredPasses = parsed
+        } else {
+            measuredPasses = CohereWarmBenchmark.minimumMeasuredPasses
+        }
+
+        let processorCount = ProcessInfo.processInfo.processorCount
+        let requestedThreads: Int
+        if let rawThreads = env["ZIRMETO_COHERE_BENCH_THREADS"], !rawThreads.isEmpty {
+            guard let parsed = Int(rawThreads), parsed >= 1 else {
+                XCTFail("ZIRMETO_COHERE_BENCH_THREADS must be >= 1")
+                return
+            }
+            requestedThreads = parsed
+        } else {
+            requestedThreads = Int(CohereConfig.recommendedThreads(physicalCores: processorCount))
+        }
+        let requireMetal = env["ZIRMETO_COHERE_BENCH_REQUIRE_METAL"] != "0"
+
+        let clips: [CohereBenchmarkClipInput] = try CohereWarmBenchmark.defaultClipNames.map { name in
+            let wavURL = fixtureDir.appendingPathComponent(name)
+            let (samples, sampleRate) = try readMono16kPCM(wavURL)
+            return CohereBenchmarkClipInput(name: name, sampleRateHz: sampleRate, samples: samples)
+        }
+
+        let files = CohereFiles(model: modelURL)
+        var runs: [CohereBenchmarkBackendResult] = []
+        for backend in backends {
+            let run = try autoreleasepool {
+                try CohereWarmBenchmark.run(
+                    requestedBackend: backend,
+                    requestedThreads: requestedThreads,
+                    warmupPasses: CohereWarmBenchmark.defaultWarmupPasses,
+                    measuredPasses: measuredPasses,
+                    requireRequestedBackend: backend == .cpu || requireMetal,
+                    clips: clips,
+                    load: { preferMetal, threads in
+                        var config = CohereConfig(
+                            files,
+                            physicalCores: processorCount,
+                            language: nil,
+                            preferMetal: preferMetal
+                        )
+                        config.numThreads = threads
+                        let decoder = try CohereDecoder(config: config)
+                        return (decoder, Int(config.numThreads))
+                    }
+                )
+            }
+            runs.append(run)
+        }
+
+        let hardware = CohereBenchmarkHardware(
+            environmentKind: environmentKind,
+            deviceModel: deviceModel,
+            osName: osName,
+            osVersion: osVersion,
+            processorCount: processorCount,
+            physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory
+        )
+        let runtime = CohereBenchmarkRuntimeInfo(manifest: manifest)
+        let report = CohereBenchmarkReport(hardware: hardware, runtime: runtime, runs: runs)
+        let encoded = try CohereWarmBenchmark.encodeReport(report)
+        let json = try XCTUnwrap(String(data: encoded, encoding: .utf8))
+
+        if let outPath = env["ZIRMETO_COHERE_BENCH_OUT"], !outPath.isEmpty {
+            let outURL = resolveBenchmarkPath(outPath, isDirectory: false)
+            try FileManager.default.createDirectory(
+                at: outURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try encoded.write(to: outURL, options: .atomic)
+        }
+
+        print("COHERE_WARM_BENCH_BEGIN")
+        print(json)
+        print("COHERE_WARM_BENCH_END")
+    }
+
+    private func resolveBenchmarkPath(_ raw: String, isDirectory: Bool) -> URL {
+        if raw.hasPrefix("/") {
+            return URL(fileURLWithPath: raw, isDirectory: isDirectory)
+        }
+        return URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent(raw, isDirectory: isDirectory)
+    }
+
+    private func resolveBenchmarkModelURL(_ raw: String) throws -> URL {
+        if raw == "installed" {
+            let appSupport = try FileManager.default.url(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: false
+            )
+            let modelRoot = appSupport.appendingPathComponent("ZirmetoModels", isDirectory: true)
+            return CohereFiles(root: modelRoot).model
+        }
+        return resolveBenchmarkPath(raw, isDirectory: false)
+    }
+
+    private func sha256File(_ url: URL) throws -> String {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func readMono16kPCM(_ url: URL) throws -> ([Float], Int) {
+        let audioFile = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let sampleRate = Int(audioFile.processingFormat.sampleRate)
+        XCTAssertEqual(sampleRate, 16_000, "\(url.lastPathComponent) must be 16 kHz")
+        XCTAssertEqual(audioFile.processingFormat.channelCount, 1, "\(url.lastPathComponent) must be mono")
+        let frameCount = AVAudioFrameCount(audioFile.length)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: frameCount))
+        try audioFile.read(into: buffer)
+        let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+        return (samples, sampleRate)
+    }
+
+    private func hardwareMachineIdentifier() -> String {
+        var size = 0
+        sysctlbyname("hw.machine", nil, &size, nil, 0)
+        guard size > 0 else { return "unknown" }
+        var buffer = [CChar](repeating: 0, count: size)
+        sysctlbyname("hw.machine", &buffer, &size, nil, 0)
+        return String(cString: buffer)
+    }
+
+    private func operatingSystemVersionString() -> String {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+    }
 }
