@@ -27,8 +27,8 @@
     },
     {
       "name": "transcribe-arm64.patch",
-      "bytes": 33329,
-      "sha256": "7d4afdee1e806fa7971a4f7f95a0eda6f77db4c21528ff6f23375aaa011c9327"
+      "bytes": 46689,
+      "sha256": "16b0cf0892f35fbabf9ac33da4df65dacc05fd820c313a2a173c45026e351ef7"
     }
   ],
   "bundledWeights": false,
