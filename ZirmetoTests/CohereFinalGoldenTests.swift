@@ -254,5 +254,27 @@ final class CohereFinalGoldenTests: XCTestCase {
         XCTAssertEqual(vadOut.profile, .vadFinalV1)
         XCTAssertEqual(vadOut.language, expected.transcript.language)
         XCTAssertFalse(vadOut.words.isEmpty)
+
+        // Optional CPU comparison on the same handset and unsegmented input.
+        // Keep startup, VAD, cache lookup, hashing and assertions outside the timer.
+        if let requested = env["ZIRMETO_TEST_COHERE_CPU_RUNS"] {
+            guard let runs = Int(requested), (1...30).contains(runs) else {
+                XCTFail("ZIRMETO_TEST_COHERE_CPU_RUNS must be in 1...30")
+                return
+            }
+            let reference = try decoder.decode(pcm, language: nil)
+            XCTAssertFalse(reference.words.isEmpty)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            let digest = SHA256.hash(data: try encoder.encode(reference)).map { String(format: "%02x", $0) }.joined()
+            for run in 1...runs {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let output = try decoder.decode(pcm, language: nil)
+                let elapsed = DispatchTime.now().uptimeNanoseconds - start
+                XCTAssertEqual(output, reference)
+                print("COHERE_CPU_RUN backend=\(decoder.selectedBackend) run=\(run) elapsed_us=\(elapsed / 1_000) "
+                    + "samples=\(pcm.count) words=\(output.words.count) sha256=\(digest)")
+            }
+        }
     }
 }

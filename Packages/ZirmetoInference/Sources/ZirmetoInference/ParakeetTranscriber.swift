@@ -11,12 +11,9 @@ import ZirmetoNotebook
 ///   missing (only with `allowDownload`, else `needsConsent`; a failed install is `DOWNLOAD_*`), or the detector alone
 ///   when only it is missing and the device is online (best effort). Before any native object is made, Ultra's revision
 ///   must be complete (`ModelCatalog.parakeet.ready`), else `MODEL`.
-/// - **Check (D16 §4).** Before the first load in each session, every file of Ultra and of the detector is hashed
-///   against its pins (`ModelVerifier`), on the inference thread, stopped by the run's cancel flag; the job shows the
-///   Preparing stage (`.preparingModel(.checking)`) meanwhile. A file that differs retires its revision: for Ultra the run
-///   fails with `VERIFY` ("Model verification failed. Please download it again."), and the next run downloads it
-///   again like a missing model (with consent; without an installer it fails with `MODEL`); for the detector the run
-///   goes on cutting at quiet points.
+/// - **Check.** The app's installer verifies Ultra before publishing it. On each use `ModelVerifier` checks
+///   the published revision, file sizes and notice. Other roots and the speech detector still require a
+///   first-use digest check. If the detector fails verification the run cuts at quiet points.
 /// - **Thread.** Reading and decoding run on one dedicated thread (`InferenceThread.speech`). The recognizer is made
 ///   with the first window and released when the run ends, before the speaker step loads its own models.
 /// - **Memory.** `os_proc_available_memory()` is checked before the model loads and before each window
@@ -57,15 +54,15 @@ public struct ParakeetTranscriber: Transcribing {
         var detectorReady: Bool { ModelCatalog.vad.ready(in: root) }
         var detector: URL { URL(fileURLWithPath: ModelCatalog.vad.path(in: root, ModelCatalog.sileroVad.name)) }
 
-        /// Whether a run would hash files before it loads them: a model that is installed but not checked this session.
+        /// Whether the run still needs its first check of an installed model this session.
         var needsCheck: Bool {
             !verifier.isChecked(ModelCatalog.parakeet, in: root)
                 || (detectorReady && !verifier.isChecked(ModelCatalog.vad, in: root))
         }
 
-        /// Checks Ultra and the detector once a session, on the calling (inference) thread: the detector to cut with,
-        /// nil when it is not installed or failed its check (it is then removed). Throws `VERIFY` when Ultra failed its
-        /// check (its revision is removed), `MODEL` when a file cannot be read, `CancellationError` once `cancel` is set.
+        /// Checks Ultra and the detector on the calling inference thread. Returns the detector to cut with,
+        /// or nil when it is missing or fails its check. Throws `VERIFY` when Ultra fails its check, `MODEL`
+        /// when a file cannot be read, and `CancellationError` when the run stops.
         func checked(cancel: CancelFlag) throws -> URL? {
             let cancelled = { cancel.isSet }
             do {

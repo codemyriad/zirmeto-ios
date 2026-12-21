@@ -3,8 +3,7 @@ import Testing
 @testable import ZirmetoEngine
 import ZirmetoNotebook
 
-/// D16 §4: every installed model is hashed against its pins before its first use in each session (iOS checks all four
-/// models; Android has no such check yet). Small real files with real hashes stand for a model.
+/// Sparse files stand for published speech revisions. Small files with real hashes exercise the digest path.
 @Suite struct ModelVerifierTests {
     private let one = Data("first file".utf8)
     private let two = Data(repeating: 7, count: 300_000)
@@ -29,6 +28,69 @@ import ZirmetoNotebook
         ModelVerifier { file, cancelled, onBytes in
             _ = count.next()
             return try ArtifactFetcher.digest(file, onBytes: onBytes, cancelled: cancelled)
+        }
+    }
+
+    @Test(arguments: [ModelCatalog.cohereNano, ModelCatalog.parakeet])
+    func publishedSpeechUsesSizesAcrossLaunchesAndRejectsTruncation(_ speech: ModelDescriptor) throws {
+        let folder = TemporaryFolder()
+        defer { folder.remove() }
+        install(speech, in: folder.root)
+        let verifier = ModelVerifier(appModelRoot: folder.root) { _, _, _ in throw POSIXError(.EIO) }
+        #expect(throws: CancellationError.self) {
+            try verifier.verify(speech, in: folder.root, cancelled: { true })
+        }
+        #expect(!verifier.isChecked(speech, in: folder.root))
+        // The sparse files have the pinned sizes but different bytes. A digest would throw.
+        #expect(try verifier.verify(speech, in: folder.root))
+        verifier.reset()
+        #expect(try verifier.verify(speech, in: folder.root))
+        #expect(verifier.isChecked(speech, in: folder.root))
+
+        let revision = speech.directory(in: folder.root)
+        let notice = revision.appendingPathComponent(ModelDescriptor.noticeFile)
+        try Data().write(to: notice)
+        #expect(try !verifier.verify(speech, in: folder.root))
+        try Data("notice".utf8).write(to: notice)
+        let artifact = try #require(speech.artifacts.last)
+        try Data([0]).write(to: revision.appendingPathComponent(artifact.name))
+        #expect(try !verifier.verify(speech, in: folder.root))
+    }
+
+    @Test func publishingDoesNotTrustLinksInPlaceOfSpeechFilesOrRevisions() throws {
+        let folder = TemporaryFolder()
+        defer { folder.remove() }
+        let speech = ModelCatalog.cohereNano
+        install(speech, in: folder.root)
+        let verifier = ModelVerifier(appModelRoot: folder.root) { _, _, _ in throw POSIXError(.EIO) }
+        #expect(try verifier.verify(speech, in: folder.root))
+
+        let files = FileManager.default
+        let revision = speech.directory(in: folder.root)
+        let file = revision.appendingPathComponent(ModelCatalog.cohereNanoModel.name)
+        for path in [file, revision] {
+            let target = folder.file("moved")
+            try files.moveItem(at: path, to: target)
+            try files.createSymbolicLink(atPath: path.path, withDestinationPath: target.path)
+            #expect(try !verifier.verify(speech, in: folder.root))
+            try files.removeItem(atPath: path.path)
+            try files.moveItem(at: target, to: path)
+        }
+    }
+
+    @Test func onlyTheExactSpeechDescriptorsInThePrivateRootSkipTheDigest() throws {
+        let folder = TemporaryFolder()
+        defer { folder.remove() }
+        let other = folder.newFolder("other")
+        let verifier = ModelVerifier(appModelRoot: folder.root) { _, _, _ in throw POSIXError(.EIO) }
+        var changed = ModelCatalog.cohereNano
+        changed.artifacts[0].sha256 = String(repeating: "0", count: 64)
+        for (model, root) in [(ModelCatalog.vad, folder.root), (changed, folder.root),
+                              (ModelCatalog.cohereNano, other), (ModelCatalog.parakeet, other)] {
+            install(model, in: root)
+            #expect(throws: POSIXError.self) { try verifier.verify(model, in: root) }
+            #expect(model.ready(in: root))
+            #expect(!verifier.isChecked(model, in: root))
         }
     }
 
