@@ -29,6 +29,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     private let thread: InferenceThread
     private let availableMemory: @Sendable () -> Int64?
     private let session = Session()
+    private let fileThreads: @Sendable () async -> Int32
 
     /// What this analyzer's checks found in this process.
     private final class Session: Sendable {
@@ -41,12 +42,28 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     }
 
     public init(models: SpeakerModels, runtime: SpeakerRuntime,
+                isCharging: @escaping @MainActor @Sendable () -> Bool = { false },
                 availableMemory: @escaping @Sendable () -> Int64? = TranscriptionJob.availableMemory) {
-        self.init(models: models, runtime: runtime, availableMemory: availableMemory, thread: .speech)
+        self.init(models: models, runtime: runtime, availableMemory: availableMemory, thread: .speech) {
+            let charging = await isCharging()
+            let info = ProcessInfo.processInfo
+            return Self.finalThreads(charging: charging, lowPower: info.isLowPowerModeEnabled,
+                                     thermal: info.thermalState, activeProcessors: info.activeProcessorCount)
+        }
+    }
+
+    /// The extra CPU time is worthwhile only on external power, with room for four workers.
+    /// Choose once per file before queuing on the inference thread.
+    /// The streaming engines used for recording and checkpoint restores keep two workers.
+    static func finalThreads(charging: Bool, lowPower: Bool, thermal: ProcessInfo.ThermalState,
+                             activeProcessors: Int) -> Int32 {
+        guard charging, !lowPower, activeProcessors >= 4 else { return 2 }
+        return thermal == .nominal || thermal == .fair ? 4 : 2
     }
 
     init(models: SpeakerModels, runtime: SpeakerRuntime, availableMemory: @escaping @Sendable () -> Int64?,
-         thread: InferenceThread) {
+         thread: InferenceThread, fileThreads: @escaping @Sendable () async -> Int32 = { 2 }) {
+        self.fileThreads = fileThreads
         self.models = models; self.runtime = runtime; self.availableMemory = availableMemory; self.thread = thread
     }
 
@@ -67,7 +84,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     public func streamingEngines() async -> (any SpeakerEngines)? {
         guard runtime.linked, models.diarizerReady else { return nil }
         guard let checked = try? await checkModels(), checked.diarizer == .passed else { return nil }
-        return Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint, thread: thread)
+        return Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint, thread: thread, diarizerThreads: 2)
     }
 
     /// The per-session check of the speaker models: the diarizer's result, and CAM++'s (`.failed` when it is not
@@ -133,13 +150,16 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         // One that cannot be read is still installed: a download would change nothing.
         case .unreadable: throw JobFailure.model
         }
-        let engines = Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint, thread: thread)
+        let engines = Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint,
+                              thread: thread, diarizerThreads: await fileThreads())
         let printsReady = models.printsReady && checked.voiceprint == .passed, memory = availableMemory
         let cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await thread.run {
-                try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady, memory: memory,
-                                   cancel: cancel, progress: progress)
+                var analysis = try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady,
+                                                  memory: memory, cancel: cancel, progress: progress)
+                analysis.diarizerThreads = engines.diarizerThreads
+                return analysis
             }
         } onCancel: {
             cancel.set()
@@ -227,9 +247,10 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let diarizer: URL
         let voiceprint: URL
         let thread: InferenceThread
+        let diarizerThreads: Int32
 
         func openDiarizer(restored: DiarizerState?) throws -> any StreamingDiarizer {
-            try runtime.makeDiarizer(diarizer, restored)
+            try runtime.makeDiarizer(diarizer, restored, diarizerThreads)
         }
 
         func prints(_ audio: any PcmSource, windows: [String: [PrintWindow]],

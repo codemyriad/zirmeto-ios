@@ -39,13 +39,16 @@ import ZirmetoNotebook
     }
 
     private func analyzer(_ engines: FakeSpeakerEngines, linked: Bool = true,
-                          verifier: ModelVerifier? = nil) -> SpeakerAnalyzer {
+                          verifier: ModelVerifier? = nil, fileThreads: @escaping @Sendable () async -> Int32 = { 2 },
+                          opened: @escaping @Sendable (Int32) -> Void = { _ in }) -> SpeakerAnalyzer {
         let repository = ModelRepository(root: root, consent: Consent(), fetcher: Unused(), verifier: verifier ?? checked())
         let installer = PinnedModelInstaller(models: repository, storage: Unlimited(), online: { true })
-        let runtime = SpeakerRuntime(linked: linked, makeDiarizer: { _, restored in try engines.openDiarizer(restored: restored) },
-                                     prints: { _, audio, windows, active in try engines.prints(audio, windows: windows, active: active) })
+        let runtime = SpeakerRuntime(linked: linked, makeDiarizer: { _, restored, threads in
+            opened(threads)
+            return try engines.openDiarizer(restored: restored)
+        }, prints: { _, audio, windows, active in try engines.prints(audio, windows: windows, active: active) })
         return SpeakerAnalyzer(models: SpeakerModels(repository: repository, installer: installer), runtime: runtime,
-                               availableMemory: { nil })
+                               availableMemory: { nil }, thread: .speech, fileThreads: fileThreads)
     }
 
     private func install(_ model: ModelDescriptor) throws {
@@ -82,6 +85,43 @@ import ZirmetoNotebook
     }
 
     private let words = (0..<70).map { Word("old", Int64($0) * 1000, Int64($0) * 1000 + 800, "w\($0)") }
+
+    @Test func moreWorkersRequireExternalPowerAndThermalHeadroom() {
+        func count(charging: Bool = true, lowPower: Bool = false,
+                   thermal: ProcessInfo.ThermalState = .nominal, processors: Int = 6) -> Int32 {
+            SpeakerAnalyzer.finalThreads(charging: charging, lowPower: lowPower,
+                                         thermal: thermal, activeProcessors: processors)
+        }
+        #expect(count() == 4)
+        #expect(count(thermal: .fair, processors: 4) == 4)
+        #expect(count(charging: false) == 2)
+        #expect(count(lowPower: true) == 2)
+        #expect(count(thermal: .serious) == 2)
+        #expect(count(thermal: .critical) == 2)
+        #expect(count(processors: 3) == 2)
+    }
+
+    @Test func chargingIsRecheckedForEachFileAndDoesNotAffectRecording() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try install(ModelCatalog.diarization)
+        let url = try audio(seconds: 30)
+        let selected = Mutex<Int32>(4)
+        let opened = Mutex<[Int32]>([])
+        let speakers = analyzer(FakeSpeakerEngines(turns: Self.twoSpeakers), fileThreads: { selected.withLock { $0 } },
+                                opened: { count in opened.withLock { $0.append(count) } })
+        let streaming = try #require(await speakers.streamingEngines())
+        _ = try streaming.openDiarizer(restored: nil)
+        for threads: Int32 in [4, 2] {
+            selected.withLock { $0 = threads }
+            let result = try await speakers.analyze(url: url, words: words, allowDownload: false) { _ in }
+            #expect(result.diarizerThreads == threads)
+            let record = TranscriptProvenance.SpeakerDiarization.sortformer(
+                revision: "r", sha256: "s", elapsedMs: 1, turnCount: 2, speakerCount: 1,
+                streaming: result.streaming, threads: result.diarizerThreads)
+            #expect(record.backend.hasSuffix("CPU, \(threads) threads"))
+        }
+        #expect(opened.withLock { $0 } == [2, 4, 2])
+    }
 
     @Test func theWholeFileIsReadInTheJobsWindowsAndEachSpeakerGetsAPrint() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
