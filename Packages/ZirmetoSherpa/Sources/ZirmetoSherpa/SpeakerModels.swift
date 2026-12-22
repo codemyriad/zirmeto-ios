@@ -38,7 +38,7 @@ extension SherpaRuntime {
     /// runtime.
     public static let speakers = SpeakerRuntime(
         linked: isLinked,
-        makeDiarizer: { try SortformerStream(model: $0, restored: $1) },
+        makeDiarizer: { try SortformerStream(model: $0, restored: $1, threads: $2) },
         prints: { try VoiceprintExtractor.compute(model: $0, audio: $1, windows: $2, active: $3) })
 }
 
@@ -67,10 +67,11 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
 
     /// A new diarizer, or one that resumes `restored`. Throws `SherpaError.restoreFailed` for a cache the model does
     /// not take or that is over the cap.
-    public init(model: URL, restored: SortformerState? = nil) throws {
+    public init(model: URL, restored: SortformerState? = nil, threads: Int32 = 2) throws {
+        guard threads > 0 else { throw SherpaError.invalidAudio }
         try SherpaRuntime.prepare()
         #if canImport(SherpaOnnxC)
-        diarizer = try Self.create(SortformerConfig(model: model))
+        diarizer = try Self.create(SortformerConfig(model: model, threads: threads))
         history = TurnHistory(restored?.turns ?? [])
         if let restored {
             // self is whole here, so a throw runs deinit, which releases the diarizer.

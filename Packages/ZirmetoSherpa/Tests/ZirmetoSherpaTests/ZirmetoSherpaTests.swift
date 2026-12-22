@@ -70,6 +70,9 @@ struct ZirmetoSherpaTests {
 @Test func invalidNativeConfigurationIsRejectedBeforeLoadingModels() {
     for threads: Int32 in [0, -1] {
         #expect(throws: SherpaError.invalidAudio) {
+            try SortformerStream(model: URL(fileURLWithPath: ""), threads: threads)
+        }
+        #expect(throws: SherpaError.invalidAudio) {
             try SortformerStream.turns(PcmAudio([0], sampleRate: 16_000), model: URL(fileURLWithPath: ""), threads: threads)
         }
     }
@@ -79,7 +82,7 @@ struct ZirmetoSherpaTests {
 @Test func theSpeakerRuntimeSaysWhetherItIsLinked() {
     #expect(SherpaRuntime.speakers.linked == SherpaRuntime.isLinked)
     #if os(macOS)
-    #expect(throws: SherpaError.notLinked) { try SherpaRuntime.speakers.makeDiarizer(URL(fileURLWithPath: "/m"), nil) }
+    #expect(throws: SherpaError.notLinked) { try SherpaRuntime.speakers.makeDiarizer(URL(fileURLWithPath: "/m"), nil, 2) }
     #endif
 }
 
