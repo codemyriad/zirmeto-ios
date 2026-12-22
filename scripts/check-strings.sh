@@ -31,6 +31,8 @@ python3 "$root/scripts/generate-semantic-search-strings.py" --check
 python3 "$root/scripts/test-semantic-search-strings.py"
 python3 "$root/scripts/generate-export-strings.py" --check
 python3 "$root/scripts/generate-settings-strings.py" --check
+python3 "$root/scripts/generate-model-guide-strings.py" --check
+python3 "$root/scripts/test-model-guide-strings.py"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 

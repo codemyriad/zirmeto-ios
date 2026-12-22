@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/codemyriad/cassini-ux",
-  "commit": "aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7",
+  "commit": "610fbf2312cb30b3bc761c205844483fcec3640c",
   "path": "strings/strings.json",
-  "sha256": "0e29554ac503e4afaab7de9e14c4dde2ad403f1315e7b1e0e298b542114c91fe",
+  "sha256": "8832701bc9e964444dcf7a8717967a1e4194913520478466bca0ccabc40f11b6",
   "vendored_path": "Packages/ZirmetoNotebook/Tests/ZirmetoNotebookTests/Resources/status-badges/strings/strings.json"
 }

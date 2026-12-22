@@ -27,19 +27,23 @@ struct ModelDownloadView: View {
     }
 }
 
+private enum ModelDownloadDestination: Hashable {
+    case guide
+    case fileDetails
+}
+
 private struct ModelDownloadModal: View {
     let noteID: UUID?
     let part: ModelPart?
     let parakeetOnly: Bool
     let declineTurnsOff: Bool
     @Environment(ProcessingStore.self) private var processing
-    @Environment(\.modelRoot) private var modelRoot
     @Environment(\.dismiss) private var dismiss
     @State private var model: ModelDownloadModel?
-    @State private var sources = false
+    @State private var modalPath: [ModelDownloadDestination] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $modalPath) {
             Group {
                 if let model, let plan = model.plan {
                     ModelDownloadContent(model: model, plan: plan)
@@ -56,8 +60,15 @@ private struct ModelDownloadModal: View {
                     .accessibilityIdentifier("closeModelDownload")
                 }
             }
-            .navigationDestination(isPresented: $sources) {
-                LicenseDetailView(entry: .modelSources, models: modelRoot)
+            .navigationDestination(for: ModelDownloadDestination.self) { destination in
+                switch destination {
+                case .guide:
+                    ModelGuideView(hasPendingRecordingOverride: noteID != nil) {
+                        modalPath.append(.fileDetails)
+                    }
+                case .fileDetails:
+                    ModelFileDetailsView()
+                }
             }
         }
         .interactiveDismissDisabled(model?.busy == true)
@@ -68,7 +79,8 @@ private struct ModelDownloadModal: View {
             model.onEffect = { effect in
                 switch effect {
                 case .close: dismiss()
-                case .openLicenses: sources = true
+                case .openLicenses: modalPath.append(.fileDetails)
+                case .openGuide: modalPath.append(.guide)
                 }
             }
             self.model = model
@@ -91,12 +103,31 @@ private struct ModelDownloadContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
                     Text(pad ? SettingsPhase2Copy.offerTitleIpad : SettingsPhase2Copy.offerTitleIphone)
                         .font(.system(size: titleSize, weight: .bold)).foregroundStyle(Color.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader).accessibilityIdentifier("modelDownloadTitle")
-                    intro(total: plan.totalTransferSize).font(.body).foregroundStyle(Color.muted)
+
+                    benefitText
+                        .font(.body).foregroundStyle(Color.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("modelDownloadBenefit")
+
+                    Button(action: model.openGuide) {
+                        Text(ModelGuideCopy.offerGuideLink)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.accentInk)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: HitTarget.minimum, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busy)
+                    .accessibilityAddTraits(.isLink)
+                    .accessibilityIdentifier("modelDownloadGuide")
+
                     DisclosureGroup(isExpanded: $breakdownExpanded) {
                         VStack(spacing: 0) {
                             ForEach(Array(plan.displayParts.enumerated()), id: \.element) { index, part in
@@ -132,14 +163,26 @@ private struct ModelDownloadContent: View {
                     .tint(Color.muted)
                     .cardBackground(radius: 22)
                     .accessibilityIdentifier("modelDownloadBreakdown")
+
+                    if let remaining = plan.remainingDownloadBytes, remaining > 0,
+                       let transfer = plan.remainingTransferSize {
+                        let size = SizeCopy.transfer(transfer, locale: locale).replacingOccurrences(of: " ", with: "\u{00A0}")
+                        Text(ModelGuideCopy.remaining.replacingOccurrences(of: "{size}", with: size))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("modelDownloadRemaining")
+                    }
+
                     if let language = model.speechLanguage {
                         // D59 (2): Apple Speech hears only the language set in Settings.
                         Text("Zirmeto recognises speech in \(name(of: language)). To transcribe another language, change it in Settings › Speech language.", tableName: "Transcription", comment: "On the consent screen of devices that use Apple’s speech models. %@ is the speech language’s name, e.g. Italian (Italy). ‘Settings › Speech language’ names the screen and the setting.")
                             .font(.subheadline).foregroundStyle(Color.muted)
                             .accessibilityIdentifier("speechLanguageLine")
                     }
+
                     Button(action: model.openSources) {
-                        spaceAndSources
+                        spaceAndDetails
                             .font(.subheadline).foregroundStyle(Color.muted)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -148,7 +191,9 @@ private struct ModelDownloadContent: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(model.busy)
+                    .accessibilityAddTraits(.isLink)
                     .accessibilityIdentifier("modelDownloadSources")
+
                     if typeSize.isAccessibilitySize { ModelDownloadActions(model: model) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -161,11 +206,32 @@ private struct ModelDownloadContent: View {
         .readableWidth()
     }
 
-    /// The space line with "Where do the files come from?" styled as an inline link at its end.
-    private var spaceAndSources: Text {
+    /// Applicable benefit copy per `contract/MODELS.md#download-sheet`, followed by `offline` when not already stated.
+    private var benefitText: Text {
+        if plan.missing.contains(.speech) {
+            switch plan.recognizer {
+            case .parakeet:
+                return Text(ModelGuideCopy.parakeet)
+            case .cohereNano:
+                return Text(ModelGuideCopy.nanoOffer)
+            case .appleSpeech, .whistle:
+                return Text("Zirmeto needs a one-time download. After that, recognising words and telling voices apart happen on this device, even offline. Your audio stays here.", tableName: "Transcription")
+            }
+        }
+        let hasSpeakers = plan.displayParts.contains(.speakers)
+        let hasVoices = plan.displayParts.contains(.voices)
+        var parts: [String] = []
+        if hasSpeakers { parts.append(ModelGuideCopy.tellSpeakersApartDescription) }
+        if hasVoices { parts.append(ModelGuideCopy.voices) }
+        parts.append(ModelGuideCopy.offline)
+        return Text(parts.joined(separator: " "))
+    }
+
+    /// The space line with "Model credits and file details" styled as an inline link immediately after the checksum sentence.
+    private var spaceAndDetails: Text {
         let space = SettingsPhase2Copy.offerSpace.replacingOccurrences(of: "{size}", with: SizeCopy.text(plan.requiredFreeBytes, locale: locale))
         var result = AttributedString(space + " ")
-        var link = AttributedString(SettingsPhase2Copy.whereFromLink)
+        var link = AttributedString(ModelGuideCopy.details)
         link.foregroundColor = Color.accentInk
         link.font = .subheadline.weight(.medium)
         result += link
@@ -174,22 +240,6 @@ private struct ModelDownloadContent: View {
 
     /// The language's name as the Settings picker shows it, in the app's language.
     private func name(of identifier: String) -> String { locale.localizedString(forIdentifier: identifier) ?? identifier }
-
-    /// The body, with the one-time download when every part tells its size (Parakeet devices): "about **531 MB**",
-    /// the figure in bold ink and kept on one line (Android `ModelDownloadBody`).
-    private func intro(total: ModelDownloadPlan.TransferSize?) -> Text {
-        guard let total else {
-            return Text("Zirmeto needs a one-time download. After that, recognising words and telling voices apart happen on this device, even offline. Your audio stays here.", tableName: "Transcription")
-        }
-        let size = SizeCopy.transfer(total, locale: locale).replacingOccurrences(of: " ", with: "\u{00A0}")
-        var text = AttributedString((pad ? SettingsPhase2Copy.offerBodyIpad : SettingsPhase2Copy.offerBodyIphone)
-            .replacingOccurrences(of: "{size}", with: size))
-        if let range = text.range(of: size) {
-            text[range].font = .body.weight(.bold)
-            text[range].foregroundColor = Color.ink
-        }
-        return Text(text)
-    }
 }
 
 private struct ModelDownloadActions: View {
@@ -218,6 +268,14 @@ private struct ModelDownloadActions: View {
             .font(.body.weight(.medium)).tint(.ink)
             .frame(maxWidth: .infinity, minHeight: HitTarget.minimum)
             .disabled(model.busy).accessibilityIdentifier("modelDownloadNotNow")
+            if model.withNote {
+                Text(ModelGuideCopy.wait)
+                    .font(.footnote)
+                    .foregroundStyle(Color.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("modelDownloadWait")
+            }
         }
     }
 

@@ -2,49 +2,49 @@
   "sourceLanguage": "en",
   "strings": {
     "models.cohereNano.description.short": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.cohereNano.description.short.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.cohereNano.description.short.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compact, lower memory, tighter word timing. 14 languages (adds Arabic, Greek, Japanese, Korean, Vietnamese and Chinese)."
+            "value": "14 languages, including Arabic, Chinese, Japanese, Korean and Vietnamese."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compatto, meno memoria, sincronizzazione delle parole più precisa. 14 lingue (aggiunge arabo, greco, giapponese, coreano, vietnamita e cinese)."
+            "value": "14 lingue, tra cui arabo, cinese, giapponese, coreano e vietnamita."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compact, moins de mémoire, synchronisation des mots plus précise. 14 langues (ajoute l’arabe, le grec, le japonais, le coréen, le vietnamien et le chinois)."
+            "value": "14 langues, dont l’arabe, le chinois, le japonais, le coréen et le vietnamien."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compacto, menos memoria y mejor tiempo de palabra. 14 idiomas (añade árabe, griego, japonés, coreano, vietnamita y chino)."
+            "value": "14 idiomas, entre ellos árabe, chino, japonés, coreano y vietnamita."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compacto, menos memória e marcação de palavras mais precisa. 14 idiomas (adiciona árabe, grego, japonês, coreano, vietnamita e chinês)."
+            "value": "14 idiomas, incluindo árabe, chinês, japonês, coreano e vietnamita."
           }
         },
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compacto, menos memória e temporização de palavras mais precisa. 14 línguas (adiciona árabe, grego, japonês, coreano, vietnamita e chinês)."
+            "value": "14 línguas, incluindo árabe, chinês, japonês, coreano e vietnamita."
           }
         }
       }
     },
     "models.cohereNano.name": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.cohereNano.name.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.cohereNano.name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -86,7 +86,7 @@
       }
     },
     "models.cohereNano.nowDefault": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.cohereNano.nowDefault.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.cohereNano.nowDefault.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -128,43 +128,43 @@
       }
     },
     "models.cohereNano.tradeoffNote": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.cohereNano.tradeoffNote.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.cohereNano.tradeoffNote.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compared with Parakeet Ultra: smaller download, less RAM, tighter word timing and 6 non-European languages, but 9 European languages instead of 25."
+            "value": "Compared with Parakeet Ultra, Nano adds five languages but covers only 9 of its 25 European languages."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rispetto a Parakeet Ultra: download più piccolo, meno RAM, sincronizzazione delle parole più precisa e 6 lingue extraeuropee, ma 9 lingue europee invece di 25."
+            "value": "Rispetto a Parakeet Ultra, Nano aggiunge cinque lingue ma copre solo 9 delle sue 25 lingue europee."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par rapport à Parakeet Ultra : téléchargement plus léger, moins de RAM, synchronisation des mots plus précise et 6 langues non européennes, mais 9 langues européennes au lieu de 25."
+            "value": "Nano ajoute cinq langues, mais ne couvre que 9 des 25 langues européennes de Parakeet Ultra."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Frente a Parakeet Ultra: descarga más pequeña, menos RAM, tiempo de palabra más preciso y 6 idiomas no europeos, pero 9 idiomas europeos en lugar de 25."
+            "value": "Nano añade cinco idiomas, pero solo admite 9 de los 25 idiomas europeos de Parakeet Ultra."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Em comparação com o Parakeet Ultra: download menor, menos RAM, marcação de palavras mais precisa e 6 idiomas não europeus, mas 9 idiomas europeus em vez de 25."
+            "value": "O Nano adiciona cinco idiomas, mas só cobre 9 dos 25 idiomas europeus do Parakeet Ultra."
           }
         },
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Em comparação com o Parakeet Ultra: transferência mais pequena, menos RAM, temporização de palavras mais precisa e 6 línguas não europeias, mas 9 línguas europeias em vez de 25."
+            "value": "O Nano acrescenta cinco línguas, mas só abrange 9 das 25 línguas europeias do Parakeet Ultra."
           }
         }
       }

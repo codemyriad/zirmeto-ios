@@ -145,7 +145,7 @@
       }
     },
     "%lld meetings could not be deleted. They stay in Recently Deleted.": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, ios.trash.deleteManyFailed.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, ios.trash.deleteManyFailed.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -371,7 +371,7 @@
       }
     },
     "Delete %lld meetings for good?": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, android.trash.deleteAll.title.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, android.trash.deleteAll.title.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -761,7 +761,7 @@
       }
     },
     "Its audio, transcripts and voiceprints from this meeting are deleted. This can’t be undone.": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, android.trash.delete.body.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, android.trash.delete.body.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -844,7 +844,7 @@
       }
     },
     "Meetings here are deleted for good after 30 days, with their audio, transcripts and voiceprints from those meetings.": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, android.trash.retentionNote.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, android.trash.retentionNote.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -886,7 +886,7 @@
       }
     },
     "Meetings you delete stay here for 30 days.": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, android.trash.empty.body.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, android.trash.empty.body.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1256,7 +1256,7 @@
       }
     },
     "“%@” could not be deleted. It stays in Recently Deleted.": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, ios.trash.deleteFailed.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, ios.trash.deleteFailed.",
       "extractionState": "manual",
       "localizations": {
         "en": {
