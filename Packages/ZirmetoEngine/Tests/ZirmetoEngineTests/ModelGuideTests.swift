@@ -33,7 +33,7 @@ struct ModelGuideTests {
 
         let speech = plan.sections[2]
         #expect(speech.entries.map(\.subject) == [.cohereNano, .parakeet])
-        #expect(speech.entries.allSatisfy(\.includesLanguages))
+        #expect(speech.entries.map(\.includesLanguages) == [true, true])
         #expect(speech.showsNoAutoRouting == true)
 
         let titles = plan.sections[5]
