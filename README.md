@@ -529,6 +529,25 @@ Set `ZIRMETO_TEST_COHERE_CPU_RUNS=8` for repeated decodes of the same PCM after 
 Compare the `COHERE_CPU_RUN` hashes before comparing elapsed times. Each measurement includes the native
 decode and its Swift result conversion. Loading, VAD and cache lookup happen outside the timer.
 
+A phone that supports Metal can still transcribe faster on its CPU. To compare the two paths on a test
+iPhone, run the app’s speech decoder on the same two public clips. This command installs the test build
+and stages the verified model and audio in the app’s cache. Use a test device and replace `$UDID` with
+its identifier.
+
+```sh
+scripts/cohere-bench.sh --device "$UDID" --fetch
+```
+
+With the files cached, omit `--fetch`. Use `--model installed` to reuse the phone's installed model or
+`--backends cpu` on a phone where the app disables Metal. A request for Metal must actually run on Metal.
+A simulator run (`--simulator`, the default) checks the CPU path and labels the result as a smoke test.
+
+The JSON in `.tools/bench/` records model opening and warm recognition separately. Each public clip
+(FLEURS English and JFK) has one warm-up and at least three measured passes through word retrieval.
+The report gives speed in multiples of real time. At 10× a minute takes six seconds. Compare the output
+fingerprints before comparing speed. The tool rejects partial or inconsistent results and keeps the
+transcript out of the report. Speaker identification and formatting are outside the timer.
+
 Every iOS build links sherpa-onnx from the same fork and commit as Android, codemyriad/sherpa-onnx `0c2ee3f` (D16 §1:
 the NeMo frontend, Ultra's TDT selection by its plain URL, Nemotron-3 diarization), against ONNX Runtime 1.27.1, with
 the C API and without TTS. Like Android it has speaker diarization on and applies Android's

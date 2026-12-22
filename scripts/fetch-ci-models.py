@@ -250,6 +250,7 @@ def main() -> None:
     parser.add_argument("--print-key", action="store_true")
     parser.add_argument("--print-path", metavar="ID")
     parser.add_argument("--ready", metavar="ID", nargs="+")
+    parser.add_argument("--only", metavar="ID", nargs="+", help="Download only the named model IDs.")
     parser.add_argument("--check-live", action="store_true")
     arguments = parser.parse_args()
     listed = json.loads(MODELS.read_text(encoding="utf-8"))
@@ -267,10 +268,11 @@ def main() -> None:
     if arguments.check_live:
         check_live(listed)
         return
+    selected = [models[i] for i in arguments.only] if arguments.only else listed["models"]
     notice = read(listed["notice"], NOTICE_MAX)
     if not notice:
         raise SystemExit(f"{listed['notice']} is empty.")
-    for model in listed["models"]:
+    for model in selected:
         install(model, notice, arguments.dest)
 
 

@@ -54,6 +54,21 @@ class BundleCohereTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bundle_cohere.verify(patch_path, bad_pin)
 
+    def test_samples_dir_requires_fleurs_en_and_jfk(self) -> None:
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            samples = root / "samples"
+            samples.mkdir()
+            (samples / "fleurs-en.wav").write_bytes(b"RIFF")
+            with mock.patch.object(bundle_cohere, "fetch_source", return_value=root):
+                with self.assertRaises(FileNotFoundError):
+                    bundle_cohere.samples_dir(root, offline=True)
+                (samples / "jfk.wav").write_bytes(b"RIFF")
+                self.assertEqual(bundle_cohere.samples_dir(root, offline=True), samples)
+
 
 if __name__ == "__main__":
     unittest.main()
