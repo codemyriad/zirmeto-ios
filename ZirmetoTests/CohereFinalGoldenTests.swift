@@ -292,7 +292,9 @@ final class CohereFinalGoldenTests: XCTestCase {
 
         let modelURL = try resolveBenchmarkModelURL(rawModel)
         let fixtureDir = resolveBenchmarkPath(rawFixtureDir, isDirectory: true)
-        XCTAssertEqual(try sha256File(modelURL), ModelCatalog.cohereNanoRevision, "Pinned Nano Q4_K_M GGUF digest mismatch")
+        guard try sha256File(modelURL) == ModelCatalog.cohereNanoRevision else {
+            throw CohereBenchmarkError.invalidClip("Nano model digest")
+        }
 
         let manifestURL = try XCTUnwrap(
             Bundle.main.resourceURL?.appendingPathComponent("Cohere", isDirectory: true).appendingPathComponent("manifest.json"),
@@ -335,8 +337,8 @@ final class CohereFinalGoldenTests: XCTestCase {
         let processorCount = ProcessInfo.processInfo.processorCount
         let requestedThreads: Int
         if let rawThreads = env["ZIRMETO_COHERE_BENCH_THREADS"], !rawThreads.isEmpty {
-            guard let parsed = Int(rawThreads), parsed >= 1 else {
-                XCTFail("ZIRMETO_COHERE_BENCH_THREADS must be >= 1")
+            guard let parsed = Int(rawThreads), (1...4).contains(parsed) else {
+                XCTFail("ZIRMETO_COHERE_BENCH_THREADS must be between 1 and 4")
                 return
             }
             requestedThreads = parsed
@@ -345,8 +347,13 @@ final class CohereFinalGoldenTests: XCTestCase {
         }
         let requireMetal = env["ZIRMETO_COHERE_BENCH_REQUIRE_METAL"] != "0"
 
+        let digests = [
+            "fleurs-en.wav": "7835bd6ffb54ce38a2a9bcde3905ba424faed94d50a474f21a9cbe9209b869df",
+            "jfk.wav": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+        ]
         let clips: [CohereBenchmarkClipInput] = try CohereWarmBenchmark.defaultClipNames.map { name in
             let wavURL = fixtureDir.appendingPathComponent(name)
+            guard try sha256File(wavURL) == digests[name] else { throw CohereBenchmarkError.invalidClip(name) }
             let (samples, sampleRate) = try readMono16kPCM(wavURL)
             return CohereBenchmarkClipInput(name: name, sampleRateHz: sampleRate, samples: samples)
         }

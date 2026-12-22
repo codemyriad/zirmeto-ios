@@ -15,11 +15,11 @@
 #   --backends <list>     Comma-separated backends: metal,cpu (default on device), cpu (default on simulator),
 #                         metal, or both.
 #   --passes <N>          Measured passes per clip after 1 warm-up (default: 3, minimum: 3).
-#   --threads <N>         Requested CPU threads (default: 4; capped/recorded by the test).
+#   --threads <N>         CPU threads from 1 to 4 (default 4).
 #   --model <PATH>        Path to pinned cohere-transcribe-2.0-nano-Q4_K_M.gguf (or "installed" on device).
 #   --fixtures <DIR>      Directory containing fleurs-en.wav and jfk.wav (default: pinned transcribe.cpp samples/).
 #   --out <PATH>          Output JSON path (default: .tools/bench/cohere-<mode>-<timestamp>.json).
-#   --fetch               Fetch missing pinned Nano model via scripts/fetch-ci-models.py (opt-in).
+#   --fetch               Fetch missing pinned Nano model and public samples (opt-in).
 #   --help                Show this help.
 #
 # Environment:
@@ -61,6 +61,15 @@ while [ $# -gt 0 ]; do
         *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
 done
+
+if ! [[ "$threads" =~ ^[1-4]$ && "$passes" =~ ^[0-9]+$ ]] || [ "$passes" -lt 3 ]; then
+    echo "Expected 1 to 4 threads and at least 3 measured passes." >&2
+    exit 2
+fi
+if [ "$mode" = simulator ] && [ "$model_path" = installed ]; then
+    echo "The installed model option requires a physical device." >&2
+    exit 2
+fi
 
 if [ "${ZIRMETO_IOS_LOCK_HELD:-}" != 1 ]; then
     echo "taking the host lock ${ZIRMETO_HEAVY_LOCK:-$HOME/.zirmeto-heavy.lock} (waits while another run holds it)"
@@ -112,7 +121,9 @@ fi
 
 # Locate pinned transcribe.cpp fcdf11ce public samples/ (fleurs-en.wav and jfk.wav).
 if [ -z "$fixtures_dir" ]; then
-    fixtures_dir=$(/usr/bin/python3 -I scripts/bundle-cohere.py --cache "$cohere_cache" --print-samples)
+    samples=(/usr/bin/python3 -I scripts/bundle-cohere.py --cache "$cohere_cache" --print-samples)
+    if [ "$fetch_models" != 1 ]; then samples+=(--offline); fi
+    fixtures_dir=$("${samples[@]}")
 fi
 for wav in fleurs-en.wav jfk.wav; do
     if [ ! -f "$fixtures_dir/$wav" ]; then
@@ -121,9 +132,12 @@ for wav in fleurs-en.wav jfk.wav; do
     fi
 done
 
+# Verify the public inputs before installing or staging anything on a phone.
+/usr/bin/python3 -I scripts/cohere-bench.py verify "$fixtures_dir" "$model_path"
+
 out_dir="$root/.tools/bench"
 mkdir -p "$out_dir"
-stamp=$(date +%Y%m%d-%H%M%S)
+stamp=$(date +%Y%m%d-%H%M%S)-$$
 out_json="${out_json:-$out_dir/cohere-${mode}-${stamp}.json}"
 log="$out_dir/cohere-${mode}-${stamp}.log"
 build_log="$out_dir/cohere-${mode}-${stamp}.build.log"
@@ -160,13 +174,13 @@ print(sorted(rs, key=lambda r: [int(x) for x in r["version"].split(".")])[-1]["i
 ')
         udid=$(xcrun simctl create "$name" "${ZIRMETO_IPHONE:-iPhone 17}" "$runtime")
     fi
-    xcrun simctl bootstatus "$udid" -b >/dev/null
     cleanup_sim() {
         if [ "${ZIRMETO_KEEP_SIMS:-0}" = 0 ]; then
             xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
         fi
     }
     trap cleanup_sim EXIT
+    xcrun simctl bootstatus "$udid" -b >/dev/null
 
     xctestrun=$(ls -t "$derived"/Build/Products/Zirmeto_*.xctestrun | head -1)
     echo "==> simulator smoke ($backends, passes=$passes, threads=$threads) on $name ($udid)"
@@ -176,7 +190,7 @@ print(sorted(rs, key=lambda r: [int(x) for x in r["version"].split(".")])[-1]["i
     TEST_RUNNER_ZIRMETO_COHERE_BENCH_BACKENDS="$backends" \
     TEST_RUNNER_ZIRMETO_COHERE_BENCH_PASSES="$passes" \
     TEST_RUNNER_ZIRMETO_COHERE_BENCH_THREADS="$threads" \
-    TEST_RUNNER_ZIRMETO_COHERE_BENCH_OUT="$out_json" \
+    TEST_RUNNER_ZIRMETO_COHERE_BENCH_OUT="$out_dir/$stamp.simulator.json" \
     xcodebuild test-without-building -xctestrun "$xctestrun" \
         -destination "platform=iOS Simulator,id=$udid" \
         "$test_id" -resultBundlePath "$xcresult" > "$log" 2>&1 || rc=$?
@@ -192,7 +206,7 @@ else
     app_path="$derived/Build/Products/Debug-iphoneos/Zirmeto.app"
     echo "==> install app and stage public fixtures on device $device_udid"
     xcrun devicectl device install app --device "$device_udid" "$app_path" >/dev/null
-    stage_dir="Documents/CohereBench"
+    stage_dir="Library/Caches/CohereBench"
     xcrun devicectl device copy to --device "$device_udid" \
         --domain-type appDataContainer --domain-identifier "$bundle_id" \
         --source "$fixtures_dir/fleurs-en.wav" --destination "$stage_dir/fixtures/fleurs-en.wav" >/dev/null
@@ -221,14 +235,9 @@ else
         "$test_id" -resultBundlePath "$xcresult" > "$log" 2>&1 || rc=$?
 fi
 
-if [ ! -s "$out_json" ]; then
-    sed -n '/COHERE_WARM_BENCH_BEGIN/,/COHERE_WARM_BENCH_END/p' "$log" | sed '1d;$d' > "$out_json" || true
-fi
-
 grep -E "Test Case .*(passed|failed|skipped)|error:" "$log" | head -20 || true
-if [ -s "$out_json" ]; then
-    echo "results: $out_json (log: $log)"
-else
-    echo "no benchmark JSON extracted (log: $log)" >&2
-fi
-exit $rc
+[ "$rc" = 0 ] || exit "$rc"
+
+# Never report an older --out file as the result of a skipped or failed test.
+/usr/bin/python3 -I scripts/cohere-bench.py collect "$mode" "$log" "$out_dir/$stamp.simulator.json" "$out_json"
+echo "results: $out_json (log: $log)"

@@ -248,6 +248,7 @@ public enum CohereBenchmarkError: Error, Equatable, Sendable {
     case unexpectedBackend(requested: CohereBenchmarkBackendRequest, actual: String)
     case emptyTranscript(clip: String)
     case emptyWords(clip: String)
+    case partialOutput(clip: String)
     case unstableOutput(clip: String, pass: Int)
 }
 
@@ -328,7 +329,7 @@ public enum CohereWarmBenchmark {
         guard measuredPasses >= minimumMeasuredPasses else {
             throw CohereBenchmarkError.invalidMeasuredPasses(measuredPasses)
         }
-        guard requestedThreads >= 1 else { throw CohereBenchmarkError.invalidThreadCount(requestedThreads) }
+        guard (1...4).contains(requestedThreads) else { throw CohereBenchmarkError.invalidThreadCount(requestedThreads) }
         for clip in clips {
             guard !clip.name.isEmpty, clip.sampleRateHz > 0, !clip.samples.isEmpty else {
                 throw CohereBenchmarkError.invalidClip(clip.name)
@@ -339,14 +340,16 @@ public enum CohereWarmBenchmark {
         let (decoder, actualThreads) = try load(requestedBackend.preferMetal, Int32(requestedThreads))
         let loadEnd = clock()
         guard actualThreads >= 1 else { throw CohereBenchmarkError.invalidThreadCount(actualThreads) }
-        let loadMs = Double(loadEnd &- loadStart) / 1_000_000.0
+        guard loadEnd >= loadStart else { throw CohereBenchmarkError.nonPositiveDuration("model load") }
+        let loadMs = Double(loadEnd - loadStart) / 1_000_000.0
 
         let actualBackend = decoder.selectedBackend.lowercased()
-        let backendMatched = (actualBackend == requestedBackend.rawValue)
-        if requestedBackend == .cpu && !backendMatched {
-            throw CohereBenchmarkError.unexpectedBackend(requested: requestedBackend, actual: actualBackend)
-        }
-        if requireRequestedBackend && !backendMatched {
+        // The native library identifies a specific Metal device, e.g. MTL0.
+        // Keep that name in the report. Only a CPU fallback can be allowed explicitly.
+        let backendMatched = actualBackend == requestedBackend.rawValue ||
+            (requestedBackend == .metal && actualBackend.wholeMatch(of: /mtl[0-9]+/) != nil)
+        let allowedFallback = !requireRequestedBackend && requestedBackend == .metal && actualBackend == "cpu"
+        guard backendMatched || allowedFallback else {
             throw CohereBenchmarkError.unexpectedBackend(requested: requestedBackend, actual: actualBackend)
         }
 
@@ -357,6 +360,7 @@ public enum CohereWarmBenchmark {
             var reference: CohereRecognizedWords?
             for _ in 0..<warmupPasses {
                 let output = try decoder.decode(clip.samples, language: nil)
+                guard !output.partial else { throw CohereBenchmarkError.partialOutput(clip: clip.name) }
                 guard !output.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw CohereBenchmarkError.emptyTranscript(clip: clip.name)
                 }

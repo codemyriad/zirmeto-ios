@@ -245,6 +245,31 @@ import ZirmetoNotebook
         let clip = [CohereBenchmarkClipInput(name: "jfk.wav", sampleRateHz: 16_000, samples: [0.1, 0.2])]
         let output = CohereRecognizedWords(text: "ok", words: [CohereRawWord(text: "ok", startMs: 0, endMs: 100)])
 
+        let gpuClock = StepClock(milliseconds: [0, 10, 100, 120, 200, 220, 300, 320])
+        let device = try CohereWarmBenchmark.run(
+            requestedBackend: .metal,
+            clips: clip,
+            load: { _, threads in
+                (FakeDecoder(selectedBackend: "MTL0") { _, _, _ in output }, Int(threads))
+            },
+            clock: { gpuClock.now() }
+        )
+        #expect(device.backendMatchedRequest)
+        #expect(device.actualBackend == "mtl0")
+
+        let unknownClock = StepClock(milliseconds: [0, 10])
+        #expect(throws: CohereBenchmarkError.unexpectedBackend(requested: .metal, actual: "mtl0-unknown")) {
+            _ = try CohereWarmBenchmark.run(
+                requestedBackend: .metal,
+                requireRequestedBackend: false,
+                clips: clip,
+                load: { _, threads in
+                    (FakeDecoder(selectedBackend: "mtl0-unknown") { _, _, _ in output }, Int(threads))
+                },
+                clock: { unknownClock.now() }
+            )
+        }
+
         // Forced CPU never tolerates a non-CPU backend even when requireRequestedBackend is false.
         let cpuClock = StepClock(milliseconds: [0, 10])
         #expect(throws: CohereBenchmarkError.unexpectedBackend(requested: .cpu, actual: "metal")) {
@@ -287,6 +312,29 @@ import ZirmetoNotebook
         #expect(fallback.requestedBackend == .metal)
         #expect(fallback.actualBackend == "cpu")
         #expect(fallback.backendMatchedRequest == false)
+    }
+
+    @Test func rejectsTruncatedOutputAndOutOfRangeThreadRequests() {
+        let clip = CohereBenchmarkClipInput(name: "short", sampleRateHz: 16_000, samples: [0.1])
+        let truncated = CohereRecognizedWords(text: "ok", words: [
+            CohereRawWord(text: "ok", startMs: 0, endMs: 100)
+        ], partial: true)
+        for threads in [Int.max, 5, 0] {
+            #expect(throws: CohereBenchmarkError.invalidThreadCount(threads)) {
+                _ = try CohereWarmBenchmark.run(
+                    requestedBackend: .cpu, requestedThreads: threads, clips: [clip],
+                    load: { _, _ in (FakeDecoder(selectedBackend: "cpu") { _, _, _ in truncated }, 4) }
+                )
+            }
+        }
+        let clock = StepClock(milliseconds: [0, 1])
+        #expect(throws: CohereBenchmarkError.partialOutput(clip: "short")) {
+            _ = try CohereWarmBenchmark.run(
+                requestedBackend: .cpu, clips: [clip],
+                load: { _, _ in (FakeDecoder(selectedBackend: "cpu") { _, _, _ in truncated }, 4) },
+                clock: { clock.now() }
+            )
+        }
     }
 
     @Test func runRejectsFewerThanThreeMeasuredPassesAndEmptyInputs() {
