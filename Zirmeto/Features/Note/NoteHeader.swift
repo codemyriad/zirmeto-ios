@@ -26,6 +26,7 @@ struct NoteHeader: View {
             if let subtitle {
                 Text(NoteCopy.subtitle(subtitle, calendar: calendar))
                     .font(.footnote.monospacedDigit()).foregroundStyle(Color.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("noteSubtitle")
             }
             if !speakers.isEmpty {
@@ -38,6 +39,8 @@ struct NoteHeader: View {
     @ViewBuilder private var title: some View {
         let base = Text(note.title)
             .font(.system(size: titleSize, weight: .semibold)).tracking(-0.3).foregroundStyle(Color.ink)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
             .accessibilityHidden(!headerTitleVisible).accessibilityIdentifier("noteTitle")
