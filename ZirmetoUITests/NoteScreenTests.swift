@@ -715,7 +715,7 @@ final class NoteScreenTests: XCTestCase {
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=false"))
         let followLive = app.buttons["followLive"]
         XCTAssertTrue(followLive.waitForExistence(within: 5), "Follow live pill shows when scrolled up")
-        followLive.tap()
+        followLive.tapWhenSettled()
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
         XCTAssertTrue(followLive.waitForNonExistence(within: 5))
     }

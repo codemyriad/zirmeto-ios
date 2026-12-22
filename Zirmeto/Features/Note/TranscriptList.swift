@@ -177,13 +177,14 @@ struct FollowLiveChip: View {
             Label(NoteCopy.followLive, systemImage: "arrow.down")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16).frame(minHeight: HitTarget.minimum)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.onInverse)
         .background(Color.inverse, in: Capsule())
         .shadow(color: Color.shadow, radius: 8, y: 2)
-        .padding(.bottom, 16)
         .accessibilityIdentifier("followLive")
+        .padding(.bottom, 16)
     }
 }
 
