@@ -39,7 +39,12 @@ assert (Path.cwd()/'navigation.txt').read_text() in capture
 logs=Path.cwd()/'DerivedData.noindex/screenshots';logs.mkdir(parents=True,exist_ok=True)
 (logs/'fixture.log').write_text('renderer diagnostic')
 if os.environ.get('WAIT_RENDER'):
- Path(os.environ['READY']).write_text(str(os.getpid()));signal.pause()
+ # The test sends a signal as soon as READY exists. Publish only a complete PID.
+ ready = Path(os.environ['READY'])
+ pending = ready.with_suffix('.tmp')
+ pending.write_text(str(os.getpid()))
+ pending.replace(ready)
+ signal.pause()
 if sha==os.environ.get('FAIL_SHA'):sys.exit(7)
 m=dict(source_sha=sha,renderer_sha=os.environ['ZIRMETO_SHOTS_RENDERER_SHA'],capture=capture,lock=os.environ.get('ZIRMETO_HEAVY_LOCK') or str(Path.home()/'.zirmeto-heavy.lock'),xcode='fixture Xcode',image_version='fixture OS',devices=dict(prefix=os.environ['ZIRMETO_SIM_PREFIX']),quantize=os.environ['ZIRMETO_SHOTS_QUANTIZE'])
 files=[]
