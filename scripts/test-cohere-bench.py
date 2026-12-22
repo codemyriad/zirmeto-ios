@@ -4,6 +4,7 @@
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 
@@ -32,6 +33,24 @@ class CohereBenchmarkTests(unittest.TestCase):
 
     def collect(self, mode="device"):
         bench["collect"](mode, self.log, self.smoke, self.out)
+
+    def test_host_lock_forwards_empty_and_quoted_arguments(self):
+        # Stop at the lock boundary so the system Bash runs the real parser
+        # without requiring Xcode, a simulator or downloaded models.
+        stub = self.root / "env"
+        stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+        stub.chmod(0o700)
+        script = str(Path(__file__).with_name("cohere-bench.sh").resolve())
+        for args in ([], ["--simulator", "--out", "my test/report.json"]):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["/bin/bash", script, *args], env={"PATH": str(self.root), "HOME": str(self.root)},
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertIn("/usr/bin/lockf", lines)
+                self.assertEqual(lines[lines.index(script) + 1:], args)
 
     def test_device_uses_current_log(self):
         self.smoke.write_text("stale")

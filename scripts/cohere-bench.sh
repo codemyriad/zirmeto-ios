@@ -73,8 +73,9 @@ fi
 
 if [ "${ZIRMETO_IOS_LOCK_HELD:-}" != 1 ]; then
     echo "taking the host lock ${ZIRMETO_HEAVY_LOCK:-$HOME/.zirmeto-heavy.lock} (waits while another run holds it)"
+    # System Bash 3.2 treats an empty array as unset under nounset.
     exec env ZIRMETO_IOS_LOCK_HELD=1 ZIRMETO_HEAVY_LOCK_HELD=1 /usr/bin/lockf -k -t $(( ${ZIRMETO_LOCK_MINUTES:-60} * 60 )) \
-        "${ZIRMETO_HEAVY_LOCK:-$HOME/.zirmeto-heavy.lock}" "$0" "${orig_args[@]}"
+        "${ZIRMETO_HEAVY_LOCK:-$HOME/.zirmeto-heavy.lock}" "$0" ${orig_args[@]+"${orig_args[@]}"}
 fi
 
 cd "$(dirname "$0")/.."
