@@ -345,6 +345,7 @@ struct LibraryView: View {
                     Spacer(minLength: 8)
                     ArchiveExportControls(hasSelectable: hasSelectable, editMode: $editMode)
                 }
+                .frame(minHeight: HitTarget.minimum)
             }
         }
     }
