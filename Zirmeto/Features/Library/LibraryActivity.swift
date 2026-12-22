@@ -40,7 +40,10 @@ struct RecordingCard: View {
             HStack(spacing: 14) {
                 Image(systemName: card.paused ? "pause.circle" : "waveform.circle.fill").font(.title).foregroundStyle(Color.recordInk)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(LibraryCopy.recordingCard(card.title, paused: card.paused)).font(.headline).lineLimit(1)
+                    Text(LibraryCopy.recordingCard(card.title, paused: card.paused))
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                     Text(LibraryCopy.tapToReturn).font(.caption).foregroundStyle(Color.muted)
                 }
                 Spacer(minLength: 8)
