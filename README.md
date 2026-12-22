@@ -503,8 +503,11 @@ controls are iOS harness extras; ordinary launches and production timing are unc
 Cohere Transcribe 2 Nano uses transcribe.cpp 0.6.0 with the alignment, Metal and CPU patches pinned in
 [`Cohere/pins.json`](Cohere/pins.json). The CPU decoder shares one ggml thread pool across tokens in each
 decode. It detaches the pool before returning, including on cancellation. The simulator runs the CPU path.
-Devices still try Metal first, with the CPU path available for fallback. The selected backend remains part
-of each cache key. The CPU path uses a fused first convolution. The matrix kernel runs only when the
+On a device, Nano tries Metal only when the GPU supports the Apple7 family’s SIMD matrix multiplication.
+On older devices such as iPhone 11, the CPU is faster for this model. CPU also handles an unavailable GPU
+or a failed Metal load. The selected backend remains part of each cache key.
+
+The CPU path uses a fused first convolution. The matrix kernel runs only when the
 device reports Arm dot-product support and the underlying ggml kernel handles a single row. Otherwise
 ggml keeps its existing implementation. The model weights are unchanged.
 
