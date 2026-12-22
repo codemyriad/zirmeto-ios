@@ -158,6 +158,124 @@ import ZirmetoWhistle
         #expect(words.map { Int(($0.end * 1000).rounded()) } == [420, 520, 890, 1120, 1490, 1680, 1900])
     }
 
+    @Test func incompleteMetalPassageRetriesOnCPUWithoutPopulatingTheMetalCache() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-retry-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let verifier = try installFakeCohereModel(in: dir)
+        let wav = dir.appendingPathComponent("sample.wav")
+        try writeWav(to: wav, seconds: 2)
+        let calls = Mutex<[Bool]>([])
+        let first = Mutex<[Float]>([])
+        let runtime = CohereSpeechRuntime(makeDecoder: { config in
+            calls.withLock { $0.append(config.preferMetal) }
+            return FakeCohereDecoder(config: config, backend: config.preferMetal ? "mtl0" : "cpu") { samples in
+                if config.preferMetal {
+                    first.withLock { $0 = samples }
+                    return CohereRecognizedWords(text: "repeated", words: [], partial: true)
+                }
+                #expect(samples == first.withLock { $0 })
+                #expect(config.numThreads == 4)
+                #expect(config.language == nil)
+                return CohereRecognizedWords(
+                    text: "Recovered", words: [CohereRawWord(text: "Recovered", startMs: 120, endMs: 480)]
+                )
+            }
+        }, makeDetector: { _ in FakeDetector() })
+        let transcriber = CohereTranscriber(
+            models: .init(root: dir, verifier: verifier), runtime: runtime, rawCache: CohereRawCache(),
+            availableMemory: { 2 << 30 }, physicalCores: { 8 }
+        )
+        let request = TranscriptionRequest(url: wav, language: "en-US", resume: nil, allowDownload: false, speakers: nil)
+        for _ in 0..<2 {
+            let result = try await transcriber.transcribe(request) { _ in }
+            let words: [TimedWord] = result.segments.flatMap(\.words)
+            #expect(words.map(\.text) == ["Recovered"])
+            #expect(words.map { Int(($0.start * 1000).rounded()) } == [120])
+        }
+        #expect(calls.withLock { $0 } == [true, false, true, false])
+    }
+
+    @Test func recoveryRequiresMemoryAndACompleteTimedCPUResult() throws {
+        let config = CohereConfig(CohereFiles(model: URL(fileURLWithPath: "/unused")))
+        let first = CohereRecognizedWords(text: "repeated", words: [], partial: true)
+        let usable = CohereRecognizedWords(text: "usable", words: [
+            CohereRawWord(text: "usable", startMs: 0, endMs: 10),
+        ], partial: true)
+        let broken = CohereRecognizedWords(text: "broken", words: [])
+        let invalid = CohereRecognizedWords(text: "invalid", words: [
+            CohereRawWord(text: "invalid", startMs: 10, endMs: 0),
+        ])
+        var opens = 0
+        var checks = 0
+        let calls = Mutex<Int>(0)
+        func recover(_ candidate: CohereRecognizedWords?, original: CohereRecognizedWords? = nil,
+                     backend: String = "metal",
+                     free: Int64? = 2 << 30, cancelAfter: Int? = nil) throws -> CohereRecognizedWords {
+            checks = 0
+            return try CohereTranscriber.recoverPartial(
+                original ?? first, samples: [0.1], backend: backend, config: config,
+                makeDecoder: { config in
+                    opens += 1
+                    guard let candidate else { throw JobFailure.model }
+                    return FakeCohereDecoder(config: config, backend: "cpu") { _ in
+                        calls.withLock { $0 += 1 }
+                        return candidate
+                    }
+                },
+                availableMemory: { free },
+                checkCancellation: {
+                    checks += 1
+                    if checks == cancelAfter { throw CancellationError() }
+                }
+            )
+        }
+        #expect(try recover(broken, original: usable) == usable)
+        for backend in ["cpu", "mtl", "mtlOther"] {
+            #expect(throws: JobFailure.timings) { try recover(broken, backend: backend) }
+        }
+        #expect(throws: JobFailure.timings) { try recover(broken, free: nil) }
+        #expect(throws: JobFailure.timings) { try recover(broken, free: CohereMemory.beforeLoadBytes - 1) }
+        #expect(opens == 0)
+        let overflow = CohereRecognizedWords(text: "late", words: [
+            CohereRawWord(text: "late", startMs: 0, endMs: Int64.max),
+        ])
+        for result in [usable, broken, invalid, overflow, CohereRecognizedWords(text: "", words: [])] {
+            #expect(throws: JobFailure.timings) { try recover(result) }
+        }
+        #expect(throws: JobFailure.timings) { try recover(nil) }
+        #expect(opens == 6)
+        #expect(calls.withLock { $0 } == 5)
+        for check in 1...3 {
+            #expect(throws: CancellationError.self) { try recover(first, cancelAfter: check) }
+        }
+    }
+
+    @Test func aRetryMustStillHaveMemoryAndUseTheCPUAfterOpening() throws {
+        let config = CohereConfig(CohereFiles(model: URL(fileURLWithPath: "/unused")))
+        let first = CohereRecognizedWords(text: "repeated", words: [], partial: true)
+        for (backend, spare) in [("mtl0", CohereMemory.beforeWindowBytes),
+                                 ("cpu", CohereMemory.beforeWindowBytes - 1)] {
+            var opened = false
+            #expect(throws: JobFailure.timings) {
+                try CohereTranscriber.recoverPartial(
+                    first, samples: [0.1], backend: "mtl0", config: config,
+                    makeDecoder: { config in
+                        opened = true
+                        #expect(!config.preferMetal)
+                        return FakeCohereDecoder(config: config, backend: backend) { _ in
+                            Issue.record("An ineligible decoder must never receive the audio.")
+                            return first
+                        }
+                    },
+                    availableMemory: { opened ? spare : CohereMemory.beforeLoadBytes },
+                    checkCancellation: {}
+                )
+            }
+            #expect(opened)
+        }
+    }
+
     @Test func cohereTranscriberVerifiesWeightHashNotJustFilename() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-hash-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
