@@ -34,7 +34,35 @@ struct NoteReadingScroll: View {
     @State private var contentScrolled = false
     @State private var completedScrolls = 0
     @State private var userScrollInFlight = false
+    @State private var handoffAnchor: TranscriptScrollAnchor?
+    @State private var lastTranscriptSource: TranscriptSource = .none
     @Environment(\.uiTesting) private var uiTesting
+
+    private enum TranscriptSource: Equatable {
+        case none, recording, draft, reading
+    }
+
+    private var currentTranscriptSource: TranscriptSource {
+        if mode == .recording {
+            return activeTranscript.isEmpty ? .none : .recording
+        } else if mode.showsDraft {
+            if let draft = model.shownDraft, !draft.words.isEmpty, !cache.draft(draft).isEmpty {
+                return .draft
+            }
+            return .none
+        } else if mode.showsReading {
+            return transcript.isEmpty ? .none : .reading
+        }
+        return .none
+    }
+
+    private var handoffRestoreKey: String? {
+        guard let anchor = handoffAnchor,
+              currentTranscriptSource == .draft || currentTranscriptSource == .reading,
+              currentTranscriptSource != lastTranscriptSource,
+              !activeTranscript.isEmpty else { return nil }
+        return "\(currentTranscriptSource)-\(activeTranscript.turns.count)-\(anchor.turnID)"
+    }
 
     /// About one line of the transcript's body text.
     private static let lineHeight: CGFloat = 24
@@ -92,7 +120,13 @@ struct NoteReadingScroll: View {
                         if !note.bookmarks.isEmpty {
                             BookmarksSection(note: note, transcript: activeTranscript,
                                              isExpanded: $model.showBookmarks, model: model,
-                                             canSeek: mode.hasPlayer)
+                                             canSeek: mode.hasPlayer,
+                                             revealTurn: { turnID in
+                                                 if mode.isLive || mode.showsDraft { draftFollow.pause() }
+                                                 withAnimation(reduceMotion ? nil : .default) {
+                                                     proxy.scrollTo(turnID, anchor: .center)
+                                                 }
+                                             })
                         }
                         let summaryState = processing.summaries?.state(for: note.id) ?? .idle
                         let summaryAvailable = processing.summaryModels != nil
@@ -113,7 +147,12 @@ struct NoteReadingScroll: View {
                                 RecordingLiveTranscriptSection(transcript: activeTranscript, hits: hits, geometry: geometry)
                             }
                         } else if mode.showsDraft {
-                            RunningDraft(model: model, cache: cache, hits: hits, geometry: geometry)
+                            if let draft = model.shownDraft, !draft.words.isEmpty {
+                                RunningDraft(model: model, cache: cache, fallbackTranscript: activeTranscript,
+                                             hits: hits, geometry: geometry)
+                            } else if !activeTranscript.isEmpty {
+                                RecordingLiveTranscriptSection(transcript: activeTranscript, hits: hits, geometry: geometry)
+                            }
                         } else if note.saysNoSpeech(in: mode) {
                             NoSpeechState()
                         } else if !transcript.isEmpty {
@@ -130,6 +169,8 @@ struct NoteReadingScroll: View {
                                     cancel: { summaries.cancel(noteID: note.id) }
                                 )
                             }
+                        } else if !activeTranscript.isEmpty {
+                            RecordingLiveTranscriptSection(transcript: activeTranscript, hits: hits, geometry: geometry)
                         }
                     }
                     .padding(.horizontal, Spacing.gutter)
@@ -148,6 +189,15 @@ struct NoteReadingScroll: View {
                     geometry.offset = metrics.offset; geometry.top = metrics.top
                     geometry.height = metrics.height; geometry.maxOffset = metrics.maxOffset
                     contentScrolled = metrics.offset + metrics.top > 0.5
+                    if !activeTranscript.isEmpty {
+                        let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
+                        if let anchor = TranscriptScrollAnchor.visibleAnchor(
+                            in: activeTranscript, frames: rawFrames,
+                            topInset: Double(metrics.top), viewportHeight: Double(metrics.height)
+                        ) {
+                            geometry.visibleAnchor = anchor
+                        }
+                    }
                     if !pinned, let visible = geometry.titleVisibility.scrolled(offset: Double(metrics.offset), topInset: Double(metrics.top)) {
                         titleVisibilityChanged?(visible)
                     }
@@ -187,6 +237,30 @@ struct NoteReadingScroll: View {
                 }
                 .onChange(of: pinned) { _, isPinned in
                     if isPinned { titleVisibilityChanged?(true) }
+                }
+                .onChange(of: mode) { old, _ in
+                    if (old == .recording || old.showsDraft), !draftFollow.sticks, handoffAnchor == nil {
+                        handoffAnchor = geometry.visibleAnchor
+                    }
+                }
+                .onChange(of: currentTranscriptSource, initial: true) { _, next in
+                    if next != .none, handoffAnchor == nil {
+                        lastTranscriptSource = next
+                    }
+                }
+                .task(id: handoffRestoreKey) {
+                    guard handoffRestoreKey != nil, let anchor = handoffAnchor else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    if let target = anchor.targetTurnID(in: activeTranscript) {
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            proxy.scrollTo(target, anchor: .top)
+                        }
+                    }
+                    handoffAnchor = nil
+                    lastTranscriptSource = currentTranscriptSource
                 }
                 // Also on the first value: a search the Library opened scrolls to its first match.
                 .task(id: currentMatch) {

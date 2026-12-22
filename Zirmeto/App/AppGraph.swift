@@ -215,6 +215,15 @@ import ZirmetoWhistle
                 await summaryService?.conditionsChanged()
             }
         }
+        #if DEBUG
+        if environment.launch.seed == .recording, environment.draftClock != nil {
+            recording.controller.observe { [weak recording] state in
+                guard case .active(let active) = state, let recording,
+                      recording.screen.liveTranscript.isEmpty else { return }
+                recording.screen.liveTranscript.update(noteID: active.noteID, words: TestFixtures.growingLiveWords)
+            }
+        }
+        #endif
         voiceEnrollment = VoiceEnrollmentAdapter(makeCapture: { AVCaptureAdapter() }, analyzer: environment.analyzer,
             settings: settings, playback: playback, recording: recording,
             root: environment.exports.appendingPathComponent("VoiceEnrollment"),
@@ -427,7 +436,7 @@ import ZirmetoWhistle
     private static func libraryScreen(environment: AppEnvironment, library: LibraryStore, processing: ProcessingStore,
                                       recording: RecordingStore, trash: TrashService,
                                       semanticSearch: SemanticSearchService? = nil) -> LibraryScreenModel {
-        LibraryScreenModel(ports: .init(
+        var ports = LibraryScreenModel.Ports(
             notes: { library.notes }, loading: { !library.isLoaded && library.loadFailure == nil },
             unavailable: { library.loadFailure != nil }, processing: { processing.state },
             phase: { processing.progress.phase(for: $0) }, install: { processing.models.download },
@@ -445,7 +454,9 @@ import ZirmetoWhistle
                 return library.cloudBackup
             },
             semanticSearch: semanticSearch,
-            clock: environment.clock, calendar: environment.calendar), defaults: environment.defaults)
+            clock: environment.clock, calendar: environment.calendar)
+        ports.preserveFinishingTitle = { recording.controller.preserveFinishingRename($1, for: $0) }
+        return LibraryScreenModel(ports: ports, defaults: environment.defaults)
     }
 
     /// Runs the launch steps once; the app is ready when it returns.
@@ -600,7 +611,8 @@ import ZirmetoWhistle
             startup.register(.load) { [environment] in
                 try await TestFixtures.seed(seed, into: store, now: environment.clock.now,
                                             recognizer: environment.transcriber.recognizer,
-                                            draftSpeakerSuggestion: environment.launch.draftSpeakerSuggestion)
+                                            draftSpeakerSuggestion: environment.launch.draftSpeakerSuggestion,
+                                            seedBookmarks: environment.launch.seedBookmarks)
             }
         }
         #endif

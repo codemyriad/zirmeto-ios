@@ -121,9 +121,11 @@ import ZirmetoNotebook
         ports.runningDraft = { [unowned self] _ in runningDraft }
         ports.draftNamingOpen = { [unowned self] _ in draftNamingOpen }
         ports.voicesReadOnly = { false }
-        ports.draftNames = { [unowned self] _ in
-            let names = draftNames
-            return AsyncStream { $0.yield(names) }
+        ports.draftNames = { [weak self] _ in
+            let names = await MainActor.run { self?.draftNames }
+            return AsyncStream { continuation in
+                if let names { continuation.yield(names) } else { continuation.finish() }
+            }
         }
         ports.changeDraft = { [unowned self] _, effects in
             guard draftNamingOpen else { return false }

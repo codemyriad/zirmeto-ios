@@ -194,12 +194,14 @@ public struct NoteTranscript: Hashable, Sendable {
     private let turnOf: [Int]
     private let inTurn: [Int]
     private let positions: [String: Int]
+    private let maxEnd: TimeInterval?
 
     public static let empty = NoteTranscript(turns: [])
 
     init(turns: [NoteTurn]) {
         self.turns = turns
         var starts: [TimeInterval] = [], turnOf: [Int] = [], inTurn: [Int] = []
+        var maxEnd: TimeInterval?
         var positions: [String: Int] = [:]
         var speakerTints: [String: SpeakerTint] = [:]
         var exactTints: [Data: SpeakerTint] = [:]
@@ -227,6 +229,8 @@ public struct NoteTranscript: Hashable, Sendable {
                         firstWords[key] = (id, word.sourceIndex, starts.count)
                     }
                 }
+                let wordEnd = max(word.start, word.end)
+                maxEnd = maxEnd.map { max($0, wordEnd) } ?? wordEnd
                 starts.append(word.start); turnOf.append(position); inTurn.append(index)
             }
         }
@@ -248,6 +252,7 @@ public struct NoteTranscript: Hashable, Sendable {
         }
         self.starts = order.map { starts[$0] }; self.turnOf = order.map { turnOf[$0] }
         self.inTurn = order.map { inTurn[$0] }; self.positions = positions
+        self.maxEnd = maxEnd
     }
 
     public var isEmpty: Bool { turns.isEmpty }
@@ -278,6 +283,14 @@ public struct NoteTranscript: Hashable, Sendable {
     public func wordStart(_ word: WordRef) -> TimeInterval? {
         guard let turn = turn(word.turnID), turn.words.indices.contains(word.index) else { return nil }
         return turn.words[word.index].start
+    }
+
+    /// The paragraph covering `time` in the transcript so far, or nil when `time` lies beyond the last
+    /// transcribed word (or the transcript is empty). Uses the start-sorted playback index in O(log N).
+    public func turnID(covering time: TimeInterval) -> String? {
+        guard let maxEnd, time <= maxEnd else { return nil }
+        if let active = activeWord(at: time) { return active.turnID }
+        return turns.first?.id
     }
 
     /// Speaker and spoken words at or just after `time`, for a marked-moment row.

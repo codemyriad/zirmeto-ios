@@ -57,3 +57,52 @@ public struct DraftFollow: Hashable, Sendable {
     /// Points from the end that still count as the end: a fling rarely stops on the last point.
     static let endTolerance: Double = 8
 }
+
+/// Captures and resolves a reader's scrolled-away position across transcript handoffs
+/// (Recording -> Transcribing -> Completed) so the same passage stays visible even when
+/// turn IDs or surrounding chrome change.
+public struct TranscriptScrollAnchor: Equatable, Sendable {
+    public let turnID: String
+    public let time: Double
+
+    public init(turnID: String, time: Double) {
+        self.turnID = turnID
+        self.time = time
+    }
+
+    /// The first turn currently intersecting the visible viewport below `topInset`, or nil if none.
+    public static func visibleAnchor(
+        in transcript: NoteTranscript,
+        frames: [String: (minY: Double, maxY: Double)],
+        topInset: Double,
+        viewportHeight: Double
+    ) -> TranscriptScrollAnchor? {
+        guard viewportHeight > 0 else { return nil }
+        var best: (turn: NoteTurn, topDistance: Double)?
+        for turn in transcript.turns {
+            guard let frame = frames[turn.id] else { continue }
+            let visibleTop = frame.minY - topInset
+            let visibleBottom = frame.maxY - topInset
+            guard visibleBottom > 0, visibleTop < viewportHeight else { continue }
+            let distance = max(0, visibleTop)
+            if best == nil || distance < best!.topDistance {
+                best = (turn, distance)
+            }
+        }
+        guard let turn = best?.turn else { return nil }
+        return TranscriptScrollAnchor(turnID: turn.id, time: turn.start)
+    }
+
+    /// Resolves the anchor in a replacement `transcript`: prefers the exact `turnID` if present and close in time,
+    /// otherwise falls back to the turn covering `time` or the nearest turn by start time.
+    public func targetTurnID(in transcript: NoteTranscript) -> String? {
+        guard !transcript.isEmpty else { return nil }
+        if let exact = transcript.turn(turnID), abs(exact.start - time) <= 5 {
+            return exact.id
+        }
+        if let covering = transcript.turnID(covering: time) {
+            return covering
+        }
+        return transcript.turns.min(by: { abs($0.start - time) < abs($1.start - time) })?.id
+    }
+}

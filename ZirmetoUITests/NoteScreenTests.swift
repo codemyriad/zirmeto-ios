@@ -719,6 +719,98 @@ final class NoteScreenTests: XCTestCase {
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
         XCTAssertTrue(followLive.waitForNonExistence(within: 5))
     }
+
+    @MainActor func testUnifiedMeetingScrollContinuityAcrossRecordingTranscribingAndCompleted() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-test-data", "--seed", "recording", "--draft-growing"]
+            + DeviceUnderTest.workingSpeech
+        app.launchAndWait()
+        XCTAssertTrue(app.buttons["recordButton"].waitForExistence(within: 15))
+        app.buttons["recordButton"].tap()
+        XCTAssertTrue(app.buttons["stopRecording"].waitForEnabled(within: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["recordingLiveTranscript"].waitForExistence(within: 15))
+
+        // Wait for the live transcript turns to render, then drag slowly to bring Sentence 12 (middle of 24 turns) into view.
+        let anyTurn = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "turn-")).firstMatch
+        XCTAssertTrue(anyTurn.waitForExistence(within: 15))
+        let passage = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 12 of the continuity check")).firstMatch
+        let tail = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 24 of the continuity check")).firstMatch
+        let scroll = app.scrollViews["noteReadingScroll"]
+        XCTAssertTrue(scroll.waitForExistence(within: 10))
+        let follow = app.staticTexts["uiTestState-draftFollow"]
+        let scrollUpTowardTop = tail.exists
+        for _ in 0..<10 {
+            if passage.exists && passage.isHittable { break }
+            let frame = scroll.frame
+            let startY = frame.minY + frame.height * (scrollUpTowardTop ? 0.35 : 0.72)
+            let endY = frame.minY + frame.height * (scrollUpTowardTop ? 0.72 : 0.35)
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: startY))
+            let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: endY))
+            start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(poll(within: 10) { passage.exists && passage.isHittable },
+                      "Sentence 12 must be visible in the middle of the transcript during Recording")
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=false"))
+
+        // Transition 1: Recording -> Transcribing
+        app.buttons["stopRecording"].tap()
+        XCTAssertTrue(app.buttons["transcribingDetails"].waitForExistence(within: 15),
+                      "Stop transitions into Transcribing")
+        app.appendDraft(sentences: 24)
+        XCTAssertTrue(poll(within: 15) {
+            app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists
+        })
+        XCTAssertTrue(poll(within: 10) { passage.exists && passage.isHittable },
+                      "Sentence 12 must remain visible across Recording -> Transcribing")
+
+        // Transition 2: Transcribing -> Completed
+        app.appendDraft(sentences: 1)
+        XCTAssertTrue(app.buttons["playButton"].waitForEnabled(within: 15),
+                      "Transcribing completes into Completed")
+        XCTAssertTrue(poll(within: 10) { passage.exists && passage.isHittable },
+                      "Sentence 12 must remain visible across Transcribing -> Completed")
+    }
+
+    @MainActor func testTranscribingMarkedMomentsRevealCoveredTurnAndLeaveUncoveredInert() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-test-data", "--seed", "processing", "--draft-growing",
+                               "--seed-bookmarks", "--open-fixture", "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"]
+            + DeviceUnderTest.workingSpeech
+        app.launchAndWait()
+        // 3 sentences (9 s) cover the 00:03 bookmark while keeping Marked moments reachable with auto-follow active.
+        app.appendDraft(sentences: 3)
+        XCTAssertTrue(poll(within: 15) {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Sentence 3 ")).firstMatch.exists
+        })
+
+        let follow = app.staticTexts["uiTestState-draftFollow"]
+        let followLive = app.buttons["followLive"]
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
+        XCTAssertFalse(followLive.exists)
+
+        let toggle = app.buttons["markedMomentsToggle"]
+        XCTAssertTrue(toggle.waitForExistence(within: 10))
+        toggle.tap()
+
+        // Covered moment at 00:03 is interactive (without "Seek to" label); uncovered moment at 08:20 is inert.
+        let covered = app.buttons["00:03"]
+        XCTAssertTrue(covered.waitForExistence(within: 5), "covered moment during Transcribing is interactive")
+        XCTAssertFalse(covered.label.localizedCaseInsensitiveContains("Seek"),
+                       "Transcribing moment must not expose playback seek")
+        XCTAssertFalse(app.buttons["08:20"].exists, "uncovered moment beyond transcribed words must remain non-interactive")
+        XCTAssertTrue(app.staticTexts["08:20"].exists, "uncovered moment timestamp is still shown")
+
+        // Tapping the covered moment reveals its turn, pauses auto-follow, and exposes Follow live.
+        covered.tap()
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=false"))
+        XCTAssertTrue(followLive.waitForExistence(within: 5), "tapping covered moment exposes Follow live")
+        let targetTurn = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 2 of the running draft")).firstMatch
+        XCTAssertTrue(poll(within: 10) { targetTurn.exists && targetTurn.isHittable },
+                      "tapping covered moment reveals its corresponding turn")
+    }
 }
 
 private extension XCUIElement {

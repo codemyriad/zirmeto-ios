@@ -31,17 +31,23 @@ extension RecordingController {
         await parts.precompute?.stop(noteID: id)
 
         guard let url, Self.hasAudio(at: url) else {
+            finishingTitle = nil
             try? await parts.notes.discard(id)
             setState(.ended(noteID: nil, outcome: .microphoneFailed))
             return
         }
-        let finalTitle = NoteTitles.clean(title ?? current.title) ?? current.defaultTitle
         let tooLong = duration > Limits.maxTranscribeDuration
         let after = stop == .user ? await next(tooLong: tooLong) : .audioOnly
+        let editedWhileFinishing = finishingTitle?.noteID == id ? finishingTitle?.title : nil
+        finishingTitle = nil
+        let finalTitle = NoteTitles.clean(editedWhileFinishing ?? title ?? current.title) ?? current.defaultTitle
         // Marked queued at once: a kill before the hand-off leaves the note interrupted, not silently audio only.
         let status: NoteStatus = after == .transcribe ? .queued : .audioOnly
         let seal: @Sendable (inout Note) -> Void = { note in
-            note.setRecordingTitle(finalTitle, defaultTitle: current.defaultTitle); note.duration = duration; note.audio = .plain; note.status = status
+            if !(note.titleSource == .user && finalTitle == current.defaultTitle) {
+                note.setRecordingTitle(finalTitle, defaultTitle: current.defaultTitle)
+            }
+            note.duration = duration; note.audio = .plain; note.status = status
             if tooLong { note.failure = .long }
         }
         let sealed = (try? await parts.notes.update(id, seal)) ?? nil

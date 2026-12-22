@@ -32,6 +32,7 @@ struct NoteDetailView: View {
     @Environment(\.calendar) private var calendar
     @State private var model: NoteScreenModel
     @State private var cache = TranscriptCache()
+    @State private var retainedTranscript: NoteTranscript = .empty
     @State private var draftFollow = DraftFollow()
     @State private var followLiveTrigger = 0
     @State private var headerTitleVisible = true
@@ -150,16 +151,24 @@ struct NoteDetailView: View {
     // MARK: Content
 
     private func content(_ note: Note, mode: NoteMode, sealedKey: TranscriptCache.SealedKey) -> some View {
-        let transcript = mode.showsReading ? cache.sealed(sealedKey) : .empty
-        let activeTranscript: NoteTranscript = if mode == .recording {
-            recording.screen.liveTranscript.transcript
+        let sealedTranscript = mode.showsReading ? cache.sealed(sealedKey) : .empty
+        let primaryTranscript: NoteTranscript = if mode == .recording {
+            recording.screen.liveTranscript.noteID == noteID ? recording.screen.liveTranscript.transcript : .empty
         } else if mode.showsDraft {
             model.shownDraft.map { cache.draft($0) } ?? .empty
         } else if mode.showsReading {
-            transcript
+            sealedTranscript
         } else {
             .empty
         }
+        // Retain the last rendered transcript across Recording -> Queued/Transcribing (before the job or its draft is
+        // ready) and Transcribing -> Completed (while prepareSealed runs off-main) so the scroll height never collapses.
+        let retainsPrevious = !retainedTranscript.isEmpty && (
+            (mode == .audioOnly && (note.status == .queued || recording.finishingNoteID == noteID))
+            || mode.showsDraft
+            || (mode.showsReading && !note.transcript.isEmpty && sealedTranscript.isEmpty)
+        )
+        let activeTranscript = primaryTranscript.isEmpty && retainsPrevious ? retainedTranscript : primaryTranscript
         let searchKey = TranscriptCache.SearchKey(activeTranscript, query: model.screen.search?.query ?? "")
         let matches = model.screen.search == nil ? [] : cache.matches(searchKey)
         let current = model.screen.search?.current(of: matches.count) ?? 0
@@ -170,12 +179,18 @@ struct NoteDetailView: View {
         }
         let capturing = recording.screen.phase == .recording || recording.screen.phase == .paused
         return NoteReadingScroll(
-            note: note, mode: mode, transcript: transcript, activeTranscript: activeTranscript,
+            note: note, mode: mode, transcript: sealedTranscript, activeTranscript: activeTranscript,
             subtitle: subtitle, matches: matches, current: current, model: model, cache: cache,
-            actions: transcriptActions, suggestion: { suggestionCard($0, in: transcript) },
+            actions: transcriptActions, suggestion: { suggestionCard($0, in: sealedTranscript) },
             openDetails: openDetails, draftFollow: $draftFollow, followLiveTrigger: followLiveTrigger,
             headerTitleVisible: headerTitleVisible, titleVisibilityChanged: { headerTitleVisible = $0 }
         )
+        .onChange(of: primaryTranscript, initial: true) { _, next in
+            if !next.isEmpty { retainedTranscript = next }
+        }
+        .onChange(of: mode) { _, _ in
+            if primaryTranscript.isEmpty && !retainsPrevious { retainedTranscript = .empty }
+        }
         .task(id: mode.showsReading ? sealedKey : nil) {
             if mode.showsReading { await cache.prepareSealed(sealedKey) }
         }

@@ -8,11 +8,18 @@ import ZirmetoEngine
 /// apart, so a note's search kept on each keystroke does not redraw the stack.
 @MainActor @Observable final class Router {
     var path: [Route] = [] {
-        didSet { update { $0.path = path } }
+        didSet {
+            update { $0.path = path }
+            if oldValue.contains(.recording), !path.contains(.recording) {
+                onRecordingSetupRemoved?()
+            }
+        }
     }
     private(set) var sessions: [UUID: NoteSession] = [:]
     /// The Library is a sidebar next to the detail column.
     var isSplit = false
+    /// Called when the transient `.recording` setup route leaves `path` (native Back, swipe-back, or iPad sidebar).
+    @ObservationIgnored var onRecordingSetupRemoved: (() -> Void)?
 
     private var screens: ScreenStack { ScreenStack(path: path, sessions: sessions, isSplit: isSplit) }
 

@@ -60,6 +60,7 @@ import ZirmetoNotebook
         recovery = CaptureRecovery(audio: environment.audio, repairer: CAFCaptureRepairer(), clock: environment.clock,
                                    recoveredTitle: { RecordingCopy.recoveredTitle(RecordingTitles.day($0, locale: locale, timeZone: timeZone)) })
         screen.onEffect = { [weak self] in self?.perform($0) }
+        router.onRecordingSetupRemoved = { [weak self] in self?.screen.cancelPendingStart() }
         let clock = environment.clock
         controller.onCompressionFailed = { [weak self] _ in self?.compressionFailedAt = clock.now }
         controller.observe { [weak self] state in
@@ -90,15 +91,25 @@ import ZirmetoNotebook
         return controller.finalizing.first
     }
 
+    /// The note belonging to an active or finishing recording (nil while idle, starting, or ended).
+    private var inProgressNoteID: UUID? {
+        switch state {
+        case .active(let active): active.noteID
+        case .finishing(let id): id
+        case .idle, .starting, .ended: nil
+        }
+    }
+
     /// Shows the Recording screen in the unified meeting view and starts a recording there, or returns to the one in progress.
+    /// Every fresh capture uses the transient `.recording` setup route rather than reopening a previous failed note.
     func start() async {
-        router.presentRecording(noteID: state.activeRecording?.noteID ?? screen.ended?.noteID)
+        router.presentRecording(noteID: inProgressNoteID)
         await screen.enter()
     }
 
     /// Back to the recording in progress (the Live Activity's tap or Library active recording card).
     func returnToRecording() {
-        if let id = state.activeRecording?.noteID ?? screen.ended?.noteID {
+        if let id = inProgressNoteID ?? screen.ended?.noteID {
             router.presentRecording(noteID: id)
         } else if state.inProgress || screen.ended != nil {
             router.presentRecording()
@@ -155,11 +166,11 @@ import ZirmetoNotebook
     private func perform(_ effect: RecordingEffect) {
         switch effect {
         case .close:
-            router.dismissRecording(activeNoteID: state.activeRecording?.noteID ?? screen.ended?.noteID)
+            router.dismissRecording(activeNoteID: inProgressNoteID ?? screen.ended?.noteID)
         case .openSettings:
             openSystemSettings()
         case .show:
-            router.presentRecording(noteID: state.activeRecording?.noteID ?? screen.ended?.noteID)
+            router.presentRecording(noteID: inProgressNoteID ?? screen.ended?.noteID)
         case .openNote(let id, let modelDownload):
             if router.path.last == .recording {
                 var transaction = Transaction()

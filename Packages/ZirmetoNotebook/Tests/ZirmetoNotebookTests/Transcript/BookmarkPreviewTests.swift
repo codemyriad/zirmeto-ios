@@ -56,4 +56,28 @@ import Testing
         }
         #expect(elapsed < .seconds(1), "1000 bookmark previews over 20k words should be well under 1 s CPU time")
     }
+
+    @Test func turnIDCoveringDistinguishesCoveredAndUncoveredMoments() {
+        #expect(NoteTranscript.empty.turnID(covering: 0) == nil)
+        let note = F.note([
+            F.W("a", 1_000, 1_500, "First"),
+            F.W("a", 1_600, 2_200, "turn"),
+            F.W("b", 5_000, 5_500, "Second"),
+            F.W("b", 5_600, 6_400, "turn"),
+        ], speakers: [
+            NoteSpeaker(id: "a", name: "Alex"),
+            NoteSpeaker(id: "b", name: "Sam"),
+        ])
+        let transcript = NoteTranscripts.sealed(note, voices: [], suggestions: [])
+        #expect(transcript.turns.count == 2)
+        let firstID = transcript.turns[0].id
+        let secondID = transcript.turns[1].id
+
+        #expect(transcript.turnID(covering: 0.2) == firstID, "before first word maps to first turn when transcript covers it")
+        #expect(transcript.turnID(covering: 1.5) == firstID)
+        #expect(transcript.turnID(covering: 5.2) == secondID)
+        #expect(transcript.turnID(covering: 6.4) == secondID, "exact end of last transcribed word is covered")
+        #expect(transcript.turnID(covering: 6.5) == nil, "timestamp beyond transcribed words is uncovered")
+        #expect(transcript.turnID(covering: 120.0) == nil)
+    }
 }

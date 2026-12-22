@@ -215,6 +215,159 @@ import ZirmetoEngineTesting
         XCTAssertFalse(test.liveActivity.isRunning)
     }
 
+    /// Finding 1: Leaving `.recording` setup via iPhone Back or iPad sidebar cancels `pendingStart`, while keeping
+    /// `.recording` on the stack during an intentional Settings round trip preserves it.
+    func testLeavingRecordingSetupCancelsPendingStartInBothLayoutsWhilePreservingSettingsRoundTrip() async throws {
+        // 1. Compact stack (iPhone Back / swipe-back)
+        do {
+            let test = TestGraph(); defer { test.tearDown() }
+            test.microphone.access = .denied
+            test.microphone.answer = false
+            let graph = test.graph
+            await graph.start()
+            graph.router.isSplit = false
+
+            await graph.recording.start()
+            XCTAssertEqual(graph.router.path, [.recording])
+            XCTAssertTrue(graph.recording.screen.pendingStart)
+
+            // Native Back / swipe-back removes `.recording` from `router.path`.
+            graph.router.path.removeLast()
+            XCTAssertFalse(graph.recording.screen.pendingStart)
+
+            test.microphone.access = .granted
+            graph.recording.appActivityChanged(isActive: true)
+            await graph.recording.controller.settle()
+            XCTAssertEqual(graph.recording.state, .idle, "granting permission later must not start recording off screen")
+            XCTAssertTrue(graph.router.path.isEmpty)
+        }
+
+        // 2. Split view (iPad sidebar replacing `.recording` with another meeting)
+        do {
+            let test = TestGraph(); defer { test.tearDown() }
+            test.microphone.access = .denied
+            test.microphone.answer = false
+            let graph = test.graph
+            await graph.start()
+            graph.router.isSplit = true
+            let otherID = UUID()
+
+            await graph.recording.start()
+            XCTAssertEqual(graph.router.path, [.recording])
+            XCTAssertTrue(graph.recording.screen.pendingStart)
+
+            graph.router.show(.note(otherID))
+            XCTAssertEqual(graph.router.path, [.note(otherID)])
+            XCTAssertFalse(graph.recording.screen.pendingStart)
+
+            test.microphone.access = .granted
+            graph.recording.appActivityChanged(isActive: true)
+            await graph.recording.controller.settle()
+            XCTAssertEqual(graph.recording.state, .idle, "iPad sidebar navigation cancels pending start")
+            XCTAssertEqual(graph.router.path, [.note(otherID)])
+        }
+
+        // 3. Intentional Settings round trip (`.recording` stays on the stack)
+        do {
+            let test = TestGraph(); defer { test.tearDown() }
+            test.microphone.access = .denied
+            test.microphone.answer = false
+            let graph = test.graph
+            await graph.start()
+
+            await graph.recording.start()
+            XCTAssertEqual(graph.router.path, [.recording])
+            XCTAssertTrue(graph.recording.screen.pendingStart)
+
+            graph.recording.appActivityChanged(isActive: false)
+            test.microphone.access = .granted
+            graph.recording.appActivityChanged(isActive: true)
+            await waitUntil { graph.recording.state.isActive }
+            let id = try XCTUnwrap(graph.recording.state.noteID)
+            XCTAssertEqual(graph.router.path, [.note(id)], "returning from Settings starts and opens the new capture")
+            graph.recording.screen.finish()
+            await waitUntil { !graph.recording.state.inProgress }
+            await graph.recording.controller.settle()
+        }
+    }
+
+    /// Finding 2: After an automatic microphone stop that retained audio, pressing Record uses the transient `.recording`
+    /// setup route and opens the new capture rather than staying on the previous failed meeting.
+    func testStartingAFreshCaptureAfterAutomaticStopOpensTheNewMeeting() async throws {
+        let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .unsupported))
+        defer { test.tearDown() }
+        let graph = test.graph
+        await graph.start()
+
+        await graph.recording.start()
+        await waitUntil { graph.recording.state.isActive }
+        let firstID = try XCTUnwrap(graph.recording.state.noteID)
+        XCTAssertEqual(graph.router.path, [.note(firstID)])
+
+        test.capture.send(.failed)
+        await waitUntil { graph.recording.screen.ended?.noteID == firstID }
+        await graph.recording.controller.settle()
+        XCTAssertEqual(graph.router.path, [.note(firstID)])
+
+        // Return to library, then press Record again for a fresh capture.
+        graph.router.popToLibrary()
+        await graph.recording.start()
+        await waitUntil { graph.recording.state.isActive }
+        let secondID = try XCTUnwrap(graph.recording.state.noteID)
+        XCTAssertNotEqual(secondID, firstID)
+        await waitUntil { graph.router.path == [.note(secondID)] }
+        XCTAssertEqual(graph.router.path, [.note(secondID)], "fresh capture replaces setup route with new meeting")
+
+        graph.recording.screen.finish()
+        await waitUntil { !graph.recording.state.inProgress }
+        await graph.recording.controller.settle()
+    }
+
+    /// Finding 5 & 6: While sealing (`.finishing`) is held, renaming preserves the user's title over the captured title
+    /// and All meetings dismisses the finishing note immediately.
+    func testHeldFinishPreservesUserRenameAndAllowsDismissal() async throws {
+        let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .unsupported))
+        defer { test.tearDown() }
+        let graph = test.graph
+        await graph.start()
+
+        await graph.recording.start()
+        await waitUntil { graph.recording.state.isActive }
+        let id = try XCTUnwrap(graph.recording.state.noteID)
+        await waitUntil { graph.router.path == [.note(id)] }
+
+        let enteredStop = AsyncStream.makeStream(of: Void.self)
+        let releaseStop = AsyncStream.makeStream(of: Void.self)
+        test.capture.onStop = {
+            enteredStop.continuation.yield(())
+            var iter = releaseStop.stream.makeAsyncIterator()
+            _ = await iter.next()
+        }
+
+        graph.recording.screen.finish()
+        var enteredIter = enteredStop.stream.makeAsyncIterator()
+        _ = await enteredIter.next()
+        XCTAssertEqual(graph.recording.state, .finishing(noteID: id))
+
+        // Finding 5: Rename saved while `.finishing` is held must survive sealing.
+        XCTAssertTrue(graph.libraryScreen.rename(id, to: "Renamed while saving"))
+        XCTAssertEqual(graph.library.note(id)?.title, "Renamed while saving")
+
+        // Finding 6: All meetings (`minimise()`) while `.finishing` is held must dismiss `.note(id)` immediately.
+        graph.recording.screen.minimise()
+        XCTAssertTrue(graph.router.path.isEmpty, "All meetings dismisses the finishing note while sealing is held")
+
+        releaseStop.continuation.yield(())
+        await waitUntil { !graph.recording.state.inProgress }
+        await graph.recording.controller.settle()
+        await graph.library.settle()
+
+        let sealed = try XCTUnwrap(graph.library.note(id))
+        XCTAssertEqual(sealed.title, "Renamed while saving", "sealing must not overwrite a rename saved while finishing")
+        XCTAssertEqual(sealed.titleSource, .user)
+        XCTAssertTrue(graph.router.path.isEmpty, "dismissed finishing screen stays dismissed after sealing completes")
+    }
+
     private func waitUntil(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async {
         let clock = ContinuousClock()
         let deadline = clock.now + timeout

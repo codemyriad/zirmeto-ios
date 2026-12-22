@@ -169,6 +169,12 @@ public final class RecordingScreenModel {
         if ports.permission.access == .granted, pendingStart, !controller.state.inProgress { startCapture() }
     }
 
+    /// The transient setup screen was removed from navigation (Back button, swipe-back, or iPad sidebar selection);
+    /// drop any pending microphone-permission start so granting access later never starts a recording off screen.
+    public func cancelPendingStart() {
+        dropPendingStart()
+    }
+
     private func startCapture() {
         generation += 1
         pendingStart = false

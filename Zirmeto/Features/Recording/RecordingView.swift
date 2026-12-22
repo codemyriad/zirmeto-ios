@@ -7,6 +7,7 @@ import ZirmetoNotebook
 /// replaces this route with `Route.note(noteID)` in the unified `NoteDetailView`.
 struct RecordingSetupView: View {
     @Environment(RecordingStore.self) private var recording
+    @Environment(Router.self) private var router
 
     private var screen: RecordingScreenModel { recording.screen }
     private var capturing: Bool { screen.phase == .recording || screen.phase == .paused }
@@ -34,6 +35,11 @@ struct RecordingSetupView: View {
             RecordingBottomDock(screen: screen, capturing: capturing, bookmarkCount: 0, markMoment: { recording.addBookmark() })
         }
         .onAppear { screen.appeared() }
+        .onDisappear {
+            if !router.path.contains(.recording) {
+                screen.cancelPendingStart()
+            }
+        }
     }
 }
 

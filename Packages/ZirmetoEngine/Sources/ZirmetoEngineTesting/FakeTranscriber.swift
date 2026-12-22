@@ -14,8 +14,8 @@ public struct FakeTranscriber: Transcribing {
         case frozen(done: TimeInterval, total: TimeInterval, draft: [TranscriptSegment] = [], pace: TimeInterval? = nil)
         /// Downloads the speech model up to `fraction` and never finishes.
         case downloading(fraction: Double)
-        /// Finalizes one of `segments` every `interval`, then never finishes: a draft that grows.
-        case growing([TranscriptSegment], every: Duration, total: TimeInterval)
+        /// Finalizes one of `segments` every `interval`, then either holds or completes once one more `interval` passes.
+        case growing([TranscriptSegment], every: Duration, total: TimeInterval, completes: Bool = false)
         case fails(TranscriptionError)
     }
 
@@ -63,7 +63,7 @@ public struct FakeTranscriber: Transcribing {
         case .downloading(let fraction):
             events(.preparingModel(.downloading(fraction)))
             while true { try await Task.sleep(for: .seconds(3600)) }
-        case .growing(let segments, let interval, let total):
+        case .growing(let segments, let interval, let total, let completes):
             if recognizer == .whistle {
                 let resumedMs = request.whistleResume?.doneMs ?? 0
                 events(.progress(done: Double(resumedMs) / 1000, total: total))
@@ -80,6 +80,10 @@ public struct FakeTranscriber: Transcribing {
                     events(.finalized(segment))
                     events(.progress(done: segment.end, total: total))
                 }
+            }
+            if completes {
+                try await clock.sleep(for: interval)
+                return try finalize(segments, total: total, events: events)
             }
             while true { try await Task.sleep(for: .seconds(3600)) }
         case .fails(let error):

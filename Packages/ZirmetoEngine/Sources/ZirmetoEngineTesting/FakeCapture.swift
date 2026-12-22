@@ -18,6 +18,8 @@ import ZirmetoNotebook
     private var ticker: Task<Void, Never>?
     public private(set) var isPaused = false
     public var startError: (any Error)?
+    /// Optional async gate awaited inside `stop()` so tests can hold `.finishing` deterministically.
+    public var onStop: (@MainActor () async -> Void)?
 
     /// `levels` repeat while capturing. With `heldAt` the capture starts that far in, plays `levels` once, one per
     /// waveform bar of captured time, and then holds: its time and waveform stand still, the same on every run.
@@ -58,6 +60,7 @@ import ZirmetoNotebook
     }
 
     public func stop() async throws -> CaptureResult {
+        if let onStop { await onStop() }
         let duration = max(1, elapsed.rounded(.up))
         ticker?.cancel(); startedAt = nil
         if let url { try Self.writeTone(to: url, seconds: duration) }

@@ -94,7 +94,8 @@ public final class NoteScreenModel {
 
         // The draft's names
         /// The note's draft names now and after every change (`DraftNamesStore.changes`).
-        public var draftNames: @MainActor (UUID) -> AsyncStream<DraftNames> = { _ in AsyncStream { $0.finish() } }
+        /// Called off `@MainActor` so store locks and `names.json` decoding never block the UI thread.
+        public var draftNames: @Sendable (UUID) async -> AsyncStream<DraftNames> = { _ in AsyncStream { $0.finish() } }
         /// Whether the job lets the draft's speakers be named now.
         public var draftNamingOpen: @MainActor (UUID) -> Bool = { _ in false }
         /// Carries out the draft effects of Name a speaker or a suggestion card; false when naming closed meanwhile.
@@ -619,11 +620,35 @@ public final class NoteScreenModel {
         updatePlayer()
         runStart(start)
         Task { speakerModelsReady = await ports.speakerModelsReady() }
-        if namesTask == nil {
-            let names = ports.draftNames(noteID)
-            namesTask = Task { [weak self] in
-                for await value in names { self?.draftNames = value }
+        startObservingDraftNames()
+    }
+
+    private func startObservingDraftNames() {
+        guard namesTask == nil else { return }
+        let noteID = self.noteID
+        let stream = ports.draftNames
+        // Run subscription setup (`drafts.changes`, which acquires the store's filesystem lock and decodes
+        // `names.json`) and stream iteration off `@MainActor`, forwarding snapshots asynchronously.
+        namesTask = Task.detached(priority: .utility) { [weak self] in
+            for await value in await stream(noteID) {
+                guard !Task.isCancelled else { break }
+                let stillActive = await MainActor.run { [weak self] () -> Bool in
+                    guard let self, self.visible else { return false }
+                    self.draftNames = value
+                    return true
+                }
+                guard stillActive else { break }
             }
+        }
+    }
+
+    private func stopObservingDraftNames() {
+        guard let task = namesTask else { return }
+        namesTask = nil
+        // Cancel off `@MainActor` so `AsyncStream`'s `onTermination` handler (which acquires the store's
+        // filesystem lock) never blocks the UI thread during teardown.
+        Task.detached(priority: .utility) {
+            task.cancel()
         }
     }
 
@@ -696,7 +721,6 @@ public final class NoteScreenModel {
         visible = false
         ports.leavePlayer(playerOwner)
         resumeFollow?.cancel()
-        namesTask?.cancel()
-        namesTask = nil
+        stopObservingDraftNames()
     }
 }

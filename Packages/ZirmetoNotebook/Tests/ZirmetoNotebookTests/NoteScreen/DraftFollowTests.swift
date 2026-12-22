@@ -50,4 +50,31 @@ import ZirmetoNotebook
         follow.pause()
         #expect(!follow.followsNewText && follow.showsFollowLive)
     }
+
+    @Test func scrollAnchorCapturesTopVisibleTurnAndResolvesAcrossReplacementTranscripts() {
+        typealias F = TranscriptFixtures
+        let draftWords = [
+            DraftWord(speaker: "s1", startMs: 0, endMs: 2_000, text: "First"),
+            DraftWord(speaker: "s2", startMs: 10_000, endMs: 12_000, text: "Second"),
+            DraftWord(speaker: "s1", startMs: 20_000, endMs: 22_000, text: "Third"),
+        ]
+        let draftTranscript = NoteTranscripts.draft(draftWords, tentativeFromMs: nil, labels: [:], automatic: [], suggestions: [])
+        let frames: [String: (minY: Double, maxY: Double)] = [
+            draftTranscript.turns[0].id: (minY: -120, maxY: -10),
+            draftTranscript.turns[1].id: (minY: 12, maxY: 140),
+            draftTranscript.turns[2].id: (minY: 160, maxY: 280),
+        ]
+        let anchor = TranscriptScrollAnchor.visibleAnchor(in: draftTranscript, frames: frames, topInset: 0, viewportHeight: 300)
+        #expect(anchor == TranscriptScrollAnchor(turnID: draftTranscript.turns[1].id, time: 10))
+
+        // Replacement sealed transcript with shifted word indices (different turn IDs) still resolves by timestamp.
+        let sealedNote = F.note([
+            F.W("a", 0, 1_000, "Intro"),
+            F.W("a", 1_100, 2_000, "First"),
+            F.W("b", 10_000, 12_000, "Second"),
+            F.W("a", 20_000, 22_000, "Third"),
+        ], speakers: [NoteSpeaker(id: "a", name: "Alex"), NoteSpeaker(id: "b", name: "Sam")])
+        let sealedTranscript = NoteTranscripts.sealed(sealedNote, voices: [], suggestions: [])
+        #expect(anchor?.targetTurnID(in: sealedTranscript) == sealedTranscript.turns[1].id)
+    }
 }

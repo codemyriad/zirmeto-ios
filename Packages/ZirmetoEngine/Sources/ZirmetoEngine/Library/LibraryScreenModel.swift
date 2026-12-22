@@ -34,6 +34,7 @@ public final class LibraryScreenModel {
         public var update: @MainActor (UUID, @escaping @Sendable (inout Note) -> Void) -> Void
         /// Keeps the active recorder’s title in sync with a Library rename before it seals the note.
         public var setRecordingTitle: @MainActor (String) -> Void
+        public var preserveFinishingTitle: @MainActor (UUID, String) -> Void = { _, _ in }
         /// Move to Recently Deleted (it asks first while the note is transcribing).
         public var trash: @MainActor (UUID) async -> Void
         /// Whether the speaker models are installed, so names carry over to a new version.
@@ -335,7 +336,12 @@ public final class LibraryScreenModel {
         if dialog == .rename(id) { dialog = nil }
         let current = note(id)
         if current?.title != cleaned || current?.titleSource != .user {
-            if ports.recording().activeRecording?.noteID == id { ports.setRecordingTitle(cleaned) }
+            let recording = ports.recording()
+            if recording.activeRecording?.noteID == id {
+                ports.setRecordingTitle(cleaned)
+            } else if recording == .finishing(noteID: id) {
+                ports.preserveFinishingTitle(id, cleaned)
+            }
             ports.update(id) { $0.rename(to: cleaned) }
         }
         return true

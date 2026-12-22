@@ -21,8 +21,12 @@ struct RenameNoteDialog: View {
                     blankMessage: LibraryCopy.titleBlank, saveLabel: LibraryCopy.save, cancelLabel: LibraryCopy.cancel,
                     clean: NoteTitles.clean, textChanged: titleChanged) { title in
             let saved = model.rename(noteID, to: title)
-            if saved, recording.state.activeRecording?.noteID == noteID {
-                recording.controller.setTitle(title)
+            if saved {
+                if recording.state.activeRecording?.noteID == noteID {
+                    recording.controller.setTitle(title)
+                } else if recording.state == .finishing(noteID: noteID) {
+                    recording.controller.preserveFinishingRename(title, for: noteID)
+                }
             }
             return saved
         }

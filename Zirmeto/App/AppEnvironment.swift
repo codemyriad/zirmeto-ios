@@ -79,6 +79,7 @@ import ZirmetoEngineTesting
         var failedImportFixture = false
         var importingFixture = false
         var draftSpeakerSuggestion = false
+        var seedBookmarks = false
         var backupExcluded = false
         #endif
     }
@@ -412,6 +413,7 @@ extension AppEnvironment {
         environment.launch.failedImportFixture = arguments.contains("--failed-import-fixture")
         environment.launch.importingFixture = arguments.contains("--importing-fixture")
         environment.launch.draftSpeakerSuggestion = draftSpeakerSuggestion
+        environment.launch.seedBookmarks = arguments.contains("--seed-bookmarks")
         environment.launch.backupExcluded = arguments.contains("--backup-excluded")
         return environment
     }
@@ -448,6 +450,9 @@ extension AppEnvironment {
         let status: ModelPartStatus = modelsMissing && !bundledSpeech ? .notDownloaded : .ready
         let recognizer: SpeechRecognizer = bundledSpeech ? .whistle : (parakeet ? .parakeet : .appleSpeech)
         let script: FakeTranscriber.Script = switch seed {
+        case .recording where draftGrowing:
+            .growing(TestFixtures.continuityDraft, every: .milliseconds(1_200),
+                     total: Double(TestFixtures.continuityDraft.count) * 3, completes: true)
         case .processing where modelDownloading: .downloading(fraction: 0.46)
         case .processing where draftGrowing:
             .growing(draftSpeakerSuggestion ? TestFixtures.processingSpeakerDraft : TestFixtures.growingDraft,
@@ -470,6 +475,7 @@ extension AppEnvironment {
         // The recording seed tells the speakers apart, as a walk from recording to naming needs; the processing seed's
         // job has its speaker step ahead.
         let analyzer = switch seed {
+        case .recording where draftGrowing: FakeAnalyzer(analysis: TestFixtures.continuityAnalysis, installRecorder: installRecorder)
         case .recording, _ where speakersReady && !modelsMissing: FakeAnalyzer(analysis: TestFixtures.recordingAnalysis, installRecorder: installRecorder)
         case .processing where !modelsMissing: FakeAnalyzer(installRecorder: installRecorder)
         default: FakeAnalyzer(modelIdentity: nil, installRecorder: installRecorder)

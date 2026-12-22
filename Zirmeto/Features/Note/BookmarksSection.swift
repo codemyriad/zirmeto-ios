@@ -10,6 +10,7 @@ struct BookmarksSection: View {
     @Binding var isExpanded: Bool
     let model: NoteScreenModel
     var canSeek = true
+    var revealTurn: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -59,7 +60,8 @@ struct BookmarksSection: View {
     }
 
     private func bookmarkRow(_ bookmark: Bookmark) -> some View {
-        let preview = transcript.bookmarkPreview(at: bookmark.time)
+        let coveredTurnID = canSeek ? nil : transcript.turnID(covering: bookmark.time)
+        let preview = (canSeek || coveredTurnID != nil) ? transcript.bookmarkPreview(at: bookmark.time) : nil
         let rowContent = HStack(spacing: 6) {
             Text(TimeText.clock(bookmark.time))
                 .monospacedDigit()
@@ -86,6 +88,11 @@ struct BookmarksSection: View {
                 Button { model.seek(bookmark.time) } label: { rowContent }
                     .buttonStyle(.plain)
                     .accessibilityLabel(MeetingPhase1Copy.markedMomentSeekA11y(TimeText.clock(bookmark.time)))
+                    .accessibilityValue(bookmarkAccessibilityValue(bookmark, preview: preview))
+            } else if let turnID = coveredTurnID, let revealTurn {
+                Button { revealTurn(turnID) } label: { rowContent }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(TimeText.clock(bookmark.time))
                     .accessibilityValue(bookmarkAccessibilityValue(bookmark, preview: preview))
             } else {
                 rowContent

@@ -98,12 +98,15 @@ struct FollowChipHost: View {
 struct RunningDraft: View {
     let model: NoteScreenModel
     let cache: TranscriptCache
+    var fallbackTranscript: NoteTranscript = .empty
     var hits = TranscriptHits()
     var geometry: FollowGeometry?
 
     var body: some View {
         if let draft = model.shownDraft, !draft.words.isEmpty {
-            DraftSection(draft: draft, transcript: cache.draft(draft), model: model, hits: hits, geometry: geometry)
+            let prepared = cache.draft(draft)
+            DraftSection(draft: draft, transcript: prepared.isEmpty ? fallbackTranscript : prepared,
+                         model: model, hits: hits, geometry: geometry)
                 .task(id: draft) { await cache.prepareDraft(draft) }
         }
     }

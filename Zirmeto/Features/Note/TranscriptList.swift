@@ -14,6 +14,7 @@ import ZirmetoNotebook
     var maxOffset: CGFloat = 0
     var titleVisibility = MeetingTitleVisibility()
     var titleContentBottom: CGFloat?
+    var visibleAnchor: TranscriptScrollAnchor?
 }
 
 /// The search hits of a transcript, by paragraph, and the current one.
