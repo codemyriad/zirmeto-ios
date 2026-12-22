@@ -154,6 +154,21 @@ import ZirmetoNotebook
         #expect(DocumentInfoFacts.modelName(run, speechModels: ModelCatalog.speechModelNames) == "Cohere Transcribe 2 Nano")
     }
 
+    @Test func metalNeedsFastMatrixMultiplyAndAnOptedInDecoder() {
+        #expect(CohereDecoder.shouldUseMetal(preferred: true, supportsMatrixMultiply: { true }))
+        #expect(!CohereDecoder.shouldUseMetal(preferred: true, supportsMatrixMultiply: { false }))
+        var probed = false
+        let useMetal = CohereDecoder.shouldUseMetal(preferred: false) {
+            probed = true
+            return true
+        }
+        #expect(!useMetal)
+        #expect(!probed)
+        #if targetEnvironment(simulator)
+        #expect(!CohereDecoder.shouldUseMetal(preferred: true))
+        #endif
+    }
+
     @Test func cohereDecoderWithoutLibraryThrowsUnavailable() {
         let files = CohereFiles(model: URL(fileURLWithPath: "/nonexistent/cohere.gguf"))
         #expect(throws: CohereRuntimeError.unavailable) {

@@ -3,6 +3,7 @@ import ZirmetoEngine
 import ZirmetoNotebook
 import Darwin
 import Foundation
+import Metal
 import os
 
 public enum CohereRuntimeError: Error, Equatable, Sendable {
@@ -70,6 +71,18 @@ public final class CohereDecoder: CohereDecoding, @unchecked Sendable {
     private let context: OpaquePointer
     public let selectedBackend: String
 
+    /// Nano's fast Metal matrix kernels need the same Apple7 capability that ggml checks.
+    /// On older GPUs the CPU completes recognition faster. Avoid probing Metal for CPU-only jobs.
+    static func shouldUseMetal(preferred: Bool, supportsMatrixMultiply: () -> Bool = {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return MTLCreateSystemDefaultDevice()?.supportsFamily(.apple7) == true
+        #endif
+    }) -> Bool {
+        preferred && supportsMatrixMultiply()
+    }
+
     public init(config: CohereConfig, libraryURL: URL? = CohereRuntime.libraryURL()) throws {
         try CohereRuntime.ensureTelemetryDisabled()
         guard let libraryURL else { throw CohereRuntimeError.unavailable }
@@ -77,11 +90,7 @@ public final class CohereDecoder: CohereDecoding, @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: config.model, isDirectory: &isDir), !isDir.boolValue else {
             throw CohereRuntimeError.missingModel
         }
-        #if targetEnvironment(simulator)
-        let preferMetal = false
-        #else
-        let preferMetal = config.preferMetal
-        #endif
+        let preferMetal = Self.shouldUseMetal(preferred: config.preferMetal)
         var ctx: OpaquePointer?
         let status = libraryURL.path.withCString { libPath in
             config.model.withCString { modelPath in
