@@ -37,4 +37,17 @@ import ZirmetoNotebook
         #expect(!DraftFollow.isAtEnd(offset: 900, visibleHeight: 500, contentHeight: 1_500))
         #expect(DraftFollow.isAtEnd(offset: 0, visibleHeight: 500, contentHeight: 200), "content that fits is at its end")
     }
+
+    @Test func followLivePillShowsWhenScrolledUpAndHidesOnResume() {
+        var follow = DraftFollow()
+        #expect(!follow.showsFollowLive)
+        follow.scrollBegan()
+        #expect(!follow.showsFollowLive, "hidden while actively dragging")
+        follow.scrollEnded(atEnd: false)
+        #expect(follow.showsFollowLive)
+        follow.resume()
+        #expect(follow.followsNewText && !follow.showsFollowLive)
+        follow.pause()
+        #expect(!follow.followsNewText && follow.showsFollowLive)
+    }
 }

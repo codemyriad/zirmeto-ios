@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import ZirmetoEngine
 import ZirmetoNotebook
 
@@ -61,7 +62,16 @@ import ZirmetoNotebook
         screen.onEffect = { [weak self] in self?.perform($0) }
         let clock = environment.clock
         controller.onCompressionFailed = { [weak self] _ in self?.compressionFailedAt = clock.now }
-        controller.observe { [weak self] state in self?.playback.setBlocked(state.inProgress) }
+        controller.observe { [weak self] state in
+            self?.playback.setBlocked(state.inProgress)
+            if case .active(let active) = state, self?.router.path.last == .recording {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    self?.router.replaceRecording(with: active.noteID)
+                }
+            }
+        }
         RecordingIntentRouter.handler = { [weak self] action, noteID in self?.perform(action, for: noteID) }
     }
 
@@ -80,15 +90,19 @@ import ZirmetoNotebook
         return controller.finalizing.first
     }
 
-    /// Shows the Recording screen and starts a recording there, or returns to the one in progress.
+    /// Shows the Recording screen in the unified meeting view and starts a recording there, or returns to the one in progress.
     func start() async {
-        router.presentRecording()
+        router.presentRecording(noteID: state.activeRecording?.noteID ?? screen.ended?.noteID)
         await screen.enter()
     }
 
-    /// Back to the recording in progress (the Live Activity's tap).
+    /// Back to the recording in progress (the Live Activity's tap or Library active recording card).
     func returnToRecording() {
-        if state.inProgress || screen.ended != nil { router.presentRecording() }
+        if let id = state.activeRecording?.noteID ?? screen.ended?.noteID {
+            router.presentRecording(noteID: id)
+        } else if state.inProgress || screen.ended != nil {
+            router.presentRecording()
+        }
     }
 
     /// "Mark a moment": a bookmark at the time captured now.
@@ -141,14 +155,21 @@ import ZirmetoNotebook
     private func perform(_ effect: RecordingEffect) {
         switch effect {
         case .close:
-            router.dismissRecording()
+            router.dismissRecording(activeNoteID: state.activeRecording?.noteID ?? screen.ended?.noteID)
         case .openSettings:
             openSystemSettings()
         case .show:
-            router.presentRecording()
+            router.presentRecording(noteID: state.activeRecording?.noteID ?? screen.ended?.noteID)
         case .openNote(let id, let modelDownload):
-            router.dismissRecording()
-            router.openNote(id)
+            if router.path.last == .recording {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    router.replaceRecording(with: id)
+                }
+            } else {
+                router.openNote(id)
+            }
             if modelDownload { router.offerModelDownload(for: id) }
         }
     }

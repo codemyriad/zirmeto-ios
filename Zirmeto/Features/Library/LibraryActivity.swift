@@ -18,11 +18,11 @@ struct LibraryNotices: View {
 /// The Library retains its recording card and standalone model download banner. Meeting jobs stay in their rows.
 struct LibraryActivity: View {
     @Environment(LibraryScreenModel.self) private var model
-    @Environment(Router.self) private var router
+    @Environment(RecordingStore.self) private var recording
 
     var body: some View {
         if let card = model.recordingCard {
-            RecordingCard(card: card) { router.presentRecording() }
+            RecordingCard(card: card) { recording.returnToRecording() }
         }
         if let banner = model.progress, banner.noteID == nil {
             ProgressBannerCard(banner: banner) { model.openProgress() }

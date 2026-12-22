@@ -84,6 +84,25 @@ public struct ScreenStack: Hashable, Sendable {
 
     public mutating func popToLibrary() { path.removeAll() }
 
+    /// Replaces a transient `.recording` setup screen with the live note once capture creates it,
+    /// or opens the note if not already on top.
+    public mutating func replaceRecording(with noteID: UUID) {
+        if let index = path.lastIndex(of: .recording) {
+            let route = Route.note(noteID)
+            opened(route)
+            path[index] = route
+        } else if path.last?.noteID != noteID {
+            openNote(noteID)
+        }
+    }
+
+    /// Removes the transient `.recording` setup screen when present.
+    public mutating func popRecording() {
+        if let index = path.lastIndex(of: .recording) {
+            path.remove(at: index)
+        }
+    }
+
     /// The model download screen over the note, when the note is still the screen on top, whatever query or start
     /// action it was opened with: the one rule for every Transcribe asked for over a note (its screen, its sheets, a
     /// recording or an import that may not be transcribed without the download, a notification's Resume).
@@ -122,7 +141,8 @@ public struct ScreenStack: Hashable, Sendable {
 
     /// The stack as the scene keeps it. A note's start action (an export, Document info, Rename) runs once, when the
     /// Library opens the note, so a restored stack carries none; a note's query is its search as the screen left it.
-    public var encodedPath: Data? { try? JSONEncoder().encode(path.map(kept)) }
+    /// The transient `.recording` setup route is never persisted across launches.
+    public var encodedPath: Data? { try? JSONEncoder().encode(path.filter { $0 != .recording }.map(kept)) }
 
     private func kept(_ route: Route) -> Route {
         guard case .note(let id, let query, _) = route else { return route }

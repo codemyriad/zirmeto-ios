@@ -21,11 +21,12 @@ public enum NoteStartAction: Codable, Hashable, Sendable {
     }
 }
 
-/// A screen in the navigation stack. Recording is a full-screen cover, not a route. Persisted in scene storage: never
-/// rename a case.
+/// A screen in the navigation stack. Persisted in scene storage: never rename a case.
 public enum Route: Codable, Hashable, Sendable {
     /// The bottom of every stack.
     case library
+    /// Recording setup before the live note exists (microphone permission, starting, or could-not-start).
+    case recording
     case note(UUID, query: String? = nil, start: NoteStartAction? = nil)
     case settings
     case settingsPage(SettingsPage)

@@ -62,7 +62,7 @@ struct RecordingNotices: View {
                     .font(.subheadline).foregroundStyle(Color.muted)
             }
         }
-        if recording.state.isActive {
+        if recording.state.isActive, recording.state.activeRecording?.noteID != noteID {
             NoticeCard(title: String(localized: "Stop recording to listen to this note.", table: "Note"), symbol: "mic")
         }
     }
@@ -94,15 +94,16 @@ struct FollowChipHost: View {
     }
 }
 
-/// The draft of the running or paused job, with its names (`Transcript so far`). `ProcessingBody` follows its end as
-/// the list grows while transcribing.
+/// The draft of the running or paused job, with its names (`Transcript so far`).
 struct RunningDraft: View {
     let model: NoteScreenModel
     let cache: TranscriptCache
+    var hits = TranscriptHits()
+    var geometry: FollowGeometry?
 
     var body: some View {
         if let draft = model.shownDraft, !draft.words.isEmpty {
-            DraftSection(draft: draft, transcript: cache.draft(draft), model: model)
+            DraftSection(draft: draft, transcript: cache.draft(draft), model: model, hits: hits, geometry: geometry)
                 .task(id: draft) { await cache.prepareDraft(draft) }
         }
     }
@@ -114,6 +115,8 @@ struct DraftSection: View {
     let draft: DraftState
     let transcript: NoteTranscript
     let model: NoteScreenModel
+    var hits = TranscriptHits()
+    var geometry: FollowGeometry?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -121,12 +124,13 @@ struct DraftSection: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.ink)
                 .accessibilityAddTraits(.isHeader)
-            TranscriptList(transcript: transcript, style: .draft, renamable: draft.namingOpen,
+            TranscriptList(transcript: transcript, hits: hits, style: .draft, renamable: draft.namingOpen,
                            actions: TranscriptActions(
                                nameSpeaker: { model.speakerTapped($0) },
                                answerSuggestion: { suggestion, yes in
                                    Task { await model.answer(suggestion, yes: yes) }
-                               }))
+                               }),
+                           geometry: geometry)
         }
         .accessibilityIdentifier("draftTranscript")
     }

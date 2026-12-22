@@ -2,21 +2,24 @@ import SwiftUI
 import ZirmetoEngine
 import ZirmetoNotebook
 
-/// The Note screen (Android `NoteScreen`): one destination whose body follows the note's mode. Reading: the chips, the
-/// banners and the transcript with the active word, auto-follow and in-note search, over the player. Queued: the card,
-/// then the reading content of a transcript or a resumed job's draft. Processing: the compact status strip, details
-/// sheet and live draft, no player. Paused: the banner, the read-only draft and the player. Failed: the banner, then
-/// the transcript or the draft so far. Audio only and unplayable: their banners, with the player for the first.
+/// The unified Meeting screen across Recording, Transcribing, and Completed (and Queued, Paused, Failed, Audio-only,
+/// Unplayable): one destination on `Color.paper` whose body follows `NoteMode`.
 ///
-/// The rules are the pure `NoteMode`, `NoteBanners`, `NoteTranscripts` and `NoteScreenState` (ZirmetoNotebook); the
-/// `NoteScreenModel` keeps the screen's state and carries out the effects the rules return; this view reads the stores
-/// and lays the screen out. It never reads the playback position itself: the transcript, the player bar and the follow
-/// chip do, so a tick redraws only them.
+/// Two state-specific slots frame one shared scroll view:
+/// - Compact pinned status strip under `NoteHeader`: Recording (red dot + timer + waveform), Transcribing (progress +
+///   ETA + Stop), Completed (hidden).
+/// - Bottom dock: Recording (Mark a moment with live count + Stop / Pause / All meetings), Completed (`PlaybackBar` +
+///   Mark this moment), Transcribing (hidden).
+///
+/// The rules are the pure `NoteMode`, `NoteBanners`, `NoteTranscripts`, `DraftFollow`, and `NoteScreenState`
+/// (`ZirmetoNotebook`); `NoteScreenModel` keeps screen state and runs effects; this view never reads the playback
+/// position or meter samples itself so fast ticks redraw only their own subviews.
 struct NoteDetailView: View {
     let noteID: UUID
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(ProcessingStore.self) private var processing
+    @Environment(RecordingStore.self) private var recording
     @Environment(Router.self) private var router
     @Environment(VoicesStore.self) private var voices
     @Environment(SettingsStore.self) private var settings
@@ -29,6 +32,8 @@ struct NoteDetailView: View {
     @Environment(\.calendar) private var calendar
     @State private var model: NoteScreenModel
     @State private var cache = TranscriptCache()
+    @State private var draftFollow = DraftFollow()
+    @State private var followLiveTrigger = 0
     @State private var headerTitleVisible = true
     @State private var transcribingDetailsOpen = false
     @State private var exportOpen = false
@@ -82,7 +87,15 @@ struct NoteDetailView: View {
         .task(id: model.playerKey) { model.updatePlayer() }
         .task(id: model.savedDraftKey) { await model.loadSavedDraft() }
         .onDisappear { visible = false; model.disappeared() }
-        .onAppear { model.appeared(start: requestedStart); visible = true }
+        .onAppear {
+            model.appeared(start: requestedStart)
+            if currentMode == .recording { recording.screen.appeared() }
+            visible = true
+        }
+        .onChange(of: recording.screen.phase) { old, new in
+            guard currentMode == .recording, old != new, new == .recording || new == .paused else { return }
+            AccessibilityNotification.Announcement(RecordingCopy.status(paused: new == .paused)).post()
+        }
         .onChange(of: shouldAskVoices(speakerCount: speakerCount), initial: true) { _, ask in
             if ask { model.sheet = .voicesQuestion }
         }
@@ -131,18 +144,23 @@ struct NoteDetailView: View {
             obstructed: model.sheet != nil || model.screen.dialog != nil || model.shareItem != nil
                 || model.exportingDocument || model.exportingFile || exportOpen || exportPresented
                 || transcribingDetailsOpen || trash.stopConfirmation != nil
-                || errors.current != nil || router.fullScreen != nil)
+                || errors.current != nil || recording.state.inProgress)
     }
 
     // MARK: Content
 
-    private func usesDraftBody(_ mode: NoteMode) -> Bool {
-        mode.showsDraft
-    }
-
     private func content(_ note: Note, mode: NoteMode, sealedKey: TranscriptCache.SealedKey) -> some View {
         let transcript = mode.showsReading ? cache.sealed(sealedKey) : .empty
-        let searchKey = TranscriptCache.SearchKey(transcript, query: model.screen.search?.query ?? "")
+        let activeTranscript: NoteTranscript = if mode == .recording {
+            recording.screen.liveTranscript.transcript
+        } else if mode.showsDraft {
+            model.shownDraft.map { cache.draft($0) } ?? .empty
+        } else if mode.showsReading {
+            transcript
+        } else {
+            .empty
+        }
+        let searchKey = TranscriptCache.SearchKey(activeTranscript, query: model.screen.search?.query ?? "")
         let matches = model.screen.search == nil ? [] : cache.matches(searchKey)
         let current = model.screen.search?.current(of: matches.count) ?? 0
         let subtitle = NoteSubtitle.of(note, mode: mode, now: clock.now, calendar: calendar)
@@ -150,26 +168,14 @@ struct NoteDetailView: View {
             model.sheet = nil
             transcribingDetailsOpen = true
         }
-        return Group {
-            if usesDraftBody(mode) {
-                let headerSpeakers = mode == .processing ? [] : (model.shownDraft.map { cache.draft($0).headerSpeakers } ?? [])
-                ProcessingBody(note: note, isProcessing: mode == .processing, model: model, cache: cache) {
-                    NoteHeader(note: note, subtitle: subtitle, speakers: headerSpeakers,
-                               nameSpeaker: { model.speakerTapped($0) }, openSpeakers: { model.perform(.speakers) })
-                    ForEach(mode.sections, id: \.self) { section in
-                        NoteSectionView(section: section, note: note, mode: mode, model: model,
-                                        openDetails: openDetails)
-                    }
-                } banners: {
-                    EmptyView()
-                }
-            } else {
-                NoteReadingScroll(note: note, mode: mode, transcript: transcript, subtitle: subtitle, matches: matches,
-                                  current: current, model: model, cache: cache,
-                                  actions: transcriptActions, suggestion: { suggestionCard($0, in: transcript) },
-                                  headerTitleVisible: headerTitleVisible, titleVisibilityChanged: { headerTitleVisible = $0 })
-            }
-        }
+        let capturing = recording.screen.phase == .recording || recording.screen.phase == .paused
+        return NoteReadingScroll(
+            note: note, mode: mode, transcript: transcript, activeTranscript: activeTranscript,
+            subtitle: subtitle, matches: matches, current: current, model: model, cache: cache,
+            actions: transcriptActions, suggestion: { suggestionCard($0, in: transcript) },
+            openDetails: openDetails, draftFollow: $draftFollow, followLiveTrigger: followLiveTrigger,
+            headerTitleVisible: headerTitleVisible, titleVisibilityChanged: { headerTitleVisible = $0 }
+        )
         .task(id: mode.showsReading ? sealedKey : nil) {
             if mode.showsReading { await cache.prepareSealed(sealedKey) }
         }
@@ -217,17 +223,30 @@ struct NoteDetailView: View {
                     }
                     .accessibilityIdentifier("speakerUndoSnackbar")
                 }
-                FollowChipHost(noteID: noteID, follow: model.screen.follow) { model.resumeFollowing() }
-                if mode.hasPlayer, note.audio.isPlayable, !(model.screen.search != nil && findFieldFocused) {
+                if mode.isLive, draftFollow.showsFollowLive, !activeTranscript.isEmpty {
+                    FollowLiveChip {
+                        draftFollow.resume()
+                        followLiveTrigger += 1
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    FollowChipHost(noteID: noteID, follow: model.screen.follow) { model.resumeFollowing() }
+                }
+                if mode == .recording, !(model.screen.search != nil && findFieldFocused) {
+                    RecordingBottomDock(screen: recording.screen, capturing: capturing,
+                                        bookmarkCount: note.bookmarks.count,
+                                        markMoment: { recording.addBookmark() })
+                } else if mode.hasPlayer, note.audio.isPlayable, !(model.screen.search != nil && findFieldFocused) {
                     NotePlayerBar(note: note, markMoment: { model.markMoment(at: $0) })
                 }
             }
             .animation(reduceMotion ? nil : .default, value: model.screen.follow)
+            .animation(reduceMotion ? nil : .default, value: draftFollow.showsFollowLive)
             .animation(reduceMotion ? nil : .snappy, value: model.speakerToast?.id)
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                if !headerTitleVisible, !usesDraftBody(mode) {
+                if !headerTitleVisible, !mode.isLive {
                     Text(note.title).font(.headline).foregroundStyle(Color.ink).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
@@ -235,7 +254,7 @@ struct NoteDetailView: View {
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if mode == .reading, !transcript.isEmpty {
+                if !activeTranscript.isEmpty {
                     Button(NoteCopy.searchInTranscript, systemImage: "magnifyingglass") { model.screen.openSearch() }
                         .foregroundStyle(Color.ink)
                         .tint(Color.ink)
@@ -287,6 +306,7 @@ struct NoteSectionView: View {
     let model: NoteScreenModel
     var openDetails: () -> Void = {}
     @Environment(ProcessingStore.self) private var processing
+    @Environment(RecordingStore.self) private var recording
 
     private var noteID: UUID { note.id }
 
@@ -295,7 +315,7 @@ struct NoteSectionView: View {
         case .card:
             if case .queued(let ahead, _) = mode {
                 QueuedCard(ahead: ahead, model: model)
-            } else {
+            } else if mode == .processing {
                 TranscribingStatusView(noteID: noteID, openDetails: openDetails, stop: model.stopJob)
             }
         case .chips:
@@ -304,6 +324,10 @@ struct NoteSectionView: View {
                              openVersions: { model.versionsTapped() })
             }
         case .banners:
+            if mode == .recording || recording.screen.ended?.noteID == noteID,
+               let banner = recording.screen.banner {
+                Banner(spec: banner, onAction: { recording.screen.perform($0) })
+            }
             RecordingNotices(noteID: noteID)
             if let speechModels = processing.speechModels, mode.showsReading {
                 ParakeetSuggestionView(store: speechModels, placement: .afterWhistle)

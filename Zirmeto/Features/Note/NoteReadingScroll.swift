@@ -2,13 +2,15 @@ import SwiftUI
 import ZirmetoEngine
 import ZirmetoNotebook
 
-/// Every Note mode but processing: one scroll view with the header, the sections, the bookmarks, a stopped job's draft
-/// and the reading transcript, with playback follow and search. Its scroll drives `NoteScreenModel.scrolled`; the
-/// current search match is scrolled into view unless its line shows already (`PlaybackFollow.isInView`).
+/// Unified scroll view for the Meeting screen across Recording, Transcribing, Paused, Queued, Failed, Audio-only,
+/// Completed, and Unplayable modes. Sharing one `ScrollView` and `ScrollPosition` across every state keeps scroll
+/// position, `DraftFollow`, `BookmarksSection`, and in-meeting search continuous across Recording -> Transcribing ->
+/// Completed transitions.
 struct NoteReadingScroll: View {
     let note: Note
     let mode: NoteMode
     let transcript: NoteTranscript
+    let activeTranscript: NoteTranscript
     let subtitle: NoteSubtitle?
     let matches: [TranscriptMatch]
     let current: Int
@@ -16,69 +18,88 @@ struct NoteReadingScroll: View {
     let cache: TranscriptCache
     let actions: TranscriptActions
     let suggestion: (NoteTurn) -> AnyView?
+    let openDetails: () -> Void
+    @Binding var draftFollow: DraftFollow
+    let followLiveTrigger: Int
     var headerTitleVisible = true
     var titleVisibilityChanged: ((Bool) -> Void)? = nil
     @Environment(PlaybackStore.self) private var playback
     @Environment(ProcessingStore.self) private var processing
+    @Environment(RecordingStore.self) private var recording
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var geometry = FollowGeometry()
     @State private var scrollPosition = ScrollPosition()
+    @State private var areaHeight: CGFloat = 0
+    @State private var topHeight: CGFloat = 0
+    @State private var contentScrolled = false
     @State private var completedScrolls = 0
     @State private var userScrollInFlight = false
     @Environment(\.uiTesting) private var uiTesting
 
     /// About one line of the transcript's body text.
     private static let lineHeight: CGFloat = 24
+    private static let liveEndID = "meetingLiveTranscriptEnd"
 
     private var currentMatch: TranscriptMatch? { matches.indices.contains(current) ? matches[current] : nil }
 
+    /// Pin the header and live status strip above the scrolling transcript during Recording and Transcribing when the
+    /// viewport leaves at least `DraftFollow.minDraftSpace` below them; otherwise scroll them together.
+    private var pinsLiveHeader: Bool {
+        mode.isLive && DraftFollow.pinsCard(area: areaHeight, card: topHeight + Spacing.gutter + Spacing.tight)
+    }
+
+    /// Live speaker renaming stays in Transcribing (while naming is open) and Completed; during active Recording
+    /// live speaker labels are read-only (D-1690).
+    private var speakersRenamable: Bool {
+        switch mode {
+        case .recording: false
+        case .reading: true
+        default: mode.showsReading || (model.shownDraft?.namingOpen ?? false)
+        }
+    }
+
     var body: some View {
         @Bindable var model = model
-        let headerTranscript = mode.showsDraft ? model.shownDraft.map { cache.draft($0) } ?? transcript : transcript
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    NoteHeader(note: note, subtitle: subtitle, speakers: headerTranscript.headerSpeakers,
-                               nameSpeaker: { model.speakerTapped($0) }, openSpeakers: { model.perform(.speakers) },
-                               headerTitleVisible: headerTitleVisible,
-                               titleContentBottomChanged: { bottom in
-                                   geometry.titleContentBottom = bottom
-                                   if let visible = geometry.titleVisibility.measured(bottom: Double(bottom)) {
-                                       titleVisibilityChanged?(visible)
-                                   }
-                               })
-                    ForEach(mode.sections, id: \.self) {
-                        NoteSectionView(section: $0, note: note, mode: mode, model: model)
-                    }
-                    if mode.hasPlayer, !note.bookmarks.isEmpty {
-                        BookmarksSection(note: note, transcript: headerTranscript, isExpanded: $model.showBookmarks, model: model)
-                    }
-                    let summaryState = processing.summaries?.state(for: note.id) ?? .idle
-                    let summaryAvailable = processing.summaryModels != nil
-                    let isDownloadingSummaryModel = processing.summaryModels?.isDownloading == true
-                    let showSummaryAtTop = mode == .reading && !transcript.isEmpty
-                        && (note.currentSummary != nil || summaryState != .idle || isDownloadingSummaryModel)
-                    if showSummaryAtTop, let summaries = processing.summaries {
-                        MeetingSummarySection(
-                            note: note,
-                            state: summaryState,
-                            isDownloadingModel: isDownloadingSummaryModel,
-                            summarize: { summaries.summarize(noteID: note.id) },
-                            cancel: { summaries.cancel(noteID: note.id) }
-                        )
-                    }
-                    if mode.showsDraft, let draft = model.shownDraft, !draft.words.isEmpty {
-                        DraftSection(draft: draft, transcript: cache.draft(draft), model: model)
-                            .task(id: draft) { await cache.prepareDraft(draft) }
-                    }
-                    if note.saysNoSpeech(in: mode) {
-                        NoSpeechState()
-                    } else if !transcript.isEmpty {
-                        ReadingTranscript(noteID: note.id, transcript: transcript, hits: TranscriptHits(matches, current: current),
-                                          renamable: true, following: model.screen.follow.following,
-                                          actions: actions, geometry: geometry, proxy: proxy,
-                                          position: $scrollPosition, suggestion: suggestion)
-                        if mode == .reading, !showSummaryAtTop, summaryAvailable, let summaries = processing.summaries {
+        let pinned = pinsLiveHeader
+        let hits = TranscriptHits(matches, current: current)
+        VStack(spacing: 0) {
+            if pinned {
+                pinnedHeaderAndStrip
+                    .padding(.horizontal, Spacing.gutter)
+                    .padding(.top, 8)
+                    .padding(.bottom, Spacing.tight)
+                    .meetingReadableWidth()
+                if contentScrolled {
+                    Rectangle().fill(Color.line).frame(height: 1)
+                        .accessibilityIdentifier("transcribingScrolledDivider")
+                        .accessibilityHidden(true)
+                }
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Spacing.section) {
+                        if !pinned {
+                            headerView(tracksCollapse: !mode.isLive)
+                            if mode == .recording {
+                                RecordingStatusStrip(screen: recording.screen)
+                            }
+                        }
+                        let bodySections = pinned ? mode.sections.filter { $0 != .card } : mode.sections
+                        ForEach(bodySections, id: \.self) { section in
+                            NoteSectionView(section: section, note: note, mode: mode, model: model,
+                                            openDetails: openDetails)
+                        }
+                        if !note.bookmarks.isEmpty {
+                            BookmarksSection(note: note, transcript: activeTranscript,
+                                             isExpanded: $model.showBookmarks, model: model,
+                                             canSeek: mode.hasPlayer)
+                        }
+                        let summaryState = processing.summaries?.state(for: note.id) ?? .idle
+                        let summaryAvailable = processing.summaryModels != nil
+                        let isDownloadingSummaryModel = processing.summaryModels?.isDownloading == true
+                        let showSummaryAtTop = mode == .reading && !transcript.isEmpty
+                            && (note.currentSummary != nil || summaryState != .idle || isDownloadingSummaryModel)
+                        if showSummaryAtTop, let summaries = processing.summaries {
                             MeetingSummarySection(
                                 note: note,
                                 state: summaryState,
@@ -87,51 +108,158 @@ struct NoteReadingScroll: View {
                                 cancel: { summaries.cancel(noteID: note.id) }
                             )
                         }
+                        if mode == .recording {
+                            if !activeTranscript.isEmpty {
+                                RecordingLiveTranscriptSection(transcript: activeTranscript, hits: hits, geometry: geometry)
+                            }
+                        } else if mode.showsDraft {
+                            RunningDraft(model: model, cache: cache, hits: hits, geometry: geometry)
+                        } else if note.saysNoSpeech(in: mode) {
+                            NoSpeechState()
+                        } else if !transcript.isEmpty {
+                            ReadingTranscript(noteID: note.id, transcript: transcript, hits: hits,
+                                              renamable: true, following: model.screen.follow.following,
+                                              actions: actions, geometry: geometry, proxy: proxy,
+                                              position: $scrollPosition, suggestion: suggestion)
+                            if mode == .reading, !showSummaryAtTop, summaryAvailable, let summaries = processing.summaries {
+                                MeetingSummarySection(
+                                    note: note,
+                                    state: summaryState,
+                                    isDownloadingModel: isDownloadingSummaryModel,
+                                    summarize: { summaries.summarize(noteID: note.id) },
+                                    cancel: { summaries.cancel(noteID: note.id) }
+                                )
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Spacing.gutter)
+                    .padding(.top, pinned ? Spacing.tight : 8)
+                    .padding(.bottom, Spacing.gutter)
+                    .overlay(alignment: .bottom) {
+                        Color.canvasClear.frame(height: 1).id(Self.liveEndID).accessibilityHidden(true)
+                    }
+                    .coordinateSpace(name: NoteHeader.readingContentSpace)
+                    .meetingReadableWidth()
+                }
+                .accessibilityIdentifier("noteReadingScroll")
+                .meetingScrollEdge()
+                .scrollPosition($scrollPosition)
+                .onScrollGeometryChange(for: ScrollMetrics.self) { ScrollMetrics($0) } action: { _, metrics in
+                    geometry.offset = metrics.offset; geometry.top = metrics.top
+                    geometry.height = metrics.height; geometry.maxOffset = metrics.maxOffset
+                    contentScrolled = metrics.offset + metrics.top > 0.5
+                    if !pinned, let visible = geometry.titleVisibility.scrolled(offset: Double(metrics.offset), topInset: Double(metrics.top)) {
+                        titleVisibilityChanged?(visible)
                     }
                 }
-                .padding(.horizontal, Spacing.gutter).padding(.top, 8).padding(.bottom, Spacing.gutter)
-                .coordinateSpace(name: NoteHeader.readingContentSpace).meetingReadableWidth()
-            }
-            .accessibilityIdentifier("noteReadingScroll")
-            .meetingScrollEdge()
-            .scrollPosition($scrollPosition)
-            .onScrollGeometryChange(for: ScrollMetrics.self) { ScrollMetrics($0) } action: { _, metrics in
-                geometry.offset = metrics.offset; geometry.top = metrics.top
-                geometry.height = metrics.height; geometry.maxOffset = metrics.maxOffset
-                if let visible = geometry.titleVisibility.scrolled(offset: Double(metrics.offset), topInset: Double(metrics.top)) {
-                    titleVisibilityChanged?(visible)
-                }
-            }
-            .onScrollPhaseChange { _, phase in
-                model.scrolled(PlaybackFollow.Scrolling(phase), playing: playback.owns(note.id) && playback.controls.isPlaying)
-                if uiTesting {
-                    // A gesture that reaches a boundary can track without entering .interacting.
-                    if phase == .tracking || phase == .interacting { userScrollInFlight = true }
-                    if phase == .idle, userScrollInFlight {
-                        completedScrolls += 1
-                        userScrollInFlight = false
+                // Any live/draft change that makes the list taller scrolls to the end while auto-follow sticks.
+                // Initial mount (old == 0) does not scroll on opening.
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
+                    if mode.isLive, !activeTranscript.isEmpty, old > 0, new > old {
+                        scrollToLiveEndIfFollowing(proxy)
                     }
                 }
-            }
-            // Also on the first value: a search the Library opened scrolls to its first match.
-            .task(id: currentMatch) {
-                guard let currentMatch else { return }
-                await Task.yield()
-                reveal(currentMatch, proxy: proxy)
+                .onScrollPhaseChange { old, new, context in
+                    if mode.hasPlayer {
+                        model.scrolled(PlaybackFollow.Scrolling(new), playing: playback.owns(note.id) && playback.controls.isPlaying)
+                    }
+                    if mode.isLive || mode.showsDraft {
+                        if new == .interacting { draftFollow.scrollBegan() }
+                        if new == .idle, old == .interacting || old == .decelerating {
+                            let geo = context.geometry
+                            draftFollow.scrollEnded(atEnd: DraftFollow.isAtEnd(
+                                offset: geo.contentOffset.y + geo.contentInsets.top,
+                                visibleHeight: geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom,
+                                contentHeight: geo.contentSize.height))
+                        }
+                    }
+                    if uiTesting {
+                        // A gesture that reaches a boundary can track without entering .interacting.
+                        if new == .tracking || new == .interacting { userScrollInFlight = true }
+                        if new == .idle, userScrollInFlight {
+                            completedScrolls += 1
+                            userScrollInFlight = false
+                        }
+                    }
+                }
+                .onChange(of: followLiveTrigger) { _, _ in
+                    scrollToLiveEnd(proxy)
+                }
+                .onChange(of: pinned) { _, isPinned in
+                    if isPinned { titleVisibilityChanged?(true) }
+                }
+                // Also on the first value: a search the Library opened scrolls to its first match.
+                .task(id: currentMatch) {
+                    guard let currentMatch else { return }
+                    if mode.isLive { draftFollow.pause() }
+                    await Task.yield()
+                    reveal(currentMatch, proxy: proxy)
+                }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { areaHeight = $0 }
         .overlay(alignment: .topLeading) {
             UITestStateMarker(identifier: "readingScrollCompleted",
                               value: "\(completedScrolls):\(model.screen.follow.following)")
             UITestStateMarker(identifier: "meetingTitleGeometry",
                               value: "bottom=\(geometry.titleContentBottom ?? -1) offset=\(geometry.offset) inset=\(geometry.top) model=\(geometry.titleVisibility.isVisible) header=\(headerTitleVisible)")
         }
+        #if DEBUG
+        .overlay(alignment: .bottomLeading) {
+            if mode.isLive || mode.showsDraft {
+                UITestStateMarker(identifier: "draftFollow",
+                                  value: "scrolling=\(draftFollow.userScrolling),following=\(draftFollow.followsNewText)")
+            }
+        }
+        #endif
+    }
+
+    private var pinnedHeaderAndStrip: some View {
+        VStack(alignment: .leading, spacing: Spacing.row) {
+            headerView(tracksCollapse: false)
+            if mode == .recording {
+                RecordingStatusStrip(screen: recording.screen)
+            } else if mode == .processing {
+                TranscribingStatusView(noteID: note.id, openDetails: openDetails, stop: model.stopJob)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topHeight = $0 }
+    }
+
+    private func headerView(tracksCollapse: Bool) -> some View {
+        NoteHeader(note: note, subtitle: subtitle, speakers: activeTranscript.headerSpeakers,
+                   speakersRenamable: speakersRenamable,
+                   nameSpeaker: { model.speakerTapped($0) },
+                   openSpeakers: { model.perform(.speakers) },
+                   renameTitle: { model.perform(.rename) },
+                   headerTitleVisible: tracksCollapse ? headerTitleVisible : true,
+                   titleContentBottomChanged: tracksCollapse ? { bottom in
+                       geometry.titleContentBottom = bottom
+                       if let visible = geometry.titleVisibility.measured(bottom: Double(bottom)) {
+                           titleVisibilityChanged?(visible)
+                       }
+                   } : nil)
+    }
+
+    private func scrollToLiveEndIfFollowing(_ proxy: ScrollViewProxy) {
+        guard draftFollow.followsNewText else { return }
+        scrollToLiveEnd(proxy)
+    }
+
+    private func scrollToLiveEnd(_ proxy: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : .default) {
+            if #available(iOS 26.0, *) {
+                scrollPosition.scrollTo(edge: .bottom)
+            } else {
+                proxy.scrollTo(Self.liveEndID, anchor: .bottom)
+            }
+        }
     }
 
     /// Scrolls the current search match into the middle of the pane, unless its line is in view already; without
     /// animation under Reduce Motion.
     private func reveal(_ match: TranscriptMatch, proxy: ScrollViewProxy) {
-        if let turn = transcript.turn(match.turnID), let frame = geometry.frames[match.turnID] {
+        if let turn = activeTranscript.turn(match.turnID), let frame = geometry.frames[match.turnID] {
             let fraction = turn.text.isEmpty ? 0 : Double(match.range.lowerBound) / Double(turn.text.count)
             let lineY = frame.minY - geometry.top + frame.height * fraction
             if PlaybackFollow.isInView(lineY: lineY, lineHeight: Self.lineHeight, height: geometry.height) { return }

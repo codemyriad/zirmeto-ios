@@ -4,12 +4,13 @@ import ZirmetoNotebook
 /// Names use the transcript's presentation, including speakers whose words only occur in inline replies.
 struct MeetingHeaderSpeakers: View {
     let speakers: [TranscriptSpeaker]
+    var renamable = true
     let nameSpeaker: (String) -> Void
     var openSpeakers: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
-        if dynamicType.isAccessibilitySize, let openSpeakers, speakers.contains(where: { $0.id != NoteTranscripts.draftOneVoice }) {
+        if dynamicType.isAccessibilitySize, renamable, let openSpeakers, speakers.contains(where: { $0.id != NoteTranscripts.draftOneVoice }) {
             Button(action: openSpeakers) {
                 HStack(spacing: 4) {
                     Text(NoteCopy.speakerCount(speakers.count))
@@ -29,8 +30,10 @@ struct MeetingHeaderSpeakers: View {
         } else {
             FlowLayout(spacing: 16, rowSpacing: 6) {
                 ForEach(speakers, id: \.byteID) { speaker in
-                    if speaker.id == NoteTranscripts.draftOneVoice {
+                    if !renamable || speaker.id == NoteTranscripts.draftOneVoice {
                         label(speaker)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("headerSpeaker-\(speaker.id)")
                     } else {
                         Button { nameSpeaker(speaker.id) } label: { label(speaker) }
                             .buttonStyle(.plain)

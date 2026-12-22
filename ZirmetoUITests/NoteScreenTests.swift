@@ -653,6 +653,72 @@ final class NoteScreenTests: XCTestCase {
                                                                            "Intervenants et reconnaissance")).firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["audioDoneStat"].exists)
     }
+
+    @MainActor func testUnifiedRecordingHeaderTapToRenameAndMarkMoment() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-test-data", "--seed", "recording"]
+        app.launchAndWait()
+        XCTAssertTrue(app.buttons["recordButton"].waitForExistence(within: 15))
+        app.buttons["recordButton"].tap()
+        XCTAssertTrue(app.buttons["pauseResumeRecording"].waitForEnabled(within: 15))
+        XCTAssertTrue(app.staticTexts["recordingTimer"].exists)
+        let title = app.staticTexts["noteTitle"]
+        XCTAssertTrue(title.waitForExistence(within: 5))
+
+        title.tap()
+        let field = app.textFields["renameField"]
+        XCTAssertTrue(field.waitForExistence(within: 5))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        field.clearAndType("Unified standup")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(poll(within: 5) { title.label == "Unified standup" }, "tap-to-rename updates recording header")
+
+        let mark = app.buttons["markMomentButton"]
+        XCTAssertTrue(mark.waitForEnabled(within: 5))
+        mark.tap()
+        XCTAssertTrue(app.otherElements["bookmarksSection"].waitForExistence(within: 5),
+                      "BookmarksSection shows live marked moments during Recording")
+
+        app.buttons["stopRecording"].tap()
+        XCTAssertTrue(app.buttons["playButton"].waitForEnabled(within: 15), "Stop transitions seamlessly to Completed")
+        XCTAssertEqual(app.staticTexts["noteTitle"].label, "Unified standup", "renamed title persists across Stop")
+    }
+
+    @MainActor func testTranscribingSupportsSearchAndFollowLivePill() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-test-data", "--seed", "processing", "--draft-growing",
+                               "--open-fixture", "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"] + DeviceUnderTest.workingSpeech
+        app.launchAndWait()
+        app.appendDraft(sentences: 24)
+        let parts = app.descendants(matching: .any).matching(identifier: "draftTranscript")
+        XCTAssertTrue(parts.firstMatch.waitForExistence(within: 15))
+        var draft: XCUIElement { parts.element(boundBy: parts.count - 1) }
+        XCTAssertTrue(poll(within: 15) {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Sentence 24 ")).firstMatch.exists
+        })
+
+        // Search on words transcribed so far.
+        let search = app.buttons["searchTranscript"]
+        XCTAssertTrue(search.waitForExistence(within: 5), "in-meeting Search is available during Transcribing")
+        search.tap()
+        let query = app.textFields["transcriptSearch"]
+        XCTAssertTrue(query.waitForExistence(within: 5))
+        query.typeText("Sentence 10")
+        XCTAssertTrue(app.staticTexts["searchCounter"].waitForExistence(within: 5))
+        XCTAssertEqual(app.staticTexts["searchCounter"].label, "1 of 1")
+        app.buttons["Close search"].tap()
+        XCTAssertTrue(query.waitForNonExistence(within: 5))
+
+        // Scroll up to reveal Follow live pill, then tap it to resume following.
+        draft.swipeDown()
+        let follow = app.staticTexts["uiTestState-draftFollow"]
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=false"))
+        let followLive = app.buttons["followLive"]
+        XCTAssertTrue(followLive.waitForExistence(within: 5), "Follow live pill shows when scrolled up")
+        followLive.tap()
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
+        XCTAssertTrue(followLive.waitForNonExistence(within: 5))
+    }
 }
 
 private extension XCUIElement {

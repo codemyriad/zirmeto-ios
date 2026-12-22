@@ -137,16 +137,16 @@ import ZirmetoEngineTesting
         graph.settings.identifySpeakers = false
 
         await graph.recording.start()
-        XCTAssertEqual(graph.router.fullScreen, .recording)
+        XCTAssertTrue(graph.router.path.last == .recording || graph.router.path.last?.noteID != nil)
         await waitUntil { graph.recording.state.isActive }
         let id = try XCTUnwrap(graph.recording.state.noteID)
+        await waitUntil { graph.router.path == [.note(id)] }
         XCTAssertEqual(graph.library.note(id)?.audio, .live, "the Library shows the recording at once")
         XCTAssertEqual(graph.recording.screen.title, "Voice note 7 Oct, 09:41")
         XCTAssertEqual(test.liveActivity.started.map(\.noteID), [id])
 
         graph.recording.screen.finish()
         await waitUntil { graph.router.path == [.note(id)] }
-        XCTAssertNil(graph.router.fullScreen)
         await graph.recording.controller.settle()
         await graph.library.settle()
         let note = try XCTUnwrap(graph.library.note(id))
@@ -205,11 +205,13 @@ import ZirmetoEngineTesting
         XCTAssertEqual(test.liveActivity.updates.last?.isPaused, true)
         RecordingIntentRouter.perform(.resume, noteID: id.uuidString)
         XCTAssertNil(graph.recording.state.activeRecording?.pause)
-        graph.router.dismissRecording()
+        graph.router.dismissRecording(activeNoteID: id)
+        XCTAssertTrue(graph.router.path.isEmpty)
         graph.recording.returnToRecording()
-        XCTAssertEqual(graph.router.fullScreen, .recording)
+        XCTAssertEqual(graph.router.path, [.note(id)])
         RecordingIntentRouter.perform(.finish, noteID: id.uuidString)
-        await waitUntil { if case .note = graph.router.path.last { true } else { false } }
+        await waitUntil { !graph.recording.state.inProgress }
+        XCTAssertEqual(graph.router.path, [.note(id)])
         XCTAssertFalse(test.liveActivity.isRunning)
     }
 

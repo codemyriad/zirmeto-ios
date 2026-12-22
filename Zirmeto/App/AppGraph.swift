@@ -242,7 +242,7 @@ import ZirmetoWhistle
         #endif
         libraryScreen = Self.libraryScreen(environment: environment, library: library, processing: processing,
                                            recording: recording, trash: trash, semanticSearch: semanticSearch)
-        libraryScreen.connect(router: router, errors: errors)
+        libraryScreen.connect(router: router, recording: recording, errors: errors)
         timeChangeObserver = NotificationObserver(center: environment.timeChanges,
                                                   name: UIApplication.significantTimeChangeNotification) { [weak libraryScreen] in
             libraryScreen?.clockChanged()

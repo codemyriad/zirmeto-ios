@@ -168,6 +168,25 @@ struct FollowChip: View {
     }
 }
 
+/// "Follow live", floating above the bottom dock while recording or transcribing and the user scrolled up.
+struct FollowLiveChip: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(NoteCopy.followLive, systemImage: "arrow.down")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16).frame(minHeight: HitTarget.minimum)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.onInverse)
+        .background(Color.inverse, in: Capsule())
+        .shadow(color: Color.shadow, radius: 8, y: 2)
+        .padding(.bottom, 16)
+        .accessibilityIdentifier("followLive")
+    }
+}
+
 /// "No speech": a transcript that was read and has no words.
 struct NoSpeechState: View {
     var body: some View {

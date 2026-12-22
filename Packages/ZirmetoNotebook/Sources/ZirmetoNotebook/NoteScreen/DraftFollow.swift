@@ -18,12 +18,27 @@ public struct DraftFollow: Hashable, Sendable {
     /// Whether new text scrolls to the end now.
     public var followsNewText: Bool { sticks && !userScrolling }
 
+    /// Whether the floating "Follow live" pill should be shown (scrolled away from the end and not mid-drag).
+    public var showsFollowLive: Bool { !sticks && !userScrolling }
+
     /// A scroll by the user started.
     public mutating func scrollBegan() { userScrolling = true }
 
     /// A scroll by the user ended, at the end of the draft or above it.
     public mutating func scrollEnded(atEnd: Bool) {
         sticks = atEnd
+        userScrolling = false
+    }
+
+    /// The user tapped "Follow live": resume sticking to the end.
+    public mutating func resume() {
+        sticks = true
+        userScrolling = false
+    }
+
+    /// Pause auto-follow (for example when revealing an earlier in-note search match).
+    public mutating func pause() {
+        sticks = false
         userScrolling = false
     }
 

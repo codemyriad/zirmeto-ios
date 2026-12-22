@@ -1,13 +1,16 @@
 import SwiftUI
 import ZirmetoNotebook
 
-/// The meeting title, resolved date and duration, and its inline speaker names.
+/// The meeting title (tap to rename across Recording, Transcribing, and Completed), resolved date and duration,
+/// and its inline speaker names.
 struct NoteHeader: View {
     let note: Note
     let subtitle: NoteSubtitle?
     var speakers: [TranscriptSpeaker] = []
+    var speakersRenamable = true
     var nameSpeaker: (String) -> Void = { _ in }
     var openSpeakers: (() -> Void)? = nil
+    var renameTitle: (() -> Void)? = nil
     var headerTitleVisible = true
     var titleContentBottomChanged: ((CGFloat) -> Void)? = nil
     static let readingContentSpace = "noteReadingContent"
@@ -26,15 +29,27 @@ struct NoteHeader: View {
                     .accessibilityIdentifier("noteSubtitle")
             }
             if !speakers.isEmpty {
-                MeetingHeaderSpeakers(speakers: speakers, nameSpeaker: nameSpeaker, openSpeakers: openSpeakers)
+                MeetingHeaderSpeakers(speakers: speakers, renamable: speakersRenamable,
+                                      nameSpeaker: nameSpeaker, openSpeakers: speakersRenamable ? openSpeakers : nil)
             }
         }
     }
 
-    private var title: some View {
-        Text(note.title).font(.system(size: titleSize, weight: .semibold)).tracking(-0.3).foregroundStyle(Color.ink)
-            .textSelection(.enabled).accessibilityAddTraits(.isHeader)
+    @ViewBuilder private var title: some View {
+        let base = Text(note.title)
+            .font(.system(size: titleSize, weight: .semibold)).tracking(-0.3).foregroundStyle(Color.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
             .accessibilityHidden(!headerTitleVisible).accessibilityIdentifier("noteTitle")
+        if let renameTitle {
+            base
+                .contentShape(Rectangle())
+                .onTapGesture(perform: renameTitle)
+                .accessibilityHint(NoteCopy.rename)
+                .accessibilityAction(named: NoteCopy.rename, renameTitle)
+        } else {
+            base.textSelection(.enabled)
+        }
     }
 
     @ViewBuilder private var observedTitle: some View {

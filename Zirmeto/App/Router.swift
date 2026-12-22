@@ -2,21 +2,15 @@ import Foundation
 import Observation
 import ZirmetoEngine
 
-/// Screens shown over everything else.
-enum FullScreenRoute: String, Identifiable, Hashable {
-    case recording
-    var id: String { rawValue }
-}
-
 /// Where the user is: the observable home of the `ScreenStack` rules. The Library is the root of the stack (or the
-/// sidebar on iPad); `path` holds the screens above it. Recording is a full-screen cover over everything. The path, the
-/// sessions and the split are observed apart, so a note's search kept on each keystroke does not redraw the stack.
+/// sidebar on iPad); `path` holds the screens above it, including an active recording's note screen (or `.recording`
+/// briefly while capture starts or awaits microphone permission). The path, the sessions and the split are observed
+/// apart, so a note's search kept on each keystroke does not redraw the stack.
 @MainActor @Observable final class Router {
     var path: [Route] = [] {
         didSet { update { $0.path = path } }
     }
     private(set) var sessions: [UUID: NoteSession] = [:]
-    var fullScreen: FullScreenRoute?
     /// The Library is a sidebar next to the detail column.
     var isSplit = false
 
@@ -49,8 +43,25 @@ enum FullScreenRoute: String, Identifiable, Hashable {
     func below(noteID: UUID) -> Route? { screens.below(noteID: noteID) }
     func set(_ stack: [Route]) { update { $0.set(stack) } }
 
-    func presentRecording() { fullScreen = .recording }
-    func dismissRecording() { if fullScreen == .recording { fullScreen = nil } }
+    func presentRecording(noteID: UUID? = nil) {
+        if let noteID {
+            openNote(noteID)
+        } else if path.last != .recording {
+            show(.recording)
+        }
+    }
+
+    func replaceRecording(with noteID: UUID) {
+        update { $0.replaceRecording(with: noteID) }
+    }
+
+    func dismissRecording(activeNoteID: UUID? = nil) {
+        if path.contains(.recording) {
+            update { $0.popRecording() }
+        } else if let activeNoteID, path.last?.noteID == activeNoteID {
+            popToLibrary()
+        }
+    }
 
     /// The stack as the scene keeps it (`ScreenStack.encodedPath`).
     var encodedPath: Data? { screens.encodedPath }

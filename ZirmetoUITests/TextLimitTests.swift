@@ -79,9 +79,12 @@ final class TextLimitTests: XCTestCase {
         // The field must put the shortened edit back without a recording timer or meter tick refreshing it.
         app.buttons["Pause recording"].tap()
         XCTAssertTrue(app.buttons["Resume recording"].waitForEnabled(within: 8))
-        let field = app.textFields["recordingTitle"]
-        field.tap()
-        // The multiline SwiftUI field exposes its empty prompt as value without placeholderValue.
-        fillPastTheLimit(field, Self.titleLimit, emptyValue: "Title")
+        // Tap the unified meeting header title to open Rename, which enforces the title limit across all 3 states.
+        let title = app.staticTexts["noteTitle"]
+        XCTAssertTrue(title.waitForExistence(within: 5))
+        title.tap()
+        let field = app.textFields["renameField"]
+        XCTAssertTrue(field.waitForExistence(within: 5))
+        fillPastTheLimit(field, Self.titleLimit)
     }
 }
