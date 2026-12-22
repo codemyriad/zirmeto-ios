@@ -733,24 +733,39 @@ final class NoteScreenTests: XCTestCase {
         // Wait for the live transcript turns to render, then drag slowly to bring Sentence 12 (middle of 24 turns) into view.
         let anyTurn = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "turn-")).firstMatch
         XCTAssertTrue(anyTurn.waitForExistence(within: 15))
+        let head = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 1 of the continuity check")).firstMatch
         let passage = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 12 of the continuity check")).firstMatch
-        let tail = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 24 of the continuity check")).firstMatch
         let scroll = app.scrollViews["noteReadingScroll"]
         XCTAssertTrue(scroll.waitForExistence(within: 10))
+        func isInViewport(_ element: XCUIElement, centered: Bool = false) -> Bool {
+            guard element.exists else { return false }
+            let frame = element.frame
+            let bounds = scroll.frame
+            guard !frame.isEmpty, !bounds.isEmpty else { return false }
+            if centered {
+                return frame.midY >= bounds.minY + 20 && frame.midY <= bounds.maxY - 20
+            }
+            return bounds.intersects(frame)
+        }
         let follow = app.staticTexts["uiTestState-draftFollow"]
-        let scrollUpTowardTop = tail.exists
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
         for _ in 0..<10 {
-            if passage.exists && passage.isHittable { break }
+            if (follow.value as? String) == "scrolling=false,following=false",
+               isInViewport(passage, centered: true) {
+                break
+            }
             let frame = scroll.frame
+            let scrollUpTowardTop = !head.exists
             let startY = frame.minY + frame.height * (scrollUpTowardTop ? 0.35 : 0.72)
             let endY = frame.minY + frame.height * (scrollUpTowardTop ? 0.72 : 0.35)
             let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: startY))
             let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: endY))
             start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+            _ = poll(within: 5) { (follow.value as? String)?.hasPrefix("scrolling=false") == true }
         }
-        XCTAssertTrue(poll(within: 10) { passage.exists && passage.isHittable },
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage) },
                       "Sentence 12 must be visible in the middle of the transcript during Recording")
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=false"))
 
@@ -762,14 +777,14 @@ final class NoteScreenTests: XCTestCase {
         XCTAssertTrue(poll(within: 15) {
             app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists
         })
-        XCTAssertTrue(poll(within: 10) { passage.exists && passage.isHittable },
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage) },
                       "Sentence 12 must remain visible across Recording -> Transcribing")
 
         // Transition 2: Transcribing -> Completed
         app.appendDraft(sentences: 1)
         XCTAssertTrue(app.buttons["playButton"].waitForEnabled(within: 15),
                       "Transcribing completes into Completed")
-        XCTAssertTrue(poll(within: 10) { passage.exists && passage.isHittable },
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage) },
                       "Sentence 12 must remain visible across Transcribing -> Completed")
     }
 

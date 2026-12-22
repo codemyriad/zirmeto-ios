@@ -61,6 +61,9 @@ struct NoteReadingScroll: View {
               currentTranscriptSource == .draft || currentTranscriptSource == .reading,
               currentTranscriptSource != lastTranscriptSource,
               !activeTranscript.isEmpty else { return nil }
+        if currentTranscriptSource == .draft, activeTranscript.turnID(covering: anchor.time) == nil {
+            return nil
+        }
         return "\(currentTranscriptSource)-\(activeTranscript.turns.count)-\(anchor.turnID)"
     }
 
