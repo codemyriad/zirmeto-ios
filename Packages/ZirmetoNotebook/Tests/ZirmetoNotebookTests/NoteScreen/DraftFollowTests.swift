@@ -61,8 +61,8 @@ import ZirmetoNotebook
         let draftTranscript = NoteTranscripts.draft(draftWords, tentativeFromMs: nil, labels: [:], automatic: [], suggestions: [])
         let frames: [String: (minY: Double, maxY: Double)] = [
             draftTranscript.turns[0].id: (minY: -120, maxY: -10),
-            draftTranscript.turns[1].id: (minY: 12, maxY: 140),
-            draftTranscript.turns[2].id: (minY: 160, maxY: 280),
+            draftTranscript.turns[1].id: (minY: 80, maxY: 200),
+            draftTranscript.turns[2].id: (minY: 220, maxY: 340),
         ]
         let anchor = TranscriptScrollAnchor.visibleAnchor(in: draftTranscript, frames: frames, topInset: 0, viewportHeight: 300)
         #expect(anchor == TranscriptScrollAnchor(turnID: draftTranscript.turns[1].id, time: 10))

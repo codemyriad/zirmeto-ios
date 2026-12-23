@@ -70,7 +70,7 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
         self.time = time
     }
 
-    /// The first turn currently intersecting the visible viewport below `topInset`, or nil if none.
+    /// The turn closest to the vertical center of the visible viewport below `topInset`, or nil if none.
     public static func visibleAnchor(
         in transcript: NoteTranscript,
         frames: [String: (minY: Double, maxY: Double)],
@@ -78,14 +78,16 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
         viewportHeight: Double
     ) -> TranscriptScrollAnchor? {
         guard viewportHeight > 0 else { return nil }
-        var best: (turn: NoteTurn, topDistance: Double)?
+        let centerY = viewportHeight * 0.5
+        var best: (turn: NoteTurn, distance: Double)?
         for turn in transcript.turns {
             guard let frame = frames[turn.id] else { continue }
             let visibleTop = frame.minY - topInset
             let visibleBottom = frame.maxY - topInset
             guard visibleBottom > 0, visibleTop < viewportHeight else { continue }
-            let distance = max(0, visibleTop)
-            if best == nil || distance < best!.topDistance {
+            let midY = (visibleTop + visibleBottom) * 0.5
+            let distance = abs(midY - centerY)
+            if best == nil || distance < best!.distance {
                 best = (turn, distance)
             }
         }

@@ -83,7 +83,7 @@ public struct FakeTranscriber: Transcribing {
             }
             if completes {
                 try await clock.sleep(for: interval)
-                return try finalize(segments, total: total, events: events)
+                return TranscriptionResult(segments: segments)
             }
             while true { try await Task.sleep(for: .seconds(3600)) }
         case .fails(let error):

@@ -64,7 +64,7 @@ struct NoteReadingScroll: View {
         if currentTranscriptSource == .draft, activeTranscript.turnID(covering: anchor.time) == nil {
             return nil
         }
-        return "\(currentTranscriptSource)-\(activeTranscript.turns.count)-\(anchor.turnID)"
+        return "\(currentTranscriptSource)-\(anchor.turnID)"
     }
 
     /// About one line of the transcript's body text.
@@ -192,7 +192,7 @@ struct NoteReadingScroll: View {
                     geometry.offset = metrics.offset; geometry.top = metrics.top
                     geometry.height = metrics.height; geometry.maxOffset = metrics.maxOffset
                     contentScrolled = metrics.offset + metrics.top > 0.5
-                    if !activeTranscript.isEmpty {
+                    if handoffAnchor == nil, !activeTranscript.isEmpty {
                         let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
                         if let anchor = TranscriptScrollAnchor.visibleAnchor(
                             in: activeTranscript, frames: rawFrames,
@@ -243,7 +243,12 @@ struct NoteReadingScroll: View {
                 }
                 .onChange(of: mode) { old, _ in
                     if (old == .recording || old.showsDraft), !draftFollow.sticks, handoffAnchor == nil {
-                        handoffAnchor = geometry.visibleAnchor
+                        let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
+                        let liveAnchor = TranscriptScrollAnchor.visibleAnchor(
+                            in: activeTranscript, frames: rawFrames,
+                            topInset: Double(geometry.top), viewportHeight: Double(geometry.height)
+                        )
+                        handoffAnchor = liveAnchor ?? geometry.visibleAnchor
                     }
                 }
                 .onChange(of: currentTranscriptSource, initial: true) { _, next in
@@ -253,15 +258,38 @@ struct NoteReadingScroll: View {
                 }
                 .task(id: handoffRestoreKey) {
                     guard handoffRestoreKey != nil, let anchor = handoffAnchor else { return }
+                    guard let target = anchor.targetTurnID(in: activeTranscript) else {
+                        handoffAnchor = nil
+                        lastTranscriptSource = currentTranscriptSource
+                        return
+                    }
                     await Task.yield()
                     guard !Task.isCancelled else { return }
-                    if let target = anchor.targetTurnID(in: activeTranscript) {
+                    func scrollToTarget() {
                         var transaction = Transaction()
                         transaction.disablesAnimations = true
                         withTransaction(transaction) {
-                            proxy.scrollTo(target, anchor: .top)
+                            proxy.scrollTo(target, anchor: .center)
                         }
                     }
+                    scrollToTarget()
+                    // When a replacement transcript (e.g. ReadingTranscript) mounts in the same frame that
+                    // pinsLiveHeader changes, SwiftUI/UIKit can finish laying out its LazyVStack on the next
+                    // display frame; re-apply scrollTo once if the target is still outside the viewport.
+                    for _ in 0..<3 {
+                        try? await Task.sleep(for: .milliseconds(32))
+                        guard !Task.isCancelled else { return }
+                        if let frame = geometry.frames[target], geometry.height > 0 {
+                            let top = frame.minY - geometry.top
+                            let bottom = frame.maxY - geometry.top
+                            if bottom > 0 && top < geometry.height { break }
+                        }
+                        scrollToTarget()
+                    }
+                    geometry.visibleAnchor = TranscriptScrollAnchor(
+                        turnID: target,
+                        time: activeTranscript.turnStart(target) ?? anchor.time
+                    )
                     handoffAnchor = nil
                     lastTranscriptSource = currentTranscriptSource
                 }
