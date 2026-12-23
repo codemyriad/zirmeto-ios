@@ -38,14 +38,31 @@ import ZirmetoNotebook
         return verifier
     }
 
+    /// One more turn is available at the end of the file than was used to collect voice clips.
+    private final class WithReply: StreamingDiarizer {
+        let base: any StreamingDiarizer
+        init(_ base: any StreamingDiarizer) { self.base = base }
+        var turns: [DiarizerTurn] {
+            (base.turns + [DiarizerTurn(10_000, 10_250, 1)]).sorted { $0.startMs < $1.startMs }
+        }
+        var elapsedMs: Int64 { base.elapsedMs }
+        var state: DiarizerState { base.state }
+        func process(_ audio: PcmAudio, startMs: Int64) throws -> [DiarizerTurn] {
+            try base.process(audio, startMs: startMs)
+        }
+    }
+
     private func analyzer(_ engines: FakeSpeakerEngines, linked: Bool = true,
                           verifier: ModelVerifier? = nil, fileThreads: @escaping @Sendable () async -> Int32 = { 2 },
-                          opened: @escaping @Sendable (Int32) -> Void = { _ in }) -> SpeakerAnalyzer {
+                          withReply: Bool = false,
+                          opened: @escaping @Sendable (Int32, Diarization.TurnPolicy) -> Void = { _, _ in }) -> SpeakerAnalyzer {
         let repository = ModelRepository(root: root, consent: Consent(), fetcher: Unused(), verifier: verifier ?? checked())
         let installer = PinnedModelInstaller(models: repository, storage: Unlimited(), online: { true })
-        let runtime = SpeakerRuntime(linked: linked, makeDiarizer: { _, restored, threads in
-            opened(threads)
-            return try engines.openDiarizer(restored: restored)
+        let runtime = SpeakerRuntime(linked: linked, makeDiarizer: { _, restored, threads, policy in
+            opened(threads, policy)
+            let base = try engines.openDiarizer(restored: restored)
+            if withReply { return WithReply(base) }
+            return base
         }, prints: { _, audio, windows, active in try engines.prints(audio, windows: windows, active: active) })
         return SpeakerAnalyzer(models: SpeakerModels(repository: repository, installer: installer), runtime: runtime,
                                availableMemory: { nil }, thread: .speech, fileThreads: fileThreads)
@@ -107,8 +124,12 @@ import ZirmetoNotebook
         let url = try audio(seconds: 30)
         let selected = Mutex<Int32>(4)
         let opened = Mutex<[Int32]>([])
+        let policies = Mutex<[Diarization.TurnPolicy]>([])
         let speakers = analyzer(FakeSpeakerEngines(turns: Self.twoSpeakers), fileThreads: { selected.withLock { $0 } },
-                                opened: { count in opened.withLock { $0.append(count) } })
+                                opened: { count, policy in
+                                    opened.withLock { $0.append(count) }
+                                    policies.withLock { $0.append(policy) }
+                                })
         let streaming = try #require(await speakers.streamingEngines())
         _ = try streaming.openDiarizer(restored: nil)
         for threads: Int32 in [4, 2] {
@@ -117,10 +138,15 @@ import ZirmetoNotebook
             #expect(result.diarizerThreads == threads)
             let record = TranscriptProvenance.SpeakerDiarization.sortformer(
                 revision: "r", sha256: "s", elapsedMs: 1, turnCount: 2, speakerCount: 1,
-                streaming: result.streaming, threads: result.diarizerThreads)
+                streaming: result.streaming, threads: result.diarizerThreads, turnPolicy: result.turnPolicy)
+            #expect(result.transcript == nil)
+            #expect(result.streaming)
+            #expect(record.minDurationOn == 0.15)
+            #expect(record.incremental?.contains("longer than 0.3 s") == true)
             #expect(record.backend.hasSuffix("CPU, \(threads) threads"))
         }
         #expect(opened.withLock { $0 } == [2, 4, 2])
+        #expect(policies.withLock { $0 } == [.standard, .shortReplies, .shortReplies])
     }
 
     @Test func theWholeFileIsReadInTheJobsWindowsAndEachSpeakerGetsAPrint() async throws {
@@ -148,6 +174,31 @@ import ZirmetoNotebook
         #expect(requested.values.allSatisfy { $0.reduce(0) { $0 + $1.endSample - $1.startSample } <= 45 * 16_000 })
         #expect(fractions.withLock { $0 }.last == 1)
         #expect(fractions.withLock { $0 } == fractions.withLock { $0 }.sorted())
+    }
+
+    @Test func aReplyChangesTheWordsSpeakerWithoutChangingTheVoiceClips() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try install(ModelCatalog.diarization)
+        try install(ModelCatalog.voiceprint)
+        let url = try audio(seconds: 25)
+        let engines = FakeSpeakerEngines { _, _ in
+            [DiarizerTurn(0, 10_000, 0), DiarizerTurn(11_000, 15_000, 0), DiarizerTurn(15_000, 25_000, 1)]
+        }
+        let reply = [TranscriptSegment(text: "Yes", start: 10, end: 10.25,
+                                       words: [TimedWord(text: "Yes", start: 10, end: 10.25)])]
+        for extra in [false, true] {
+            let analysis = try await analyzer(engines, withReply: extra).analyze(
+                url: url, words: Array(words.prefix(25)), allowDownload: false, progress: { _ in })
+            let prefix = try #require(Self.runPrefix(analysis))
+            #expect(analysis.transcript == nil)
+            let assigned = SpeakerAttribution.assign(reply, turns: analysis.turns)
+            #expect(assigned.first?.speakerID == prefix + (extra ? "2" : "1"))
+        }
+        let requests = engines.printRequests.map { request in
+            request.sorted { $0.key < $1.key }.map { $0.value }
+        }
+        try #require(requests.count == 2 && requests[0].count == 2)
+        #expect(requests[0] == requests[1])
     }
 
     /// D56 and D59 as amended: every analysis writes speaker ids of its own, so Identify speakers run again never

@@ -67,10 +67,16 @@ public struct TranscriptProvenance: Codable, Hashable, Sendable {
         /// `sha256` are the pinned model's (`ModelCatalog.diarization*`), `turnCount` the turns and `speakerCount`
         /// the speakers of the words. `streaming` adds `x-incrementalDiarization`.
         public static func sortformer(revision: String, sha256: String, elapsedMs: Int64, turnCount: Int,
-                                      speakerCount: Int, streaming: Bool, threads: Int32 = 2) -> SpeakerDiarization {
-            SpeakerDiarization(backend: backendDescription(threads: threads), modelRevision: revision,
-                               modelSha256: sha256, elapsedMs: elapsedMs, turnCount: turnCount,
-                               speakerCount: speakerCount, incremental: streaming ? incrementalWindows : nil)
+                                      speakerCount: Int, streaming: Bool, threads: Int32 = 2,
+                                      turnPolicy: Diarization.TurnPolicy = .standard) -> SpeakerDiarization {
+            var windows = incrementalWindows
+            if turnPolicy == .shortReplies {
+                windows += ", each speaker needs a turn longer than \(Diarization.minDurationOn) s that survives overlap trimming"
+            }
+            return SpeakerDiarization(backend: backendDescription(threads: threads), modelRevision: revision,
+                                      modelSha256: sha256, minDurationOn: decimal(turnPolicy.minDurationOn),
+                                      elapsedMs: elapsedMs, turnCount: turnCount, speakerCount: speakerCount,
+                                      incremental: streaming ? windows : nil)
         }
 
         /// A Float written as its shortest decimal (0.3, not the Float's 0.30000001192…), as Android's `toDouble()`

@@ -82,7 +82,7 @@ struct ZirmetoSherpaTests {
 @Test func theSpeakerRuntimeSaysWhetherItIsLinked() {
     #expect(SherpaRuntime.speakers.linked == SherpaRuntime.isLinked)
     #if os(macOS)
-    #expect(throws: SherpaError.notLinked) { try SherpaRuntime.speakers.makeDiarizer(URL(fileURLWithPath: "/m"), nil, 2) }
+    #expect(throws: SherpaError.notLinked) { try SherpaRuntime.speakers.makeDiarizer(URL(fileURLWithPath: "/m"), nil, 2, .standard) }
     #endif
 }
 
