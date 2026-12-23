@@ -315,7 +315,9 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     whole file. This lets a later utterance confirm who gave a short reply earlier in the recording. Sortformer
     returns turns longer than 0.15 s. For each speaker we require at least one turn longer than 0.3 s before
     overlap trimming, with some of it left afterwards. Only the longer turns supply audio for saved voice
-    matching. Parakeet still uses 0.3 s for live windows and checkpoints.
+    matching. Parakeet still uses 0.3 s for live windows and checkpoints. The file is read in windows of 27.19 s with
+    2 s of overlap (`SpeakerBudget.fileWindowSamples`), the longest that fit in one model call. Parakeet's 28 s
+    windows need two calls each.
   - **Memory.** Before the diarizer loads, `os_proc_available_memory()` must leave 400 MiB, and 200 MiB before the
     prints (`SpeakerMemory`, provisional until the device gate). Below that the speakers fail (one voice) rather than
     the job. Android catches an `OutOfMemoryError` instead.
