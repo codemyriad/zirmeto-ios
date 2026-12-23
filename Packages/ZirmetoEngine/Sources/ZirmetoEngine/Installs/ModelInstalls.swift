@@ -28,6 +28,8 @@ import ZirmetoNotebook
     public private(set) var failures: [ModelPart: DownloadError] = [:]
     /// Which speech recognizer produced `failures[.speech]`, so a Parakeet failure never marks Cohere failed.
     public private(set) var speechFailureRecognizer: SpeechRecognizer?
+    /// Which speech recognizer the active standalone install is currently downloading, independent of selection.
+    public private(set) var activeSpeechDownloadRecognizer: SpeechRecognizer?
 
     public private(set) var speechUnavailability: JobFailure?
     @ObservationIgnored private let availabilityTranscriber: (any Transcribing)?
@@ -226,13 +228,21 @@ import ZirmetoNotebook
         backgroundBytes.total += added.reduce(0) { $0 + bytes(of: $1.part, recognizer: ($1.speechRecognizer ?? transcriber.recognizer)) }
         guard installing == nil else {
             // During the closing refresh nothing is in flight: the part asked for shows as downloading at once.
-            if inFlight == nil { download = DownloadFact(part: queued[0].part, at: clock.now) }
+            if inFlight == nil {
+                download = DownloadFact(part: queued[0].part, at: clock.now)
+                activeSpeechDownloadRecognizer = queued[0].part == .speech
+                    ? (queued[0].speechRecognizer ?? transcriber.recognizer)
+                    : nil
+            }
             return
         }
         installFailures = []
         installNumber += 1
         let number = installNumber
         download = DownloadFact(part: queued[0].part, at: clock.now)
+        activeSpeechDownloadRecognizer = queued[0].part == .speech
+            ? (queued[0].speechRecognizer ?? transcriber.recognizer)
+            : nil
         holdBackgroundTime(number)
         installing = Task { [weak self] in await self?.drain(number) }
     }
@@ -247,6 +257,7 @@ import ZirmetoNotebook
         self.installing = nil
         inFlight = nil
         inFlightSpeechRecognizer = nil
+        activeSpeechDownloadRecognizer = nil
         queued = []
         installFailures = []
         download = nil
@@ -266,6 +277,7 @@ import ZirmetoNotebook
         self.installing = nil
         inFlight = nil
         inFlightSpeechRecognizer = nil
+        activeSpeechDownloadRecognizer = nil
         queued = []
         installFailures = []
         installing.cancel()
@@ -308,11 +320,13 @@ import ZirmetoNotebook
                 let part = item.part
                 inFlight = part
                 inFlightSpeechRecognizer = item.speechRecognizer
+                activeSpeechDownloadRecognizer = part == .speech ? (item.speechRecognizer ?? transcriber.recognizer) : nil
                 download = DownloadFact(part: part, at: clock.now)
                 let failure = await install(part, number, speechTranscriber: item.speechTranscriber)
                 guard installNumber == number else { break }
                 inFlight = nil
                 inFlightSpeechRecognizer = nil
+                activeSpeechDownloadRecognizer = nil
                 backgroundBytes.done += bytes(of: part, recognizer: item.speechRecognizer ?? transcriber.recognizer)
                 if let failure {
                     download = failure

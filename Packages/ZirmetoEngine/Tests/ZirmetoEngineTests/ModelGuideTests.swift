@@ -150,11 +150,14 @@ struct ModelGuideTests {
             cohereState: .inUse,
             speakersSupported: true,
             speakersState: .downloaded,
+            identifySpeakersEnabled: true,
             savedVoicesSupported: true,
             voicesState: .downloaded,
+            recogniseSavedVoicesEnabled: true,
             semanticSearchOffered: true,
             semanticSearchState: .downloaded,
             optionalTitleRefinementOffered: true,
+            titleRefinementState: .downloaded,
             hasPendingRecording: false
         )
 
@@ -162,10 +165,115 @@ struct ModelGuideTests {
         let ready = plan.sections.first { $0.id == .ready }
         #expect(ready?.showsRecordFirstLine == true)
         #expect(ready?.entries.map(\.subject) == [
-            .cohereNano, .parakeet, .tellSpeakersApart, .recogniseVoices, .semanticSearch
+            .cohereNano, .parakeet, .tellSpeakersApart, .recogniseVoices, .semanticSearch, .titleRefinement
         ])
         let titles = plan.sections.first { $0.id == .titles }
         #expect(titles?.showsTitleRefinement == true)
+        #expect(titles?.entries == [ModelGuideModelEntry(subject: .titleRefinement, status: .downloaded)])
+    }
+
+    @Test func verifiedSpeakerFilesAreExcludedFromReadyWhenSwitchesAreDisabled() {
+        let offTellApart = ModelGuideFacts(
+            parakeetCapable: false,
+            cohereCapable: false,
+            speakersSupported: true,
+            speakersState: .downloaded,
+            identifySpeakersEnabled: false,
+            savedVoicesSupported: true,
+            voicesState: ModelGuideFacts.voiceRecognitionState(
+                speakersStatus: .ready,
+                voicesStatus: .ready,
+                identifySpeakersEnabled: false,
+                remainingBytes: 0
+            ),
+            recogniseSavedVoicesEnabled: true,
+            semanticSearchOffered: false
+        )
+        #expect(offTellApart.voicesState == .needsTellApart)
+        let offTellApartPlan = ModelGuidePlan.build(facts: offTellApart)
+        let offTellApartReady = offTellApartPlan.sections.first { $0.id == .ready }
+        #expect(offTellApartReady?.entries.isEmpty == true)
+
+        let offRecognition = ModelGuideFacts(
+            parakeetCapable: false,
+            cohereCapable: false,
+            speakersSupported: true,
+            speakersState: .downloaded,
+            identifySpeakersEnabled: true,
+            savedVoicesSupported: true,
+            voicesState: ModelGuideFacts.voiceRecognitionState(
+                speakersStatus: .ready,
+                voicesStatus: .ready,
+                identifySpeakersEnabled: true,
+                remainingBytes: 0
+            ),
+            recogniseSavedVoicesEnabled: false,
+            semanticSearchOffered: false
+        )
+        #expect(offRecognition.voicesState == .downloaded)
+        let offRecognitionPlan = ModelGuidePlan.build(facts: offRecognition)
+        let offRecognitionReady = offRecognitionPlan.sections.first { $0.id == .ready }
+        #expect(offRecognitionReady?.entries.map(\.subject) == [.tellSpeakersApart])
+
+        let bothOff = ModelGuideFacts(
+            parakeetCapable: false,
+            cohereCapable: false,
+            speakersSupported: true,
+            speakersState: .downloaded,
+            identifySpeakersEnabled: false,
+            savedVoicesSupported: true,
+            voicesState: .downloaded,
+            recogniseSavedVoicesEnabled: false,
+            semanticSearchOffered: false
+        )
+        let bothOffReady = ModelGuidePlan.build(facts: bothOff).sections.first { $0.id == .ready }
+        #expect(bothOffReady?.entries.isEmpty == true)
+    }
+
+    @Test func speakerBundleStatesDeriveFreshAndPartialInstallsIndependently() {
+        let freshOn = ModelGuideFacts.speakerBundleStates(
+            aggregateStatus: .notDownloaded,
+            diarizerInstalled: false,
+            voiceprintInstalled: false,
+            identifySpeakersEnabled: true,
+            diarizerRemainingBytes: ModelCatalog.speakerBytes,
+            voiceprintRemainingBytes: ModelCatalog.voiceprintBytes
+        )
+        #expect(freshOn.speakers == .notDownloaded(remainingBytes: ModelCatalog.speakerBytes + ModelCatalog.voiceprintBytes))
+        #expect(freshOn.voices == .needsTellApart)
+
+        let freshOff = ModelGuideFacts.speakerBundleStates(
+            aggregateStatus: .notDownloaded,
+            diarizerInstalled: false,
+            voiceprintInstalled: false,
+            identifySpeakersEnabled: false,
+            diarizerRemainingBytes: ModelCatalog.speakerBytes,
+            voiceprintRemainingBytes: ModelCatalog.voiceprintBytes
+        )
+        #expect(freshOff.speakers == .notDownloaded(remainingBytes: ModelCatalog.speakerBytes + ModelCatalog.voiceprintBytes))
+        #expect(freshOff.voices == .offUntilTellApart)
+
+        let partialInterrupted = ModelGuideFacts.speakerBundleStates(
+            aggregateStatus: .notDownloaded,
+            diarizerInstalled: true,
+            voiceprintInstalled: false,
+            identifySpeakersEnabled: true,
+            diarizerRemainingBytes: 0,
+            voiceprintRemainingBytes: 12_000_000
+        )
+        #expect(partialInterrupted.speakers == .downloaded)
+        #expect(partialInterrupted.voices == .notDownloaded(remainingBytes: 12_000_000))
+
+        let partialDownloading = ModelGuideFacts.speakerBundleStates(
+            aggregateStatus: .downloading(0.5),
+            diarizerInstalled: true,
+            voiceprintInstalled: false,
+            identifySpeakersEnabled: true,
+            diarizerRemainingBytes: 0,
+            voiceprintRemainingBytes: ModelCatalog.voiceprintBytes
+        )
+        #expect(partialDownloading.speakers == .downloaded)
+        #expect(partialDownloading.voices == .downloading(percent: 50))
     }
 
     @Test func voiceRecognitionStatusTracksPrerequisiteState() {
@@ -225,21 +333,22 @@ struct ModelGuideTests {
         #expect(tinyModel.remainingDownloadBytes(in: root) == 0)
     }
 
-    @Test func fileDetailsKeepInstalledFootprintSeparateAndIncludeBothChecksums() {
+    @Test func fileDetailsKeepInstalledFootprintSeparateAndIncludeBothChecksums() throws {
         let facts = ModelGuideFacts(
             parakeetCapable: true,
             cohereCapable: true,
             speakersSupported: true,
             savedVoicesSupported: true,
-            semanticSearchOffered: true
+            semanticSearchOffered: true,
+            optionalTitleRefinementOffered: true
         )
 
         let details = ModelFileDetailsPlan.build(facts: facts)
         #expect(details.entries.map(\.subject) == [
-            .cohereNano, .parakeet, .sileroVad, .tellSpeakersApart, .recogniseVoices, .semanticSearch
+            .cohereNano, .parakeet, .sileroVad, .tellSpeakersApart, .recogniseVoices, .semanticSearch, .titleRefinement
         ])
 
-        let nano = try! #require(details.entries.first { $0.subject == .cohereNano })
+        let nano = try #require(details.entries.first { $0.subject == .cohereNano })
         #expect(nano.installedBytes == ModelCatalog.cohereNano.artifactBytes)
         #expect(nano.transferBytes == ModelCatalog.cohereNano.downloadBytes)
         #expect(nano.installedBytes != nano.transferBytes)
@@ -247,6 +356,18 @@ struct ModelGuideTests {
         #expect(nano.files[0].address == ModelCatalog.cohereNanoModel.download?.url)
         #expect(nano.files[0].downloadSha256 == ModelCatalog.cohereNanoModel.download?.sha256)
         #expect(nano.files[0].decodedSha256 == ModelCatalog.cohereNanoModel.sha256)
+
+        let title = try #require(details.entries.first { $0.subject == .titleRefinement })
+        #expect(title.installedBytes == ModelCatalog.titleRefinement.artifactBytes)
+        #expect(title.transferBytes == ModelCatalog.titleRefinement.downloadBytes)
+        #expect(title.files.count == 1)
+        #expect(title.files[0].address == ModelCatalog.titleRefinementModel.download?.url)
+        #expect(title.files[0].downloadSha256 == ModelCatalog.titleRefinementModel.download?.sha256)
+        #expect(title.files[0].decodedSha256 == ModelCatalog.titleRefinementModel.sha256)
+
+        var unsupported = facts
+        unsupported.optionalTitleRefinementOffered = false
+        #expect(!ModelFileDetailsPlan.build(facts: unsupported).entries.contains { $0.subject == .titleRefinement })
     }
 
     @Test func fileDetailsListTheSharedDetectorOnNanoOnlyDevicesAndFallBackToAppleSpeech() throws {

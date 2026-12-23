@@ -1,5 +1,6 @@
 import SwiftUI
 import ZirmetoEngine
+import ZirmetoLlama
 import ZirmetoNotebook
 
 /// Builds `ModelGuideFacts` from live local app state with disk remaining-byte checks off the main actor.
@@ -11,6 +12,9 @@ enum ModelGuideFactsLoader {
         var speakers: Int64
         var voices: Int64
         var semanticSearch: Int64
+        var titleRefinement: Int64 = ModelCatalog.titleRefinementBytes
+        var diarizerInstalled: Bool = false
+        var voiceprintInstalled: Bool = false
     }
 
     nonisolated static func readRemaining(in root: URL) async -> RemainingSnapshot {
@@ -21,7 +25,10 @@ enum ModelGuideFactsLoader {
                 cohere: speech.cohere,
                 speakers: ModelCatalog.diarization.remainingDownloadBytes(in: root),
                 voices: ModelCatalog.voiceprint.remainingDownloadBytes(in: root),
-                semanticSearch: ModelCatalog.semanticSearch.remainingDownloadBytes(in: root)
+                semanticSearch: ModelCatalog.semanticSearch.remainingDownloadBytes(in: root),
+                titleRefinement: ModelCatalog.titleRefinement.remainingDownloadBytes(in: root),
+                diarizerInstalled: ModelCatalog.diarization.ready(in: root),
+                voiceprintInstalled: ModelCatalog.voiceprint.ready(in: root)
             )
         }.value
     }
@@ -32,7 +39,9 @@ enum ModelGuideFactsLoader {
         processing: ProcessingStore,
         library: LibraryStore,
         remaining: RemainingSnapshot,
-        hasPendingRecordingOverride: Bool? = nil
+        hasPendingRecordingOverride: Bool? = nil,
+        llamaRuntimeAvailable: Bool = LlamaRuntime.isAvailable,
+        availableMemoryBytes: Int64? = TranscriptionJob.availableMemory()
     ) -> ModelGuideFacts {
         let speech = ports.speechModels
         let displayRecognizer = speech?.displayRecognizer ?? ports.recognizer
@@ -40,10 +49,32 @@ enum ModelGuideFactsLoader {
         let cohereCapable = speech?.cohereCapable ?? (ports.recognizer == .cohereNano)
 
         let statuses = ports.modelStatuses
-        let parakeetDownloadingPercent: Int? = {
-            if case .downloading(let fraction) = statuses[.speech], displayRecognizer == .parakeet {
-                return Int((min(max(fraction ?? 0, 0), 1) * 100).rounded(.down))
+        let activeSpeechDownloadRecognizer: SpeechRecognizer? = {
+            if let download = processing.models.download, download.part == .speech, download.failure == nil {
+                return processing.models.activeSpeechDownloadRecognizer
             }
+            if processing.progress.modelDownload?.part == .speech {
+                return processing.state.running
+                    .flatMap { processing.state.jobs[$0.noteID]?.recognizer }
+                    .flatMap(SpeechRecognizer.init(rawValue:))
+                    ?? processing.models.speechRecognizer
+            }
+            return nil
+        }()
+        let activeSpeechPercent: Int? = {
+            switch statuses[.speech] {
+            case .downloading(let fraction):
+                return Int((min(max(fraction ?? 0, 0), 1) * 100).rounded(.down))
+            case .checking:
+                return 100
+            default:
+                return nil
+            }
+        }()
+
+        let parakeetDownloadingPercent: Int? = {
+            if let pct = speech?.parakeetInstallPercent { return pct }
+            if activeSpeechDownloadRecognizer == .parakeet { return activeSpeechPercent }
             return nil
         }()
         let parakeetInstallation: ParakeetInstallation = {
@@ -60,10 +91,14 @@ enum ModelGuideFactsLoader {
         )
 
         let cohereDownloadingPercent: Int? = {
-            if let speech, case .downloading(let pct) = speech.cohereInstallState { return pct }
-            if case .downloading(let fraction) = statuses[.speech], displayRecognizer == .cohereNano {
-                return Int((min(max(fraction ?? 0, 0), 1) * 100).rounded(.down))
+            if let speech {
+                switch speech.cohereInstallState {
+                case .downloading(let pct): return pct
+                case .verifying: return 100
+                case .idle, .failed: break
+                }
             }
+            if activeSpeechDownloadRecognizer == .cohereNano { return activeSpeechPercent }
             return nil
         }()
         let cohereInstallation: ParakeetInstallation = {
@@ -79,14 +114,13 @@ enum ModelGuideFactsLoader {
             remainingBytes: remaining.cohere
         )
 
-        let speakersStatus = statuses[.speakers]
-        let voicesStatus = statuses[.voices]
-        let speakersState = ModelGuideFacts.partState(status: speakersStatus, remainingBytes: remaining.speakers)
-        let voicesState = ModelGuideFacts.voiceRecognitionState(
-            speakersStatus: speakersStatus,
-            voicesStatus: voicesStatus,
+        let speakerStates = ModelGuideFacts.speakerBundleStates(
+            aggregateStatus: statuses[.speakers],
+            diarizerInstalled: remaining.diarizerInstalled,
+            voiceprintInstalled: remaining.voiceprintInstalled,
             identifySpeakersEnabled: settings.identifySpeakers,
-            remainingBytes: remaining.voices
+            diarizerRemainingBytes: remaining.speakers,
+            voiceprintRemainingBytes: remaining.voices
         )
 
         let semanticStore = ports.semanticSearchModels
@@ -103,6 +137,26 @@ enum ModelGuideFactsLoader {
                 return semanticStore.isInstalled
                     ? .downloaded
                     : .notDownloaded(remainingBytes: remaining.semanticSearch)
+            }
+        }()
+
+        let titleStore = ports.localLLMModels
+        let titleRefinementOffered = titleStore != nil
+            && llamaRuntimeAvailable
+            && TitleRefinementPolicy.fitsTitleOnlyModel(availableMemoryBytes: availableMemoryBytes)
+        let titleRefinementState: ModelGuideInstallState = {
+            guard let titleStore else {
+                return .notDownloaded(remainingBytes: remaining.titleRefinement)
+            }
+            switch titleStore.installState {
+            case .downloading(let pct):
+                return .downloading(percent: pct)
+            case .verifying:
+                return .downloading(percent: 100)
+            case .idle, .failed:
+                return titleStore.isInstalled
+                    ? .downloaded
+                    : .notDownloaded(remainingBytes: remaining.titleRefinement)
             }
         }()
 
@@ -124,12 +178,15 @@ enum ModelGuideFactsLoader {
             cohereState: cohereState,
             appleSpeechAvailable: ports.platform.appleSpeech,
             speakersSupported: true,
-            speakersState: speakersState,
+            speakersState: speakerStates.speakers,
+            identifySpeakersEnabled: settings.identifySpeakers,
             savedVoicesSupported: true,
-            voicesState: voicesState,
+            voicesState: speakerStates.voices,
+            recogniseSavedVoicesEnabled: settings.recogniseSavedVoices,
             semanticSearchOffered: semanticStore != nil,
             semanticSearchState: semanticState,
-            optionalTitleRefinementOffered: false,
+            optionalTitleRefinementOffered: titleRefinementOffered,
+            titleRefinementState: titleRefinementState,
             hasPendingRecording: hasPendingRecording
         )
     }
@@ -288,7 +345,11 @@ struct ModelGuideView: View {
                 case .titles:
                     bodyText(ModelGuideCopy.draft)
                     if section.showsTitleRefinement {
+                        Divider()
                         bodyText(ModelGuideCopy.refine)
+                        ForEach(section.entries) { entry in
+                            modelRow(entry)
+                        }
                     }
 
                 case .wifi:
@@ -365,6 +426,7 @@ struct ModelGuideView: View {
         case .tellSpeakersApart: SettingsPhase2Copy.tellApart
         case .recogniseVoices: SettingsPhase2Copy.recognise
         case .semanticSearch: SemanticSearchCopy.name
+        case .titleRefinement: SummaryCopy.modelName
         case .sileroVad: "Silero VAD"
         case .appleSpeech: ModelPart.speech.settingsLabel
         }

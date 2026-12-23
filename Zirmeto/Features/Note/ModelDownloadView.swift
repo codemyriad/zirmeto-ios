@@ -280,8 +280,8 @@ private struct ModelDownloadActions: View {
     }
 
     private var primaryLabel: Text {
-        if let total = model.plan?.totalTransferSize, !model.identifiesSpeakers, !model.withNote {
-            let size = SizeCopy.transfer(total, locale: locale)
+        if let remaining = model.plan?.remainingTransferSize, !model.identifiesSpeakers, !model.withNote {
+            let size = SizeCopy.transfer(remaining, locale: locale)
             return Text("Download \(size)", tableName: "Transcription", comment: "Model download button without a note showing the rounded-up transfer size, e.g. 'Download 390 MB'")
         }
         if model.identifiesSpeakers { return Text("Download and identify speakers", tableName: "Transcription") }

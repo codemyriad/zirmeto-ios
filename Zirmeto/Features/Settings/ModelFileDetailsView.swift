@@ -152,6 +152,7 @@ struct ModelFileDetailsView: View {
         case .tellSpeakersApart: SettingsPhase2Copy.tellApart
         case .recogniseVoices: SettingsPhase2Copy.recognise
         case .semanticSearch: SemanticSearchCopy.name
+        case .titleRefinement: SummaryCopy.modelName
         case .sileroVad: "Silero VAD"
         case .appleSpeech: ModelPart.speech.settingsLabel
         }

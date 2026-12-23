@@ -129,4 +129,39 @@ final class ModelDownloadFlowTests: XCTestCase {
             .waitForExistence(within: 15))
         XCTAssertTrue(app.staticTexts["modelDownloadTitle"].waitForNonExistence(within: 5))
     }
+
+    @MainActor func testStandaloneConsentButtonMatchesRemainingTransferAfterPartialDownload() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing", "--reset-test-data", "--seed", "library",
+            "--models-missing", "--stage-partial-speaker-download"
+        ]
+        app.launchAndWait()
+        XCTAssertTrue(app.textFields["librarySearch"].waitForExistence(within: 15))
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(within: 5))
+        let speakersRow = app.buttons["speakersRow"]
+        XCTAssertTrue(speakersRow.waitForExistence(within: 5))
+        speakersRow.tap()
+        XCTAssertTrue(app.navigationBars["Speakers"].waitForExistence(within: 15))
+        XCTAssertTrue(app.waitForSettingsPage("speakers"))
+        let tellApartRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Telling speakers apart")).firstMatch
+        app.scroll { tellApartRow.exists && tellApartRow.isHittable && app.frame.contains(tellApartRow.frame) }
+        XCTAssertTrue(tellApartRow.waitForExistence(within: 5))
+        tellApartRow.tap()
+
+        XCTAssertTrue(app.staticTexts["modelDownloadTitle"].waitForExistence(within: 15))
+        let remainingLine = app.staticTexts["modelDownloadRemaining"]
+        XCTAssertTrue(remainingLine.waitForExistence(within: 5))
+        let primaryButton = app.buttons["modelDownloadPrimary"]
+        XCTAssertTrue(primaryButton.waitForExistence(within: 5))
+
+        let suffix = " left to download"
+        XCTAssertTrue(remainingLine.label.hasSuffix(suffix), remainingLine.label)
+        let remainingAmount = String(remainingLine.label.dropLast(suffix.count))
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+        XCTAssertEqual(primaryButton.label, "Download \(remainingAmount)")
+        XCTAssertNotEqual(remainingAmount, "92 MB", "resumed download must subtract the staged partial prefix")
+        XCTAssertNotEqual(remainingAmount, "93 MB", "resumed download must subtract the staged partial prefix")
+    }
 }

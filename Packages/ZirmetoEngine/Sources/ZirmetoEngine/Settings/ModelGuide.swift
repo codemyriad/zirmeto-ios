@@ -7,6 +7,7 @@ public enum ModelGuideSubject: String, Hashable, Sendable, CaseIterable {
     case tellSpeakersApart
     case recogniseVoices
     case semanticSearch
+    case titleRefinement
     case sileroVad
     case appleSpeech
 }
@@ -44,11 +45,14 @@ public struct ModelGuideFacts: Hashable, Sendable {
     public var appleSpeechAvailable: Bool
     public var speakersSupported: Bool
     public var speakersState: ModelGuideInstallState
+    public var identifySpeakersEnabled: Bool
     public var savedVoicesSupported: Bool
     public var voicesState: ModelGuideInstallState
+    public var recogniseSavedVoicesEnabled: Bool
     public var semanticSearchOffered: Bool
     public var semanticSearchState: ModelGuideInstallState
     public var optionalTitleRefinementOffered: Bool
+    public var titleRefinementState: ModelGuideInstallState
     public var hasPendingRecording: Bool
 
     public init(
@@ -58,12 +62,15 @@ public struct ModelGuideFacts: Hashable, Sendable {
         cohereState: ModelGuideInstallState = .notDownloaded(remainingBytes: ModelCatalog.cohereNanoBytes),
         appleSpeechAvailable: Bool = false,
         speakersSupported: Bool = true,
-        speakersState: ModelGuideInstallState = .notDownloaded(remainingBytes: ModelCatalog.speakerBytes),
+        speakersState: ModelGuideInstallState = .notDownloaded(remainingBytes: ModelCatalog.speakerBytes + ModelCatalog.voiceprintBytes),
+        identifySpeakersEnabled: Bool = true,
         savedVoicesSupported: Bool = true,
         voicesState: ModelGuideInstallState = .needsTellApart,
+        recogniseSavedVoicesEnabled: Bool = true,
         semanticSearchOffered: Bool = true,
         semanticSearchState: ModelGuideInstallState = .notDownloaded(remainingBytes: ModelCatalog.semanticSearchBytes),
         optionalTitleRefinementOffered: Bool = false,
+        titleRefinementState: ModelGuideInstallState = .notDownloaded(remainingBytes: ModelCatalog.titleRefinementBytes),
         hasPendingRecording: Bool = false
     ) {
         self.parakeetCapable = parakeetCapable
@@ -73,11 +80,14 @@ public struct ModelGuideFacts: Hashable, Sendable {
         self.appleSpeechAvailable = appleSpeechAvailable
         self.speakersSupported = speakersSupported
         self.speakersState = speakersState
+        self.identifySpeakersEnabled = identifySpeakersEnabled
         self.savedVoicesSupported = savedVoicesSupported
         self.voicesState = voicesState
+        self.recogniseSavedVoicesEnabled = recogniseSavedVoicesEnabled
         self.semanticSearchOffered = semanticSearchOffered
         self.semanticSearchState = semanticSearchState
         self.optionalTitleRefinementOffered = optionalTitleRefinementOffered
+        self.titleRefinementState = titleRefinementState
         self.hasPendingRecording = hasPendingRecording
     }
 
@@ -137,7 +147,41 @@ public struct ModelGuideFacts: Hashable, Sendable {
         if speakersStatus != .ready {
             return identifySpeakersEnabled ? .needsTellApart : .offUntilTellApart
         }
+        if voicesStatus == .ready && !identifySpeakersEnabled {
+            return .needsTellApart
+        }
         return partState(status: voicesStatus, remainingBytes: remainingBytes)
+    }
+
+    /// Derives per-file speaker separation and saved-voice recognition states from aggregate installer status,
+    /// per-file installation on disk, remaining compressed bytes, and user switches while preserving grouped consent.
+    public static func speakerBundleStates(
+        aggregateStatus: ModelPartStatus?,
+        diarizerInstalled: Bool,
+        voiceprintInstalled: Bool,
+        identifySpeakersEnabled: Bool,
+        diarizerRemainingBytes: Int64,
+        voiceprintRemainingBytes: Int64
+    ) -> (speakers: ModelGuideInstallState, voices: ModelGuideInstallState) {
+        let diarizerReady = aggregateStatus == .ready || (diarizerInstalled && aggregateStatus != .unsupported)
+        let voiceprintReady = aggregateStatus == .ready || (voiceprintInstalled && aggregateStatus != .unsupported)
+
+        let speakersStatus: ModelPartStatus? = diarizerReady ? .ready : aggregateStatus
+        let voicesStatus: ModelPartStatus? = voiceprintReady ? .ready : aggregateStatus
+
+        // Grouped consent: when the diarizer is missing, installing it downloads the missing speaker bundle
+        // (diarizer + CAM++ on a fresh install).
+        let speakersRemaining = diarizerReady
+            ? 0
+            : max(0, diarizerRemainingBytes) + (voiceprintReady ? 0 : max(0, voiceprintRemainingBytes))
+        let speakersState = partState(status: speakersStatus, remainingBytes: speakersRemaining)
+        let voicesState = voiceRecognitionState(
+            speakersStatus: speakersStatus,
+            voicesStatus: voicesStatus,
+            identifySpeakersEnabled: identifySpeakersEnabled,
+            remainingBytes: voiceprintReady ? 0 : max(0, voiceprintRemainingBytes)
+        )
+        return (speakersState, voicesState)
     }
 }
 
@@ -234,14 +278,22 @@ public struct ModelGuidePlan: Hashable, Sendable {
         if facts.parakeetCapable && facts.parakeetState.isReadyToUse {
             readyEntries.append(ModelGuideModelEntry(subject: .parakeet, status: facts.parakeetState))
         }
-        if facts.speakersSupported && facts.speakersState.isReadyToUse {
+        if facts.speakersSupported && facts.identifySpeakersEnabled && facts.speakersState.isReadyToUse {
             readyEntries.append(ModelGuideModelEntry(subject: .tellSpeakersApart, status: facts.speakersState))
         }
-        if facts.speakersSupported && facts.savedVoicesSupported && facts.voicesState.isReadyToUse {
+        if facts.speakersSupported
+            && facts.savedVoicesSupported
+            && facts.identifySpeakersEnabled
+            && facts.recogniseSavedVoicesEnabled
+            && facts.speakersState.isReadyToUse
+            && facts.voicesState.isReadyToUse {
             readyEntries.append(ModelGuideModelEntry(subject: .recogniseVoices, status: facts.voicesState))
         }
         if facts.semanticSearchOffered && facts.semanticSearchState.isReadyToUse {
             readyEntries.append(ModelGuideModelEntry(subject: .semanticSearch, status: facts.semanticSearchState))
+        }
+        if facts.optionalTitleRefinementOffered && facts.titleRefinementState.isReadyToUse {
+            readyEntries.append(ModelGuideModelEntry(subject: .titleRefinement, status: facts.titleRefinementState))
         }
         sections.append(ModelGuideSection(
             id: .ready,
@@ -301,8 +353,13 @@ public struct ModelGuidePlan: Hashable, Sendable {
         ))
 
         // 6. Do titles need a download?
+        var titleEntries: [ModelGuideModelEntry] = []
+        if facts.optionalTitleRefinementOffered {
+            titleEntries.append(ModelGuideModelEntry(subject: .titleRefinement, status: facts.titleRefinementState))
+        }
         sections.append(ModelGuideSection(
             id: .titles,
+            entries: titleEntries,
             showsTitleRefinement: facts.optionalTitleRefinementOffered
         ))
 
@@ -436,6 +493,15 @@ public struct ModelFileDetailsPlan: Hashable, Sendable {
                 subject: .semanticSearch,
                 credits: "Google EmbeddingGemma 2 (onnx-community/embeddinggemma-2-ONNX)",
                 licence: "Apache License 2.0"
+            ))
+        }
+
+        if facts.optionalTitleRefinementOffered {
+            entries.append(fromDescriptor(
+                ModelCatalog.titleRefinement,
+                subject: .titleRefinement,
+                credits: "Qwen3.5-0.8B (Q4_K_M; llama.cpp b12847)",
+                licence: "Apache License 2.0 (weights), MIT License (runtime)"
             ))
         }
 
