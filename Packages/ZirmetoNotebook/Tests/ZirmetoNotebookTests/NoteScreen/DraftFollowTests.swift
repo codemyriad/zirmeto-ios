@@ -108,6 +108,92 @@ import ZirmetoNotebook
         ))
     }
 
+    @Test func handoffSeparatesRetentionFromPendingRestorationAcrossScrollBookmarkSearchAndFollowLive() {
+        let liveWords = (0..<24).map { i in
+            DraftWord(speaker: i.isMultiple(of: 2) ? "s1" : "s2", startMs: Int64(i * 3_000), endMs: Int64(i * 3_000 + 2_000), text: "Live\(i)")
+        }
+        let live = NoteTranscripts.draft(liveWords, tentativeFromMs: nil, labels: [:], automatic: [], suggestions: [])
+        let shortDraft = NoteTranscripts.draft(Array(liveWords.prefix(3)), tentativeFromMs: nil, labels: [:], automatic: [], suggestions: [])
+        let twelveDraft = NoteTranscripts.draft(Array(liveWords.prefix(12)), tentativeFromMs: nil, labels: [:], automatic: [], suggestions: [])
+        let fifteenDraft = NoteTranscripts.draft(Array(liveWords.prefix(15)), tentativeFromMs: nil, labels: [:], automatic: [], suggestions: [])
+
+        let sentence2 = TranscriptScrollAnchor(turnID: live.turns[1].id, time: live.turns[1].start)
+        let sentence12 = TranscriptScrollAnchor(turnID: live.turns[11].id, time: live.turns[11].start)
+        let sentence15 = TranscriptScrollAnchor(turnID: live.turns[14].id, time: live.turns[14].start)
+
+        // 1. Scrolling from sentence 12 to sentence 15 while a 3-sentence draft exists keeps retaining and updates the held passage.
+        var scrollHandoff = TranscriptHandoff()
+        scrollHandoff.begin(at: sentence12)
+        #expect(scrollHandoff.shouldRetainPrevious(
+            retained: live, replacement: shortDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false
+        ))
+        // Drag start (anchor nil while retaining) must NOT release retention.
+        scrollHandoff.navigated(to: nil, retainingPrevious: true)
+        #expect(scrollHandoff.retentionAnchor == sentence12)
+        #expect(scrollHandoff.shouldRetainPrevious(
+            retained: live, replacement: shortDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false, userScrolling: true
+        ))
+        // Drag settles on sentence 15: held passage updates to sentence 15.
+        scrollHandoff.navigated(to: sentence15, retainingPrevious: true)
+        #expect(scrollHandoff.retentionAnchor == sentence15)
+        #expect(scrollHandoff.pendingRestoration == sentence15)
+        // 12 sentences cover old sentence 12, but NOT new sentence 15 -> still retains.
+        #expect(scrollHandoff.shouldRetainPrevious(
+            retained: live, replacement: twelveDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false
+        ))
+        // 15 sentences cover sentence 15 -> releases retention with restoration aimed at sentence 15.
+        #expect(!scrollHandoff.shouldRetainPrevious(
+            retained: live, replacement: fifteenDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false
+        ))
+        #expect(scrollHandoff.pendingRestoration == sentence15)
+
+        // 2. Revealing a bookmark at sentence 15 while retaining keeps retaining until sentence 15 is covered;
+        // revealing a bookmark at sentence 2 (already covered by the 3-sentence draft) hands off at sentence 2.
+        var bookmarkHandoff = TranscriptHandoff()
+        bookmarkHandoff.begin(at: sentence12)
+        bookmarkHandoff.navigated(to: sentence15, retainingPrevious: true)
+        #expect(bookmarkHandoff.shouldRetainPrevious(
+            retained: live, replacement: twelveDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false
+        ))
+        bookmarkHandoff.navigated(to: sentence2, retainingPrevious: true)
+        #expect(!bookmarkHandoff.shouldRetainPrevious(
+            retained: live, replacement: shortDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false
+        ))
+        #expect(bookmarkHandoff.pendingRestoration == sentence2)
+
+        // 3. Navigating search to sentence 15 while retaining updates the held passage without dropping the retained transcript.
+        var searchHandoff = TranscriptHandoff()
+        searchHandoff.begin(at: sentence12)
+        searchHandoff.navigated(to: sentence15, retainingPrevious: true)
+        #expect(searchHandoff.shouldRetainPrevious(
+            retained: live, replacement: shortDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false
+        ))
+        #expect(searchHandoff.pendingRestoration == sentence15)
+
+        // 4. Once takeover has happened (retainingPrevious == false), user navigation invalidates pending restoration.
+        searchHandoff.navigated(to: nil, retainingPrevious: false)
+        #expect(searchHandoff.pendingRestoration == nil)
+        #expect(searchHandoff.retentionAnchor == nil)
+
+        // 5. Tapping Follow live releases both retention and pending restoration immediately.
+        var followLiveHandoff = TranscriptHandoff()
+        followLiveHandoff.begin(at: sentence12)
+        followLiveHandoff.followLive()
+        #expect(followLiveHandoff.retentionAnchor == nil)
+        #expect(followLiveHandoff.pendingRestoration == nil)
+        #expect(!followLiveHandoff.shouldRetainPrevious(
+            retained: live, replacement: shortDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false
+        ))
+    }
+
     @Test func visibleAnchorScalesWithVisibleFramesRatherThanTotalTurns() throws {
         func makeTranscript(turnCount: Int) -> NoteTranscript {
             let words = (0..<turnCount).map { i in

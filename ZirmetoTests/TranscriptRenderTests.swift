@@ -37,7 +37,7 @@ import ZirmetoNotebook
                               retainsPrevious: false,
                               subtitle: nil, matches: [], current: 0, model: model, cache: reading.cache,
                               actions: TranscriptActions(), suggestion: { _ in nil },
-                              openDetails: {}, draftFollow: $draftFollow, handoffAnchor: .constant(nil), followLiveTrigger: 0)
+                              openDetails: {}, draftFollow: $draftFollow, handoff: .constant(TranscriptHandoff()), followLiveTrigger: 0)
         }
     }
 

@@ -112,14 +112,15 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
 
     /// Whether the view should retain `retained` instead of switching to `replacement` yet.
     /// Retains while a replacement transcript is still empty during a live handoff, and while a growing
-    /// draft has not yet covered the reader's held `anchor` passage.
+    /// draft has not yet covered the reader's held `anchor` passage (or while the user is actively scrolling).
     public static func shouldRetainPrevious(
         retained: NoteTranscript,
         replacement: NoteTranscript,
         mode: NoteMode,
         anchor: TranscriptScrollAnchor?,
         isQueuedOrFinishing: Bool,
-        hasSealedTranscript: Bool
+        hasSealedTranscript: Bool,
+        userScrolling: Bool = false
     ) -> Bool {
         guard !retained.isEmpty else { return false }
         if replacement.isEmpty {
@@ -127,7 +128,7 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
                 || mode.showsDraft
                 || (mode.showsReading && hasSealedTranscript)
         }
-        if mode.showsDraft, let anchor, !anchor.isCovered(by: replacement) {
+        if mode.showsDraft, let anchor, userScrolling || !anchor.isCovered(by: replacement) {
             return true
         }
         return false
@@ -144,5 +145,80 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
             return covering
         }
         return transcript.turns.min(by: { abs($0.start - time) < abs($1.start - time) })?.id
+    }
+}
+
+/// Tracks a reader's held passage across transcript handoffs (Recording -> Transcribing -> Completed),
+/// separating transcript retention (keeping the previous transcript while a replacement draft has not yet
+/// covered the reader's current passage) from pending scroll restoration (re-centering once the
+/// replacement transcript mounts).
+public struct TranscriptHandoff: Equatable, Sendable {
+    /// The passage currently held in the retained transcript. While a growing replacement draft has not
+    /// yet covered this passage, the previous transcript stays on screen.
+    public private(set) var retentionAnchor: TranscriptScrollAnchor?
+
+    /// The passage to restore once the replacement transcript takes over. Cleared on explicit navigation
+    /// after takeover so a late restoration task never overrides the user's newer position.
+    public private(set) var pendingRestoration: TranscriptScrollAnchor?
+
+    public init(retentionAnchor: TranscriptScrollAnchor? = nil, pendingRestoration: TranscriptScrollAnchor? = nil) {
+        self.retentionAnchor = retentionAnchor
+        self.pendingRestoration = pendingRestoration
+    }
+
+    /// Begin a handoff from `anchor` (e.g. leaving Recording or Transcribing while scrolled away).
+    public mutating func begin(at anchor: TranscriptScrollAnchor) {
+        retentionAnchor = anchor
+        pendingRestoration = anchor
+    }
+
+    /// The reader navigated to `anchor` (by scrolling, revealing a bookmark, or navigating search).
+    /// - When `retainingPrevious` is true, the reader is moving within the retained transcript: keep
+    ///   retaining until the replacement covers the new passage, and aim restoration at the new passage.
+    /// - When `retainingPrevious` is false, the replacement is already active: clear any pending
+    ///   restoration so it cannot yank the viewport back against the user's newer choice.
+    public mutating func navigated(to anchor: TranscriptScrollAnchor?, retainingPrevious: Bool) {
+        if retainingPrevious {
+            if let anchor {
+                retentionAnchor = anchor
+                pendingRestoration = anchor
+            }
+        } else {
+            retentionAnchor = nil
+            pendingRestoration = nil
+        }
+    }
+
+    /// The user tapped "Follow live": release both retention and pending restoration so the live
+    /// replacement transcript takes over immediately and sticks to its end.
+    public mutating func followLive() {
+        retentionAnchor = nil
+        pendingRestoration = nil
+    }
+
+    /// Restoration completed (or could not resolve a target in the replacement transcript).
+    public mutating func finishRestoration() {
+        retentionAnchor = nil
+        pendingRestoration = nil
+    }
+
+    /// Whether the view should retain `retained` instead of switching to `replacement` yet.
+    public func shouldRetainPrevious(
+        retained: NoteTranscript,
+        replacement: NoteTranscript,
+        mode: NoteMode,
+        isQueuedOrFinishing: Bool,
+        hasSealedTranscript: Bool,
+        userScrolling: Bool = false
+    ) -> Bool {
+        TranscriptScrollAnchor.shouldRetainPrevious(
+            retained: retained,
+            replacement: replacement,
+            mode: mode,
+            anchor: retentionAnchor,
+            isQueuedOrFinishing: isQueuedOrFinishing,
+            hasSealedTranscript: hasSealedTranscript,
+            userScrolling: userScrolling
+        )
     }
 }

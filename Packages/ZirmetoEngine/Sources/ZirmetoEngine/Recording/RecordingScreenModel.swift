@@ -62,6 +62,8 @@ public final class RecordingScreenModel {
     /// Waiting for microphone access to start.
     public private(set) var pendingStart = false
     public private(set) var ended: Ended?
+    /// The note whose saved finish is awaiting the speech-model lookup before emitting `.openNote`.
+    public private(set) var pendingFinishNoteID: UUID?
     /// The capture as last shown, for the title and time while it is being saved.
     @ObservationIgnored private var shown: ActiveRecording?
     /// Layout observes lifecycle facts independently of the once-per-second duration.
@@ -152,6 +154,7 @@ public final class RecordingScreenModel {
 
     /// The screen is shown, however it was brought up: it may lead away again.
     public func appeared() {
+        pendingFinishNoteID = nil
         leaving = false
         generation += 1
     }
@@ -186,10 +189,12 @@ public final class RecordingScreenModel {
         dropPendingStart()
     }
 
-    /// The user navigated away from the active or finishing recording note (native Back or iPad sidebar);
-    /// suppress any deferred navigation (such as `.openNote` when sealing finishes) for this showing.
+    /// The user navigated away from the active, finishing, or finish-lookup recording note (native Back or iPad
+    /// sidebar); suppress any deferred navigation (such as `.openNote` when sealing or model lookup finishes) for
+    /// this showing.
     public func markDismissed() {
         dropPendingStart()
+        pendingFinishNoteID = nil
         leaving = true
         generation += 1
     }
@@ -203,6 +208,7 @@ public final class RecordingScreenModel {
 
     private func startCapture() {
         generation += 1
+        pendingFinishNoteID = nil
         pendingStart = false
         microphoneDenied = false
         ended = nil
@@ -286,17 +292,21 @@ public final class RecordingScreenModel {
         controller.dismissEnded()
         guard let noteID else { return close() }
         guard next == .askConsent else { return leave(.openNote(noteID, modelDownload: false)) }
+        guard !leaving else { return }
         let asked = generation
+        pendingFinishNoteID = noteID
         Task {
             let download = await ports.modelsMissing()
             // A new showing or recording since the finish owns the screen now.
             guard asked == generation, !controller.state.inProgress else { return }
+            pendingFinishNoteID = nil
             leave(.openNote(noteID, modelDownload: download))
         }
     }
 
     private func leave(_ effect: RecordingEffect) {
         dropPendingStart()
+        pendingFinishNoteID = nil
         guard !leaving else { return }
         leaving = true
         onEffect?(effect)

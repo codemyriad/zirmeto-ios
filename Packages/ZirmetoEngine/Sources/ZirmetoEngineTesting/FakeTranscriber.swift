@@ -20,6 +20,7 @@ public struct FakeTranscriber: Transcribing {
     }
 
     private let installRecorder: FakeModelInstallRecorder?
+    private let onAssetStatus: (@Sendable () async -> Void)?
     private let clock: any AppClock
     public let script: Script
     private static let resultInterval = Duration.milliseconds(1_200)
@@ -29,8 +30,10 @@ public struct FakeTranscriber: Transcribing {
     public let recognizer: SpeechRecognizer
 
     public init(_ script: Script, status: ModelPartStatus = .ready, recognizer: SpeechRecognizer = .appleSpeech,
-                clock: any AppClock = SystemClock(), installRecorder: FakeModelInstallRecorder? = nil) {
+                clock: any AppClock = SystemClock(), installRecorder: FakeModelInstallRecorder? = nil,
+                onAssetStatus: (@Sendable () async -> Void)? = nil) {
         self.installRecorder = installRecorder
+        self.onAssetStatus = onAssetStatus
         self.script = script; self.status = status; self.recognizer = recognizer; self.clock = clock
     }
 
@@ -101,7 +104,10 @@ public struct FakeTranscriber: Transcribing {
         return TranscriptionResult(segments: segments)
     }
 
-    public func assetStatus(locale: Locale) async -> ModelPartStatus { status }
+    public func assetStatus(locale: Locale) async -> ModelPartStatus {
+        await onAssetStatus?()
+        return status
+    }
 
     /// Reports the download as done at once; nothing is installed, so `assetStatus` stays as it was.
     public func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {

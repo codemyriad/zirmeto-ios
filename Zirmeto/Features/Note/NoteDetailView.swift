@@ -33,7 +33,7 @@ struct NoteDetailView: View {
     @State private var model: NoteScreenModel
     @State private var cache = TranscriptCache()
     @State private var retainedTranscript: NoteTranscript = .empty
-    @State private var handoffAnchor: TranscriptScrollAnchor?
+    @State private var handoff = TranscriptHandoff()
     @State private var draftFollow = DraftFollow()
     @State private var followLiveTrigger = 0
     @State private var headerTitleVisible = true
@@ -165,13 +165,13 @@ struct NoteDetailView: View {
         // Retain the last rendered transcript across Recording -> Queued/Transcribing (until the replacement draft
         // covers any held scroll passage) and Transcribing -> Completed (while prepareSealed runs off-main) so the
         // reader's passage never collapses or jumps away.
-        let retainsPrevious = TranscriptScrollAnchor.shouldRetainPrevious(
+        let retainsPrevious = handoff.shouldRetainPrevious(
             retained: retainedTranscript,
             replacement: primaryTranscript,
             mode: mode,
-            anchor: handoffAnchor,
             isQueuedOrFinishing: note.status == .queued || recording.finishingNoteID == noteID,
-            hasSealedTranscript: !note.transcript.isEmpty
+            hasSealedTranscript: !note.transcript.isEmpty,
+            userScrolling: draftFollow.userScrolling
         )
         let activeTranscript = retainsPrevious ? retainedTranscript : primaryTranscript
         let searchKey = TranscriptCache.SearchKey(activeTranscript, query: model.screen.search?.query ?? "")
@@ -188,7 +188,7 @@ struct NoteDetailView: View {
             retainsPrevious: retainsPrevious,
             subtitle: subtitle, matches: matches, current: current, model: model, cache: cache,
             actions: transcriptActions, suggestion: { suggestionCard($0, in: sealedTranscript) },
-            openDetails: openDetails, draftFollow: $draftFollow, handoffAnchor: $handoffAnchor,
+            openDetails: openDetails, draftFollow: $draftFollow, handoff: $handoff,
             followLiveTrigger: followLiveTrigger,
             headerTitleVisible: headerTitleVisible, titleVisibilityChanged: { headerTitleVisible = $0 }
         )
@@ -255,7 +255,7 @@ struct NoteDetailView: View {
                 }
                 if mode.isLive, draftFollow.showsFollowLive, !activeTranscript.isEmpty {
                     FollowLiveChip {
-                        handoffAnchor = nil
+                        handoff.followLive()
                         draftFollow.resume()
                         followLiveTrigger += 1
                     }

@@ -534,6 +534,101 @@ import ZirmetoEngineTesting
         XCTAssertNil(graph.recording.screen.inNoteBanner(for: noteID))
     }
 
+    /// Leaving a finished recording note via native Back (iPhone) or iPad sidebar selection while
+    /// `modelsMissing()` is awaiting (after the controller has already returned to `.idle`) invalidates
+    /// the pending finish so the eventual `.openNote` cannot override the user's newer navigation.
+    func testLeavingNoteDuringFinishModelLookupSuppressesDeferredOpenNoteInBothLayouts() async throws {
+        @MainActor final class LookupProbe {
+            weak var recording: RecordingStore?
+            let entered = AsyncStream.makeStream(of: Void.self)
+            let release = AsyncStream.makeStream(of: Void.self)
+            let finished = AsyncStream.makeStream(of: Void.self)
+
+            func waitIfPendingFinish() async {
+                guard let recording, recording.state == .idle, recording.screen.pendingFinishNoteID != nil else { return }
+                entered.continuation.yield(())
+                var iter = release.stream.makeAsyncIterator()
+                _ = await iter.next()
+                finished.continuation.yield(())
+            }
+        }
+
+        // 1. Compact layout: native Back during `modelsMissing()` lookup
+        do {
+            let probe = LookupProbe()
+            let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .notDownloaded,
+                                                              onAssetStatus: { await probe.waitIfPendingFinish() }))
+            defer { test.tearDown() }
+            let graph = test.graph
+            probe.recording = graph.recording
+            await graph.start()
+            graph.router.isSplit = false
+
+            await graph.recording.start()
+            await waitUntil { graph.recording.state.isActive }
+            let id = try XCTUnwrap(graph.recording.state.noteID)
+            await waitUntil { graph.router.path == [.note(id)] }
+
+            var enteredIter = probe.entered.stream.makeAsyncIterator()
+            var finishedIter = probe.finished.stream.makeAsyncIterator()
+            graph.recording.screen.finish()
+            _ = await enteredIter.next()
+
+            XCTAssertEqual(graph.recording.state, .idle, "controller is already idle while modelsMissing() awaits")
+            XCTAssertEqual(graph.recording.screen.pendingFinishNoteID, id)
+
+            // Simulate native Back / swipe-back during the lookup.
+            graph.router.path.removeLast()
+            XCTAssertTrue(graph.router.path.isEmpty)
+            XCTAssertNil(graph.recording.screen.pendingFinishNoteID)
+
+            probe.release.continuation.yield(())
+            _ = await finishedIter.next()
+            for _ in 0..<5 { await Task.yield() }
+            await graph.recording.controller.settle()
+            XCTAssertTrue(graph.router.path.isEmpty,
+                          "completing model lookup after native Back must not reopen the note or offer model download")
+        }
+
+        // 2. Split layout: iPad sidebar selecting another meeting during `modelsMissing()` lookup
+        do {
+            let probe = LookupProbe()
+            let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .notDownloaded,
+                                                              onAssetStatus: { await probe.waitIfPendingFinish() }))
+            defer { test.tearDown() }
+            let graph = test.graph
+            probe.recording = graph.recording
+            await graph.start()
+            graph.router.isSplit = true
+            let otherID = UUID()
+
+            await graph.recording.start()
+            await waitUntil { graph.recording.state.isActive }
+            let id = try XCTUnwrap(graph.recording.state.noteID)
+            await waitUntil { graph.router.path == [.note(id)] }
+
+            var enteredIter = probe.entered.stream.makeAsyncIterator()
+            var finishedIter = probe.finished.stream.makeAsyncIterator()
+            graph.recording.screen.finish()
+            _ = await enteredIter.next()
+
+            XCTAssertEqual(graph.recording.state, .idle, "controller is already idle while modelsMissing() awaits")
+            XCTAssertEqual(graph.recording.screen.pendingFinishNoteID, id)
+
+            // Simulate iPad sidebar selection of another meeting during the lookup.
+            graph.router.show(.note(otherID))
+            XCTAssertEqual(graph.router.path, [.note(otherID)])
+            XCTAssertNil(graph.recording.screen.pendingFinishNoteID)
+
+            probe.release.continuation.yield(())
+            _ = await finishedIter.next()
+            for _ in 0..<5 { await Task.yield() }
+            await graph.recording.controller.settle()
+            XCTAssertEqual(graph.router.path, [.note(otherID)],
+                           "completing model lookup after iPad sidebar selection must not override the selected note")
+        }
+    }
+
     private func waitUntil(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async {
         let clock = ContinuousClock()
         let deadline = clock.now + timeout

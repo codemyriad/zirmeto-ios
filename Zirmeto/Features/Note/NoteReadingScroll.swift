@@ -21,7 +21,7 @@ struct NoteReadingScroll: View {
     let suggestion: (NoteTurn) -> AnyView?
     let openDetails: () -> Void
     @Binding var draftFollow: DraftFollow
-    @Binding var handoffAnchor: TranscriptScrollAnchor?
+    @Binding var handoff: TranscriptHandoff
     let followLiveTrigger: Int
     var headerTitleVisible = true
     var titleVisibilityChanged: ((Bool) -> Void)? = nil
@@ -59,7 +59,7 @@ struct NoteReadingScroll: View {
     }
 
     private var handoffRestoreKey: String? {
-        guard let anchor = handoffAnchor,
+        guard let anchor = handoff.pendingRestoration,
               currentTranscriptSource == .draft || currentTranscriptSource == .reading,
               currentTranscriptSource != lastTranscriptSource,
               !retainsPrevious,
@@ -70,12 +70,16 @@ struct NoteReadingScroll: View {
         return "\(currentTranscriptSource)-\(anchor.turnID)"
     }
 
-    private func invalidatePendingHandoff() {
-        guard handoffAnchor != nil else { return }
-        handoffAnchor = nil
-        if currentTranscriptSource != .none {
+    private func updateHandoffForNavigation(to anchor: TranscriptScrollAnchor?) {
+        let hadPending = handoff.pendingRestoration != nil
+        handoff.navigated(to: anchor, retainingPrevious: retainsPrevious)
+        if hadPending, handoff.pendingRestoration == nil, currentTranscriptSource != .none {
             lastTranscriptSource = currentTranscriptSource
         }
+    }
+
+    private func anchor(for turnID: String) -> TranscriptScrollAnchor? {
+        activeTranscript.turn(turnID).map { TranscriptScrollAnchor(turnID: $0.id, time: $0.start) }
     }
 
     /// About one line of the transcript's body text.
@@ -141,7 +145,9 @@ struct NoteReadingScroll: View {
                                              isExpanded: $model.showBookmarks, model: model,
                                              canSeek: mode.hasPlayer,
                                              revealTurn: { turnID in
-                                                 invalidatePendingHandoff()
+                                                 let targetAnchor = anchor(for: turnID)
+                                                 if let targetAnchor { geometry.visibleAnchor = targetAnchor }
+                                                 updateHandoffForNavigation(to: targetAnchor)
                                                  if mode.isLive || mode.showsDraft { draftFollow.pause() }
                                                  withAnimation(reduceMotion ? nil : .default) {
                                                      proxy.scrollTo(turnID, anchor: .center)
@@ -209,13 +215,16 @@ struct NoteReadingScroll: View {
                     geometry.offset = metrics.offset; geometry.top = metrics.top
                     geometry.height = metrics.height; geometry.maxOffset = metrics.maxOffset
                     contentScrolled = metrics.offset + metrics.top > 0.5
-                    if handoffAnchor == nil, !activeTranscript.isEmpty, !mode.showsReading {
+                    if (handoff.pendingRestoration == nil || retainsPrevious), !activeTranscript.isEmpty, !mode.showsReading {
                         let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
-                        if let anchor = TranscriptScrollAnchor.visibleAnchor(
+                        if let visible = TranscriptScrollAnchor.visibleAnchor(
                             in: activeTranscript, frames: rawFrames,
                             topInset: Double(metrics.top), viewportHeight: Double(metrics.height)
                         ) {
-                            geometry.visibleAnchor = anchor
+                            geometry.visibleAnchor = visible
+                            if retainsPrevious, draftFollow.userScrolling {
+                                handoff.navigated(to: visible, retainingPrevious: true)
+                            }
                         }
                     }
                     if !pinned, let visible = geometry.titleVisibility.scrolled(offset: Double(metrics.offset), topInset: Double(metrics.top)) {
@@ -230,7 +239,7 @@ struct NoteReadingScroll: View {
                     }
                 }
                 .onScrollPhaseChange { old, new, context in
-                    if new == .interacting { invalidatePendingHandoff() }
+                    if new == .interacting { updateHandoffForNavigation(to: nil) }
                     if mode.hasPlayer {
                         model.scrolled(PlaybackFollow.Scrolling(new), playing: playback.owns(note.id) && playback.controls.isPlaying)
                     }
@@ -238,10 +247,22 @@ struct NoteReadingScroll: View {
                         if new == .interacting { draftFollow.scrollBegan() }
                         if new == .idle, old == .interacting || old == .decelerating {
                             let geo = context.geometry
+                            let visibleHeight = geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom
                             draftFollow.scrollEnded(atEnd: DraftFollow.isAtEnd(
                                 offset: geo.contentOffset.y + geo.contentInsets.top,
-                                visibleHeight: geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom,
+                                visibleHeight: visibleHeight,
                                 contentHeight: geo.contentSize.height))
+                            if retainsPrevious, !activeTranscript.isEmpty {
+                                let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
+                                let settled = TranscriptScrollAnchor.visibleAnchor(
+                                    in: activeTranscript, frames: rawFrames,
+                                    topInset: Double(geo.contentInsets.top), viewportHeight: Double(visibleHeight)
+                                ) ?? geometry.visibleAnchor
+                                if let settled {
+                                    geometry.visibleAnchor = settled
+                                    updateHandoffForNavigation(to: settled)
+                                }
+                            }
                         }
                     }
                     if uiTesting {
@@ -254,31 +275,36 @@ struct NoteReadingScroll: View {
                     }
                 }
                 .onChange(of: followLiveTrigger) { _, _ in
-                    invalidatePendingHandoff()
+                    handoff.followLive()
+                    if currentTranscriptSource != .none {
+                        lastTranscriptSource = currentTranscriptSource
+                    }
                     scrollToLiveEnd(proxy)
                 }
                 .onChange(of: pinned) { _, isPinned in
                     if isPinned { titleVisibilityChanged?(true) }
                 }
                 .onChange(of: mode) { old, _ in
-                    if (old == .recording || old.showsDraft), !draftFollow.sticks, handoffAnchor == nil {
+                    if (old == .recording || old.showsDraft), !draftFollow.sticks, handoff.retentionAnchor == nil {
                         let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
                         let liveAnchor = TranscriptScrollAnchor.visibleAnchor(
                             in: activeTranscript, frames: rawFrames,
                             topInset: Double(geometry.top), viewportHeight: Double(geometry.height)
                         )
-                        handoffAnchor = liveAnchor ?? geometry.visibleAnchor
+                        if let anchor = liveAnchor ?? geometry.visibleAnchor {
+                            handoff.begin(at: anchor)
+                        }
                     }
                 }
                 .onChange(of: currentTranscriptSource, initial: true) { _, next in
-                    if next != .none, handoffAnchor == nil {
+                    if next != .none, handoff.pendingRestoration == nil {
                         lastTranscriptSource = next
                     }
                 }
                 .task(id: handoffRestoreKey) {
-                    guard handoffRestoreKey != nil, let anchor = handoffAnchor else { return }
+                    guard handoffRestoreKey != nil, let anchor = handoff.pendingRestoration else { return }
                     guard let target = anchor.targetTurnID(in: activeTranscript) else {
-                        handoffAnchor = nil
+                        handoff.finishRestoration()
                         lastTranscriptSource = currentTranscriptSource
                         return
                     }
@@ -309,14 +335,16 @@ struct NoteReadingScroll: View {
                         turnID: target,
                         time: activeTranscript.turnStart(target) ?? anchor.time
                     )
-                    handoffAnchor = nil
+                    handoff.finishRestoration()
                     lastTranscriptSource = currentTranscriptSource
                 }
                 // Also on the first value: a search the Library opened scrolls to its first match.
                 .task(id: currentMatch) {
                     guard let currentMatch else { return }
-                    invalidatePendingHandoff()
-                    if mode.isLive { draftFollow.pause() }
+                    let targetAnchor = anchor(for: currentMatch.turnID)
+                    if let targetAnchor { geometry.visibleAnchor = targetAnchor }
+                    updateHandoffForNavigation(to: targetAnchor)
+                    if mode.isLive || mode.showsDraft { draftFollow.pause() }
                     await Task.yield()
                     reveal(currentMatch, proxy: proxy)
                 }
