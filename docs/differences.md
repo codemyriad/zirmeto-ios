@@ -311,9 +311,11 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
   clips, with the draft's merges applied, and the prints are matched with the saved voices. When the diarizer fails,
   the later windows get one voice, as on Android. `NativeBudget` (Android's) lets one job's native models load at a
   time, so a job whose predecessor still holds them shows "Finishing the previous note…". The differences:
-  - **After the words.** An Apple Speech transcription (on the fallback devices) and a speakers-only job stream the
-    whole file through the same `WindowSpeakers` after the words (`SpeakerAnalyzer.analyze`). That draft has one
-    voice, so it has no draft naming.
+  - **After the words.** Cohere, Apple Speech and a speakers-only job run `SpeakerAnalyzer.analyze` on the
+    whole file. This lets a later utterance confirm who gave a short reply earlier in the recording. Sortformer
+    returns turns longer than 0.15 s. For each speaker we require at least one turn longer than 0.3 s before
+    overlap trimming, with some of it left afterwards. Only the longer turns supply audio for saved voice
+    matching. Parakeet still uses 0.3 s for live windows and checkpoints.
   - **Memory.** Before the diarizer loads, `os_proc_available_memory()` must leave 400 MiB, and 200 MiB before the
     prints (`SpeakerMemory`, provisional until the device gate). Below that the speakers fail (one voice) rather than
     the job. Android catches an `OutOfMemoryError` instead.
@@ -538,10 +540,11 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
   - `x-inferenceMs`, `x-resumedFromMs`, and `x-segmentation`, which describes what iOS runs: the whole file streamed
     to the analyzer in 1 s blocks, the analyzer finding its own segments, and a resume 1 s before the checkpoint.
   - `x-speakerDiarization` is Android's Sortformer record: `backend` "sherpa-onnx 1.13.7 with Sortformer
-    diarization, CPU, 2 threads", `model` "nvidia/Nemotron-3-Diarization INT8", `modelRevision`, `modelSha256` (the
+    diarization, CPU, 2 threads" (4 threads for eligible full-file jobs), `model` "nvidia/Nemotron-3-Diarization INT8", `modelRevision`, `modelSha256` (the
     model file's), Sortformer's `threshold`, `minDurationOn` and `minDurationOff`, `elapsedMs` (the analysis without
     the model install), `turnCount`, `speakerCount`, `assignment` (Android's string) and `sourceSeparation: false`,
-    with Android's `x-incrementalDiarization` beside it when the speakers were streamed. A record written by a build
+    with Android's `x-incrementalDiarization` beside it when the speakers were streamed. For full-file jobs this describes
+    the 0.3 s speaker confirmation rule alongside `minDurationOn` of 0.15 s. A record written by a build
     that used FluidAudio keeps its words' members, but its speaker record no longer reads, so an export of that note
     leaves `x-speakerDiarization` and `x-speakerIdentification` out.
   - `x-speakerIdentification`, counts only, as Android's `JobProvenance.identification`: `model`, `sha256` and `dim`

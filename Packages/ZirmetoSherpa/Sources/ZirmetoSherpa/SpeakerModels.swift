@@ -18,7 +18,11 @@ public struct SortformerConfig: Sendable, Equatable {
     public var clusters: Int32 = -1
     public var clusteringThreshold: Float = 0.5
 
-    public init(model: URL, threads: Int32 = 2) { self.model = model; self.threads = threads }
+    public init(model: URL, threads: Int32 = 2, turnPolicy: Diarization.TurnPolicy = .standard) {
+        self.model = model
+        self.threads = threads
+        minDurationOn = turnPolicy.minDurationOn
+    }
 }
 
 /// The settings of Android's CAM++ extractor (`VoiceprintExtractor`): the model, CPU with 2 threads.
@@ -38,7 +42,7 @@ extension SherpaRuntime {
     /// runtime.
     public static let speakers = SpeakerRuntime(
         linked: isLinked,
-        makeDiarizer: { try SortformerStream(model: $0, restored: $1, threads: $2) },
+        makeDiarizer: { try SortformerStream(model: $0, restored: $1, threads: $2, turnPolicy: $3) },
         prints: { try VoiceprintExtractor.compute(model: $0, audio: $1, windows: $2, active: $3) })
 }
 
@@ -57,7 +61,7 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
     public static let maxChunkMs: Int64 = 28_000
 
     public private(set) var elapsedMs: Int64 = 0
-    private var history: TurnHistory
+    private var history: SortformerTurns
     #if canImport(SherpaOnnxC)
     private let diarizer: OpaquePointer
     #endif
@@ -67,12 +71,14 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
 
     /// A new diarizer, or one that resumes `restored`. Throws `SherpaError.restoreFailed` for a cache the model does
     /// not take or that is over the cap.
-    public init(model: URL, restored: SortformerState? = nil, threads: Int32 = 2) throws {
+    public init(model: URL, restored: SortformerState? = nil, threads: Int32 = 2,
+                turnPolicy: Diarization.TurnPolicy = .standard) throws {
         guard threads > 0 else { throw SherpaError.invalidAudio }
+        guard restored == nil || turnPolicy == .standard else { throw SherpaError.restoreFailed }
         try SherpaRuntime.prepare()
         #if canImport(SherpaOnnxC)
-        diarizer = try Self.create(SortformerConfig(model: model, threads: threads))
-        history = TurnHistory(restored?.turns ?? [])
+        diarizer = try Self.create(SortformerConfig(model: model, threads: threads, turnPolicy: turnPolicy))
+        history = SortformerTurns(restored: restored?.turns ?? [], policy: turnPolicy)
         if let restored {
             // self is whole here, so a throw runs deinit, which releases the diarizer.
             guard restore(restored.cache) else { throw SherpaError.restoreFailed }
@@ -84,7 +90,7 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
     }
 
     /// Diarizes one chunk of 16 kHz samples that starts at `startMs` of the recording. Returns the chunk's own turns
-    /// (on its clock) and adds them to `turns`.
+    /// (on its clock) for voice matching. Only the completed file can add brief replies to `turns`.
     @discardableResult
     public func process(_ audio: PcmAudio, startMs: Int64) throws -> [DiarizerTurn] {
         guard audio.sampleRate == 16_000, audio.durationMs <= Self.maxChunkMs else { throw SherpaError.invalidAudio }
@@ -97,11 +103,9 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
         #else
         let segments: [DiarizerSegment] = []
         #endif
-        let found = Diarization.chunkTurns(segments, durationMs: audio.durationMs)
         elapsedMs += Int64((DispatchTime.now().uptimeNanoseconds - began) / 1_000_000)
         try Task.checkCancellation()
-        history.add(found, startMs: startMs)
-        return found
+        return history.add(segments, durationMs: audio.durationMs, startMs: startMs)
     }
 
     /// The native speaker cache; empty before the first chunk.

@@ -9,7 +9,7 @@ import Synchronization
 ///
 /// - **During a Parakeet decode** the job asks for `streamingEngines()` and tells each window's speakers apart on the
 ///   transcriber's inference thread (`WindowSpeakers`).
-/// - **After the words** (a speakers-only job, an Apple Speech transcription) `analyze` reads the whole file as 16 kHz
+/// - **After the words** (Cohere, Apple Speech or a speakers-only job) `analyze` reads the whole file as 16 kHz
 ///   mono floats in the job's 28 s windows with 2 s overlap, gives each window to the same `WindowSpeakers` with the
 ///   transcript's words that fall in it, and makes a CAM++ print per speaker from the voice clips (kept in memory: at
 ///   most 45 s per speaker). It runs on the speech inference thread, one native body at a time.
@@ -84,7 +84,8 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     public func streamingEngines() async -> (any SpeakerEngines)? {
         guard runtime.linked, models.diarizerReady else { return nil }
         guard let checked = try? await checkModels(), checked.diarizer == .passed else { return nil }
-        return Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint, thread: thread, diarizerThreads: 2)
+        return Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint,
+                       thread: thread, diarizerThreads: 2, turnPolicy: .standard)
     }
 
     /// The per-session check of the speaker models: the diarizer's result, and CAM++'s (`.failed` when it is not
@@ -151,15 +152,13 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         case .unreadable: throw JobFailure.model
         }
         let engines = Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint,
-                              thread: thread, diarizerThreads: await fileThreads())
+                              thread: thread, diarizerThreads: await fileThreads(), turnPolicy: .shortReplies)
         let printsReady = models.printsReady && checked.voiceprint == .passed, memory = availableMemory
         let cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await thread.run {
-                var analysis = try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady,
-                                                  memory: memory, cancel: cancel, progress: progress)
-                analysis.diarizerThreads = engines.diarizerThreads
-                return analysis
+                try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady,
+                                   memory: memory, cancel: cancel, progress: progress)
             }
         } onCancel: {
             cancel.set()
@@ -175,7 +174,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     /// 2 s carried into the next), each with the words that overlap it on its own clock. Its speaker ids begin with
     /// `prefix`, fresh for every analysis (`WindowSpeakers.freshPrefix()`), so a new analysis never reuses an earlier
     /// run's ids and none of their names or saved voices land on its speakers (D56, D59 as amended).
-    static func wholeFile(_ url: URL, words: [Word], engines: any SpeakerEngines, printsReady: Bool,
+    static func wholeFile(_ url: URL, words: [Word], engines: Engines, printsReady: Bool,
                           prefix: String = WindowSpeakers.freshPrefix(),
                           memory: @escaping @Sendable () -> Int64?, cancel: CancelFlag,
                           progress: (SpeakerAnalysisEvent) -> Void) throws -> SpeakerAnalysis {
@@ -240,7 +239,8 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
             }
         }
         return SpeakerAnalysis(turns: speakers.turns.map { $0.speakerTurn(prefix: speakers.prefix) }, prints: prints, transcript: nil,
-                               elapsedMs: speakers.elapsedMs, streaming: true, printsReady: printsReady)
+                               elapsedMs: speakers.elapsedMs, streaming: true, printsReady: printsReady,
+                               diarizerThreads: engines.diarizerThreads, turnPolicy: engines.turnPolicy)
     }
 
     // MARK: - Engines
@@ -252,9 +252,10 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let voiceprint: URL
         let thread: InferenceThread
         let diarizerThreads: Int32
+        let turnPolicy: Diarization.TurnPolicy
 
         func openDiarizer(restored: DiarizerState?) throws -> any StreamingDiarizer {
-            try runtime.makeDiarizer(diarizer, restored, diarizerThreads)
+            try runtime.makeDiarizer(diarizer, restored, diarizerThreads, turnPolicy)
         }
 
         func prints(_ audio: any PcmSource, windows: [String: [PrintWindow]],

@@ -103,6 +103,27 @@ import ZirmetoNotebook
         #expect(identification["dim"] == .int(512))
     }
 
+    @Test func briefRepliesDescribeBothDurationRulesWithoutChangingTheExportKeys() throws {
+        var run = Self.run()
+        let standard = run.record()
+        run.speakerDiarization = .sortformer(revision: Self.diarizationRevision, sha256: Self.diarizationSha,
+                                             elapsedMs: 1, turnCount: 3, speakerCount: 1, streaming: true,
+                                             threads: 4, turnPolicy: .shortReplies)
+        let saved = try JSONEncoder().encode(run)
+        let restored = try JSONDecoder().decode(TranscriptProvenance.self, from: saved)
+        #expect(restored == run)
+        let record = restored.record()
+        #expect(Self.kinds(record) == Self.kinds(standard))
+        let speaker = try #require(record["x-speakerDiarization"]?.object)
+        let original = try #require(standard["x-speakerDiarization"]?.object)
+        #expect(Self.kinds(speaker) == Self.kinds(original))
+        #expect(speaker["minDurationOn"] == .number("0.15"))
+        #expect(speaker["minDurationOff"] == .number("0.5"))
+        #expect(record["x-incrementalDiarization"] ==
+            .string("28 s windows with 2 s overlap, persistent Sortformer speaker cache, " +
+                    "each speaker needs a turn longer than 0.3 s that survives overlap trimming"))
+    }
+
     /// A whole-file analysis that did not stream has no `x-incrementalDiarization`, as Android's re-attribution.
     @Test func onlyAStreamedAnalysisNamesItsWindows() {
         var run = Self.run()
