@@ -120,7 +120,7 @@ import ZirmetoNotebook
         #expect(speaker["minDurationOn"] == .number("0.15"))
         #expect(speaker["minDurationOff"] == .number("0.5"))
         #expect(record["x-incrementalDiarization"] ==
-            .string("28 s windows with 2 s overlap, persistent Sortformer speaker cache, " +
+            .string("27.19 s windows with 2 s overlap, persistent Sortformer speaker cache, " +
                     "each speaker needs a turn longer than 0.3 s that survives overlap trimming"))
     }
 

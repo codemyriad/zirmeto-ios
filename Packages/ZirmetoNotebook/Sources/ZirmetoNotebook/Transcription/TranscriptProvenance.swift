@@ -29,6 +29,8 @@ public struct TranscriptProvenance: Codable, Hashable, Sendable {
         public static let sortformerModel = "nvidia/Nemotron-3-Diarization INT8"
         /// Android's `x-incrementalDiarization`: how the streaming diarizer reads the recording.
         public static let incrementalWindows = "28 s windows with 2 s overlap, persistent Sortformer speaker cache"
+        /// The same for a completed file (`SpeakerBudget.fileWindowSamples`).
+        public static let fileWindows = "27.19 s windows with 2 s overlap, persistent Sortformer speaker cache"
 
         public var backend: String
         public var model: String
@@ -71,7 +73,7 @@ public struct TranscriptProvenance: Codable, Hashable, Sendable {
                                       turnPolicy: Diarization.TurnPolicy = .standard) -> SpeakerDiarization {
             var windows = incrementalWindows
             if turnPolicy == .shortReplies {
-                windows += ", each speaker needs a turn longer than \(Diarization.minDurationOn) s that survives overlap trimming"
+                windows = fileWindows + ", each speaker needs a turn longer than \(Diarization.minDurationOn) s that survives overlap trimming"
             }
             return SpeakerDiarization(backend: backendDescription(threads: threads), modelRevision: revision,
                                       modelSha256: sha256, minDurationOn: decimal(turnPolicy.minDurationOn),

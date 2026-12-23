@@ -13,6 +13,10 @@ public enum SpeakerBudget {
     /// (scripts/streaming-diarization.patch for the JNI, scripts/streaming-diarization-c-api.patch for the C API that
     /// iOS calls); SpeakerBudgetTests fails when they differ from this constant.
     public static let diarizerStateFloats = 200_000
+    /// The window of a whole-file analysis: 27.19 s, the most that fits in one model call. The model takes 340 frames
+    /// of 80 ms, and the native code adds a frame to the whole ones. A longer window costs a second call for the few
+    /// frames left over. That call reads all the saved speaker context again and can mix speakers up.
+    public static let fileWindowSamples = 340 * 1280 - 160
 }
 
 /// One stretch of a Sortformer result: `speaker` is the model's slot (0..7), times in milliseconds. Android's

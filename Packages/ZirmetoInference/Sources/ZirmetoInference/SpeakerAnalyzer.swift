@@ -170,8 +170,9 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(ZirmetoNotebook.Limits.asrRate),
                                       channels: 1, interleaved: false)!
 
-    /// The whole-file analysis, on the inference thread: windows as `IncrementalTranscript` cuts them (28 s, the last
-    /// 2 s carried into the next), each with the words that overlap it on its own clock. Its speaker ids begin with
+    /// The whole-file analysis, on the inference thread: windows of `SpeakerBudget.fileWindowSamples`
+    /// (27.19 s, the last 2 s carried into the next), each with the words that overlap it on its own clock. Its speaker
+    /// ids begin with
     /// `prefix`, fresh for every analysis (`WindowSpeakers.freshPrefix()`), so a new analysis never reuses an earlier
     /// run's ids and none of their names or saved voices land on its speakers (D56, D59 as amended).
     static func wholeFile(_ url: URL, words: [Word], engines: Engines, printsReady: Bool,
@@ -185,7 +186,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let clips: MemoryClips? = printsReady ? MemoryClips() : nil
         let speakers = try WindowSpeakers(engines: engines, clips: clips, prefix: prefix, availableMemory: memory)
         defer { speakers.close() }
-        let windowSamples = IncrementalTranscript.windowSamples, overlap = IncrementalTranscript.overlapSamples
+        let windowSamples = SpeakerBudget.fileWindowSamples, overlap = IncrementalTranscript.overlapSamples
         let rate = Int64(format.sampleRate)
         let plain = words.map { Word("", $0.startMs, $0.endMs, $0.text) }
         var window: [Float] = []

@@ -9,7 +9,7 @@ import ZirmetoNotebook
 @testable import ZirmetoInference
 
 /// `SpeakerAnalyzer` over a fake native runtime: the whole-file analysis of a speakers-only job or an Apple Speech
-/// transcription (streaming Sortformer in the job's 28 s windows, then CAM++ from the clips), the engines a Parakeet
+/// transcription (streaming Sortformer in 27.19 s windows, then CAM++ from the clips), the engines a Parakeet
 /// run streams with, and the models' status. The model files are sparse files of the pinned sizes in their revision
 /// directories; the per-session check passes unless a test says otherwise.
 @Suite(.serialized) struct SpeakerAnalyzerTests {
@@ -149,18 +149,23 @@ import ZirmetoNotebook
         #expect(policies.withLock { $0 } == [.standard, .shortReplies, .shortReplies])
     }
 
-    @Test func theWholeFileIsReadInTheJobsWindowsAndEachSpeakerGetsAPrint() async throws {
+    @Test func theWholeFileIsReadInWindowsOfOneModelCallAndEachSpeakerGetsAPrint() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try install(ModelCatalog.diarization)
         try install(ModelCatalog.voiceprint)
-        let engines = FakeSpeakerEngines(turns: Self.twoSpeakers)
+        let windows = Mutex<[[Int64]]>([])
+        let engines = FakeSpeakerEngines { startMs, durationMs in
+            windows.withLock { $0.append([startMs, durationMs]) }
+            return Self.twoSpeakers(startMs, durationMs)
+        }
         let speakers = analyzer(engines)
         #expect(await speakers.modelStatus() == .ready)
         let fractions = Mutex<[Double]>([])
         let analysis = try await speakers.analyze(url: try audio(seconds: 70), words: words, allowDownload: false) { event in
             if case .analyzing(let fraction) = event { fractions.withLock { $0.append(fraction) } }
         }
-        // Windows at 0, 26 and 52 s; the turns on the recording clock, with ids of the analysis's own.
+        #expect(windows.withLock { $0 } == [[0, 27_190], [25_190, 27_190], [50_380, 19_620]])
+        // The turns on the recording clock, with ids of the analysis's own.
         #expect(engines.opened == [nil])
         let prefix = try #require(Self.runPrefix(analysis))
         #expect(analysis.turns.map(\.speakerID).uniqued() == [prefix + "1", prefix + "2"])
@@ -344,7 +349,7 @@ import ZirmetoNotebook
         #expect(await speakers.printsReady())
     }
 
-    @Test(arguments: [Int64(0), 26_000, 52_000])
+    @Test(arguments: [Int64(0), 25_190, 50_380])
     func aFailedWindowCannotLabelTheRestOfTheRecording(failAt: Int64) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try install(ModelCatalog.diarization)
@@ -357,7 +362,7 @@ import ZirmetoNotebook
                 if case .analyzing(let fraction) = event { fractions.withLock { $0.append(fraction) } }
             }
         }
-        #expect(fractions.withLock { $0.count } == Int(failAt / 26_000))
+        #expect(fractions.withLock { $0.count } == Int(failAt / 25_190))
         #expect(engines.printRequests.isEmpty, "A partial analysis must never match saved voices")
     }
 
@@ -365,14 +370,14 @@ import ZirmetoNotebook
         defer { try? FileManager.default.removeItem(at: folder) }
         try install(ModelCatalog.diarization)
         let engines = FakeSpeakerEngines { start, duration in
-            start == 26_000 ? [] : Self.twoSpeakers(start, duration)
+            start == 25_190 ? [] : Self.twoSpeakers(start, duration)
         }
         let result = try await analyzer(engines).analyze(
             url: try audio(seconds: 70), words: words, allowDownload: false
         ) { _ in }
         #expect(result.turns.first?.start == 0)
         #expect(result.turns.last?.end == 70)
-        #expect(result.turns.allSatisfy { $0.end <= 27 || $0.start >= 53 })
+        #expect(result.turns.allSatisfy { $0.end <= 26.19 || $0.start >= 51.38 })
     }
 
     @Test func aBuildWithoutTheRuntimeHasNoSpeakerModels() async throws {
