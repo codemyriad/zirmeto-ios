@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +77,30 @@ def source_stamp() -> str:
     return hashed.hexdigest()[:12]
 
 
+def open_archive(url: str):
+    """Retry a transient gateway failure only while opening the pinned source."""
+    deadline = time.monotonic() + 180
+    delays = iter((3, 12))
+    while True:
+        try:
+            return urllib.request.urlopen(url, timeout=max(1, deadline - time.monotonic()))
+        except urllib.error.HTTPError as error:
+            delay = next(delays, None)
+            if error.code not in (502, 503, 504) or delay is None:
+                raise
+            # Respect a short Retry-After. Leave a date or longer wait for a later build.
+            requested = (error.headers or {}).get("Retry-After")
+            if requested is not None:
+                if not re.fullmatch(r"[0-9]{1,2}", requested.strip()):
+                    raise
+                delay = max(delay, int(requested))
+            if delay > 30 or time.monotonic() + delay + 1 >= deadline:
+                raise
+            error.close()
+            print(f"Cohere source HTTP {error.code}, retrying in {delay}s", flush=True)
+            time.sleep(delay)
+
+
 def fetch_source(cache: Path, offline: bool = False) -> Path:
     patches = verified_patches()
     pin = PINS["archive"]
@@ -87,7 +113,7 @@ def fetch_source(cache: Path, offline: bool = False) -> Path:
         archive.parent.mkdir(parents=True, exist_ok=True)
         temporary = archive.with_suffix(archive.suffix + ".part")
         try:
-            with urllib.request.urlopen(pin["url"], timeout=180) as source, temporary.open("wb") as target:
+            with open_archive(pin["url"]) as source, temporary.open("wb") as target:
                 copied = 0
                 for block in iter(lambda: source.read(1024 * 1024), b""):
                     copied += len(block)
