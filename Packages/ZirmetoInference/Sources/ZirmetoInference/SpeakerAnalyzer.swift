@@ -202,6 +202,11 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
                 Word("", max($0.startMs, startMs) - startMs, min($0.endMs, endMs) - startMs, $0.text)
             }
             _ = try speakers.window(audio, startMs: startMs, words: Transcript(inside))
+            try cancel.check()
+            // WindowSpeakers keeps a live transcript going after a failure. Here the
+            // words are already safe. A partial set of turns would attribute the
+            // entire unread tail to the last speaker we happened to hear.
+            guard !speakers.failed else { throw JobFailure.speakers }
             decodedEnd = start + Int64(window.count)
             progress(.analyzing(min(1, Double(decodedEnd) / Double(totalSamples))))
         }
@@ -224,7 +229,6 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         // An exact window end leaves just its overlap, which was analysed already.
         if start + Int64(window.count) > decodedEnd, !window.isEmpty { try process() }
         try cancel.check()
-        guard !(speakers.failed && speakers.turns.isEmpty) else { throw JobFailure.speakers }
         var prints: [SpeakerPrint] = []
         if let clips, !speakers.clipWindows.isEmpty, SpeakerMemory.allows(availableBytes: memory(), SpeakerMemory.beforePrintsBytes) {
             // Best effort: without prints the speakers are still told apart, and nobody is named from a saved voice.

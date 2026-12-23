@@ -293,14 +293,35 @@ import ZirmetoNotebook
         #expect(await speakers.printsReady())
     }
 
-    @Test func aDiarizerThatFailsAtTheFirstWindowFailsTheAnalysis() async throws {
+    @Test(arguments: [Int64(0), 26_000, 52_000])
+    func aFailedWindowCannotLabelTheRestOfTheRecording(failAt: Int64) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try install(ModelCatalog.diarization)
         try install(ModelCatalog.voiceprint)
-        let speakers = analyzer(FakeSpeakerEngines(failAt: 0, turns: Self.twoSpeakers))
+        let engines = FakeSpeakerEngines(failAt: failAt, turns: Self.twoSpeakers)
+        let speakers = analyzer(engines)
+        let fractions = Mutex<[Double]>([])
         await #expect(throws: JobFailure.speakers) {
-            try await speakers.analyze(url: try audio(seconds: 30), words: words, allowDownload: false) { _ in }
+            try await speakers.analyze(url: try audio(seconds: 70), words: words, allowDownload: false) { event in
+                if case .analyzing(let fraction) = event { fractions.withLock { $0.append(fraction) } }
+            }
         }
+        #expect(fractions.withLock { $0.count } == Int(failAt / 26_000))
+        #expect(engines.printRequests.isEmpty, "A partial analysis must never match saved voices")
+    }
+
+    @Test func aQuietWindowIsStillASuccessfulAnalysis() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try install(ModelCatalog.diarization)
+        let engines = FakeSpeakerEngines { start, duration in
+            start == 26_000 ? [] : Self.twoSpeakers(start, duration)
+        }
+        let result = try await analyzer(engines).analyze(
+            url: try audio(seconds: 70), words: words, allowDownload: false
+        ) { _ in }
+        #expect(result.turns.first?.start == 0)
+        #expect(result.turns.last?.end == 70)
+        #expect(result.turns.allSatisfy { $0.end <= 27 || $0.start >= 53 })
     }
 
     @Test func aBuildWithoutTheRuntimeHasNoSpeakerModels() async throws {
