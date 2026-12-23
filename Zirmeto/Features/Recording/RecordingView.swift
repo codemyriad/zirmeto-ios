@@ -48,14 +48,15 @@ struct RecordingSetupView: View {
 /// `Color.paper` so Recording matches Transcribing and Completed without a dark-to-light flash.
 struct RecordingStatusStrip: View {
     let screen: RecordingScreenModel
+    var compact = false
     @Environment(\.dynamicTypeSize) private var dynamicType
 
     private var isPaused: Bool { screen.phase == .paused }
     private var showsStatus: Bool { screen.phase == .recording || screen.phase == .paused }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if dynamicType.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: compact ? 0 : 10) {
+            if !compact, dynamicType.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     if showsStatus { RecordingStatus(isPaused: isPaused) }
                     RecordingTimer(screen: screen)
@@ -67,9 +68,12 @@ struct RecordingStatusStrip: View {
                     RecordingTimer(screen: screen)
                 }
             }
-            LiveRecordingWaveform(screen: screen, compact: true)
-            RecordingCaption(screen: screen)
+            if !compact {
+                LiveRecordingWaveform(screen: screen, compact: true)
+                RecordingCaption(screen: screen)
+            }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityShowsLargeContentViewer()
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recordingStatusStrip")
@@ -78,54 +82,39 @@ struct RecordingStatusStrip: View {
 
 /// Pinned bottom dock for active Recording (same bottom dock slot as `PlaybackBar`):
 /// Mark a moment with live count above All meetings / Stop (centred) / Pause or Resume (L-49).
+/// When `compact` is true (e.g. while in-meeting Search is focused with the keyboard visible), keeps
+/// Mark a moment, Stop, and Pause/Resume pinned in a single compact row.
 struct RecordingBottomDock: View {
     let screen: RecordingScreenModel
     let capturing: Bool
     let bookmarkCount: Int
+    var compact = false
     let markMoment: () -> Void
     @State private var bookmarkFeedback = 0
 
     var body: some View {
-        VStack(spacing: 12) {
-            Button {
-                let markedAt = screen.elapsed
-                markMoment()
-                bookmarkFeedback += 1
-                AccessibilityNotification.Announcement(MeetingPhase1Copy.markedMomentAtA11y(TimeText.clock(markedAt))).post()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "bookmark")
-                    Text(MeetingPhase1Copy.markDuringRecording)
-                    if bookmarkCount > 0 {
-                        Text(bookmarkCount.formatted(.number))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Color.ink)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.ink.opacity(0.12), in: Capsule())
-                            .accessibilityIdentifier("markMomentCount")
-                    }
+        Group {
+            if compact {
+                HStack(spacing: 10) {
+                    markMomentButton(compact: true)
+                    Spacer(minLength: 4)
+                    stopButton(compact: true)
+                    compactPauseResumeButton
                 }
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.ink)
-                .padding(.horizontal, 18)
-                .frame(minHeight: HitTarget.minimum)
-                .background(Color.ink.opacity(0.08), in: Capsule())
-                .contentShape(Capsule())
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 12) {
+                    markMomentButton(compact: false)
+                    RecordingControls(isPaused: screen.phase == .paused, capturing: capturing,
+                                      allMeetings: screen.minimise, pauseOrResume: screen.pauseOrResume, stop: screen.finish)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
             }
-            .buttonStyle(.plain)
-            .disabled(!capturing)
-            .opacity(capturing ? 1 : 0.38)
-            .sensoryFeedback(.success, trigger: bookmarkFeedback)
-            .accessibilityIdentifier("markMomentButton")
-
-            RecordingControls(isPaused: screen.phase == .paused, capturing: capturing,
-                              allMeetings: screen.minimise, pauseOrResume: screen.pauseOrResume, stop: screen.finish)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityShowsLargeContentViewer()
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 16)
         .meetingReadableWidth()
         .background(Color.paper.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) {
@@ -133,6 +122,78 @@ struct RecordingBottomDock: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recordingBottomDock")
+    }
+
+    private func markMomentButton(compact: Bool) -> some View {
+        Button {
+            let markedAt = screen.elapsed
+            markMoment()
+            bookmarkFeedback += 1
+            AccessibilityNotification.Announcement(MeetingPhase1Copy.markedMomentAtA11y(TimeText.clock(markedAt))).post()
+        } label: {
+            HStack(spacing: compact ? 6 : 8) {
+                Image(systemName: "bookmark")
+                if !compact {
+                    Text(MeetingPhase1Copy.markDuringRecording)
+                }
+                if bookmarkCount > 0 {
+                    Text(bookmarkCount.formatted(.number))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.ink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.ink.opacity(0.12), in: Capsule())
+                        .accessibilityIdentifier("markMomentCount")
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.ink)
+            .padding(.horizontal, compact ? 14 : 18)
+            .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
+            .background(Color.ink.opacity(0.08), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!capturing)
+        .opacity(capturing ? 1 : 0.38)
+        .sensoryFeedback(.success, trigger: bookmarkFeedback)
+        .accessibilityLabel(MeetingPhase1Copy.markDuringRecording)
+        .accessibilityIdentifier("markMomentButton")
+    }
+
+    private func stopButton(compact: Bool) -> some View {
+        Button(action: screen.finish) {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 3).fill(Color.onRecord).frame(width: 14, height: 14)
+                Text(MeetingPhase1Copy.stop).font(.headline)
+            }
+            .foregroundStyle(Color.onRecord)
+            .padding(.horizontal, compact ? 18 : 24)
+            .frame(minHeight: compact ? HitTarget.minimum : StopPill.height)
+            .background(Color.record, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!capturing).opacity(capturing ? 1 : 0.38)
+        .accessibilityIdentifier("stopRecording")
+        .layoutPriority(1)
+    }
+
+    private var compactPauseResumeButton: some View {
+        let isPaused = screen.phase == .paused
+        return Button(action: screen.pauseOrResume) {
+            Group {
+                if isPaused { Circle().fill(Color.record).frame(width: 16, height: 16) }
+                else { Image(systemName: "pause.fill").font(.body).foregroundStyle(Color.ink) }
+            }
+            .frame(width: HitTarget.minimum, height: HitTarget.minimum)
+            .overlay(Circle().strokeBorder(Color.line, lineWidth: 1))
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!capturing).opacity(capturing ? 1 : 0.38)
+        .accessibilityLabel(isPaused ? Text("Resume recording", tableName: "Recording") : Text("Pause recording", tableName: "Recording"))
+        .accessibilityIdentifier("pauseResumeRecording")
     }
 }
 

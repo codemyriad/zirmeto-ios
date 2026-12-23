@@ -11,6 +11,7 @@ struct NoteReadingScroll: View {
     let mode: NoteMode
     let transcript: NoteTranscript
     let activeTranscript: NoteTranscript
+    let retainsPrevious: Bool
     let subtitle: NoteSubtitle?
     let matches: [TranscriptMatch]
     let current: Int
@@ -20,6 +21,7 @@ struct NoteReadingScroll: View {
     let suggestion: (NoteTurn) -> AnyView?
     let openDetails: () -> Void
     @Binding var draftFollow: DraftFollow
+    @Binding var handoffAnchor: TranscriptScrollAnchor?
     let followLiveTrigger: Int
     var headerTitleVisible = true
     var titleVisibilityChanged: ((Bool) -> Void)? = nil
@@ -30,11 +32,11 @@ struct NoteReadingScroll: View {
     @State private var geometry = FollowGeometry()
     @State private var scrollPosition = ScrollPosition()
     @State private var areaHeight: CGFloat = 0
-    @State private var topHeight: CGFloat = 0
+    @State private var headerHeight: CGFloat = 0
+    @State private var stripHeight: CGFloat = 0
     @State private var contentScrolled = false
     @State private var completedScrolls = 0
     @State private var userScrollInFlight = false
-    @State private var handoffAnchor: TranscriptScrollAnchor?
     @State private var lastTranscriptSource: TranscriptSource = .none
     @Environment(\.uiTesting) private var uiTesting
 
@@ -60,11 +62,20 @@ struct NoteReadingScroll: View {
         guard let anchor = handoffAnchor,
               currentTranscriptSource == .draft || currentTranscriptSource == .reading,
               currentTranscriptSource != lastTranscriptSource,
+              !retainsPrevious,
               !activeTranscript.isEmpty else { return nil }
-        if currentTranscriptSource == .draft, activeTranscript.turnID(covering: anchor.time) == nil {
+        if currentTranscriptSource == .draft, !anchor.isCovered(by: activeTranscript) {
             return nil
         }
         return "\(currentTranscriptSource)-\(anchor.turnID)"
+    }
+
+    private func invalidatePendingHandoff() {
+        guard handoffAnchor != nil else { return }
+        handoffAnchor = nil
+        if currentTranscriptSource != .none {
+            lastTranscriptSource = currentTranscriptSource
+        }
     }
 
     /// About one line of the transcript's body text.
@@ -74,9 +85,15 @@ struct NoteReadingScroll: View {
     private var currentMatch: TranscriptMatch? { matches.indices.contains(current) ? matches[current] : nil }
 
     /// Pin the header and live status strip above the scrolling transcript during Recording and Transcribing when the
-    /// viewport leaves at least `DraftFollow.minDraftSpace` below them; otherwise scroll them together.
+    /// viewport leaves at least `DraftFollow.minDraftSpace` below them; otherwise scroll the header with the content.
+    /// During Recording, the compact status strip (status + live timer) stays independently pinned regardless of size.
     private var pinsLiveHeader: Bool {
-        mode.isLive && DraftFollow.pinsCard(area: areaHeight, card: topHeight + Spacing.gutter + Spacing.tight)
+        let combined = headerHeight + stripHeight + Spacing.row + Spacing.gutter + Spacing.tight
+        return mode.isLive && DraftFollow.pinsCard(area: areaHeight, card: combined)
+    }
+
+    private var pinsTopArea: Bool {
+        pinsLiveHeader || mode == .recording
     }
 
     /// Live speaker renaming stays in Transcribing (while naming is open) and Completed; during active Recording
@@ -92,10 +109,11 @@ struct NoteReadingScroll: View {
     var body: some View {
         @Bindable var model = model
         let pinned = pinsLiveHeader
+        let topPinned = pinsTopArea
         let hits = TranscriptHits(matches, current: current)
         VStack(spacing: 0) {
-            if pinned {
-                pinnedHeaderAndStrip
+            if topPinned {
+                pinnedHeaderAndStrip(includesHeader: pinned)
                     .padding(.horizontal, Spacing.gutter)
                     .padding(.top, 8)
                     .padding(.bottom, Spacing.tight)
@@ -111,9 +129,7 @@ struct NoteReadingScroll: View {
                     VStack(alignment: .leading, spacing: Spacing.section) {
                         if !pinned {
                             headerView(tracksCollapse: !mode.isLive)
-                            if mode == .recording {
-                                RecordingStatusStrip(screen: recording.screen)
-                            }
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                         }
                         let bodySections = pinned ? mode.sections.filter { $0 != .card } : mode.sections
                         ForEach(bodySections, id: \.self) { section in
@@ -125,6 +141,7 @@ struct NoteReadingScroll: View {
                                              isExpanded: $model.showBookmarks, model: model,
                                              canSeek: mode.hasPlayer,
                                              revealTurn: { turnID in
+                                                 invalidatePendingHandoff()
                                                  if mode.isLive || mode.showsDraft { draftFollow.pause() }
                                                  withAnimation(reduceMotion ? nil : .default) {
                                                      proxy.scrollTo(turnID, anchor: .center)
@@ -150,7 +167,7 @@ struct NoteReadingScroll: View {
                                 RecordingLiveTranscriptSection(transcript: activeTranscript, hits: hits, geometry: geometry)
                             }
                         } else if mode.showsDraft {
-                            if let draft = model.shownDraft, !draft.words.isEmpty {
+                            if !retainsPrevious, let draft = model.shownDraft, !draft.words.isEmpty {
                                 RunningDraft(model: model, cache: cache, fallbackTranscript: activeTranscript,
                                              hits: hits, geometry: geometry)
                             } else if !activeTranscript.isEmpty {
@@ -177,7 +194,7 @@ struct NoteReadingScroll: View {
                         }
                     }
                     .padding(.horizontal, Spacing.gutter)
-                    .padding(.top, pinned ? Spacing.tight : 8)
+                    .padding(.top, topPinned ? Spacing.tight : 8)
                     .padding(.bottom, Spacing.gutter)
                     .overlay(alignment: .bottom) {
                         Color.canvasClear.frame(height: 1).id(Self.liveEndID).accessibilityHidden(true)
@@ -192,7 +209,7 @@ struct NoteReadingScroll: View {
                     geometry.offset = metrics.offset; geometry.top = metrics.top
                     geometry.height = metrics.height; geometry.maxOffset = metrics.maxOffset
                     contentScrolled = metrics.offset + metrics.top > 0.5
-                    if handoffAnchor == nil, !activeTranscript.isEmpty {
+                    if handoffAnchor == nil, !activeTranscript.isEmpty, !mode.showsReading {
                         let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
                         if let anchor = TranscriptScrollAnchor.visibleAnchor(
                             in: activeTranscript, frames: rawFrames,
@@ -213,6 +230,7 @@ struct NoteReadingScroll: View {
                     }
                 }
                 .onScrollPhaseChange { old, new, context in
+                    if new == .interacting { invalidatePendingHandoff() }
                     if mode.hasPlayer {
                         model.scrolled(PlaybackFollow.Scrolling(new), playing: playback.owns(note.id) && playback.controls.isPlaying)
                     }
@@ -236,6 +254,7 @@ struct NoteReadingScroll: View {
                     }
                 }
                 .onChange(of: followLiveTrigger) { _, _ in
+                    invalidatePendingHandoff()
                     scrollToLiveEnd(proxy)
                 }
                 .onChange(of: pinned) { _, isPinned in
@@ -296,6 +315,7 @@ struct NoteReadingScroll: View {
                 // Also on the first value: a search the Library opened scrolls to its first match.
                 .task(id: currentMatch) {
                     guard let currentMatch else { return }
+                    invalidatePendingHandoff()
                     if mode.isLive { draftFollow.pause() }
                     await Task.yield()
                     reveal(currentMatch, proxy: proxy)
@@ -319,16 +339,22 @@ struct NoteReadingScroll: View {
         #endif
     }
 
-    private var pinnedHeaderAndStrip: some View {
+    private func pinnedHeaderAndStrip(includesHeader: Bool) -> some View {
         VStack(alignment: .leading, spacing: Spacing.row) {
-            headerView(tracksCollapse: false)
+            if includesHeader {
+                headerView(tracksCollapse: false)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+            }
             if mode == .recording {
-                RecordingStatusStrip(screen: recording.screen)
+                RecordingStatusStrip(screen: recording.screen, compact: !includesHeader)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        if includesHeader { stripHeight = $0 }
+                    }
             } else if mode == .processing {
                 TranscribingStatusView(noteID: note.id, openDetails: openDetails, stop: model.stopJob)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topHeight = $0 }
     }
 
     private func headerView(tracksCollapse: Bool) -> some View {

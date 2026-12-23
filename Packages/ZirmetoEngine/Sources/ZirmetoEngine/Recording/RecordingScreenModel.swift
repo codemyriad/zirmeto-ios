@@ -130,6 +130,17 @@ public final class RecordingScreenModel {
                           ended: endedOutcome).first
     }
 
+    /// The banner to show inside `NoteDetailView` for `noteID`. When an automatic stop retained audio and the
+    /// user is already viewing that note, strip the redundant `.openNote` action and make the notice dismissible.
+    public func inNoteBanner(for noteID: UUID) -> BannerSpec? {
+        guard var spec = banner else { return nil }
+        if ended?.noteID == noteID {
+            spec.actions.removeAll { $0 == .openNote }
+            spec.dismissible = true
+        }
+        return spec
+    }
+
     /// The outcome the screen shows: the one it kept, or the recorder's before the screen has taken it.
     private var endedOutcome: RecordingOutcome? {
         if let ended { return ended.outcome }
@@ -173,6 +184,21 @@ public final class RecordingScreenModel {
     /// drop any pending microphone-permission start so granting access later never starts a recording off screen.
     public func cancelPendingStart() {
         dropPendingStart()
+    }
+
+    /// The user navigated away from the active or finishing recording note (native Back or iPad sidebar);
+    /// suppress any deferred navigation (such as `.openNote` when sealing finishes) for this showing.
+    public func markDismissed() {
+        dropPendingStart()
+        leaving = true
+        generation += 1
+    }
+
+    /// The user dismissed the ended-recording notice shown inside the retained note.
+    public func dismissEnded() {
+        ended = nil
+        controller.dismissEnded()
+        if !controller.state.inProgress { liveTranscript.clear() }
     }
 
     private func startCapture() {

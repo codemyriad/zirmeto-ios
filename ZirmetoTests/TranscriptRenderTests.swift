@@ -34,9 +34,10 @@ import ZirmetoNotebook
         var body: some View {
             let sealed = reading.cache.sealed(reading.key)
             NoteReadingScroll(note: reading.note, mode: .reading, transcript: sealed, activeTranscript: sealed,
+                              retainsPrevious: false,
                               subtitle: nil, matches: [], current: 0, model: model, cache: reading.cache,
                               actions: TranscriptActions(), suggestion: { _ in nil },
-                              openDetails: {}, draftFollow: $draftFollow, followLiveTrigger: 0)
+                              openDetails: {}, draftFollow: $draftFollow, handoffAnchor: .constant(nil), followLiveTrigger: 0)
         }
     }
 

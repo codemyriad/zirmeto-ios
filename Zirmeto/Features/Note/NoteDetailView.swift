@@ -33,6 +33,7 @@ struct NoteDetailView: View {
     @State private var model: NoteScreenModel
     @State private var cache = TranscriptCache()
     @State private var retainedTranscript: NoteTranscript = .empty
+    @State private var handoffAnchor: TranscriptScrollAnchor?
     @State private var draftFollow = DraftFollow()
     @State private var followLiveTrigger = 0
     @State private var headerTitleVisible = true
@@ -90,7 +91,7 @@ struct NoteDetailView: View {
         .onDisappear { visible = false; model.disappeared() }
         .onAppear {
             model.appeared(start: requestedStart)
-            if currentMode == .recording { recording.screen.appeared() }
+            if currentMode == .recording || recording.finishingNoteID == noteID { recording.screen.appeared() }
             visible = true
         }
         .onChange(of: recording.screen.phase) { old, new in
@@ -161,14 +162,18 @@ struct NoteDetailView: View {
         } else {
             .empty
         }
-        // Retain the last rendered transcript across Recording -> Queued/Transcribing (before the job or its draft is
-        // ready) and Transcribing -> Completed (while prepareSealed runs off-main) so the scroll height never collapses.
-        let retainsPrevious = !retainedTranscript.isEmpty && (
-            (mode == .audioOnly && (note.status == .queued || recording.finishingNoteID == noteID))
-            || mode.showsDraft
-            || (mode.showsReading && !note.transcript.isEmpty && sealedTranscript.isEmpty)
+        // Retain the last rendered transcript across Recording -> Queued/Transcribing (until the replacement draft
+        // covers any held scroll passage) and Transcribing -> Completed (while prepareSealed runs off-main) so the
+        // reader's passage never collapses or jumps away.
+        let retainsPrevious = TranscriptScrollAnchor.shouldRetainPrevious(
+            retained: retainedTranscript,
+            replacement: primaryTranscript,
+            mode: mode,
+            anchor: handoffAnchor,
+            isQueuedOrFinishing: note.status == .queued || recording.finishingNoteID == noteID,
+            hasSealedTranscript: !note.transcript.isEmpty
         )
-        let activeTranscript = primaryTranscript.isEmpty && retainsPrevious ? retainedTranscript : primaryTranscript
+        let activeTranscript = retainsPrevious ? retainedTranscript : primaryTranscript
         let searchKey = TranscriptCache.SearchKey(activeTranscript, query: model.screen.search?.query ?? "")
         let matches = model.screen.search == nil ? [] : cache.matches(searchKey)
         let current = model.screen.search?.current(of: matches.count) ?? 0
@@ -180,16 +185,26 @@ struct NoteDetailView: View {
         let capturing = recording.screen.phase == .recording || recording.screen.phase == .paused
         return NoteReadingScroll(
             note: note, mode: mode, transcript: sealedTranscript, activeTranscript: activeTranscript,
+            retainsPrevious: retainsPrevious,
             subtitle: subtitle, matches: matches, current: current, model: model, cache: cache,
             actions: transcriptActions, suggestion: { suggestionCard($0, in: sealedTranscript) },
-            openDetails: openDetails, draftFollow: $draftFollow, followLiveTrigger: followLiveTrigger,
+            openDetails: openDetails, draftFollow: $draftFollow, handoffAnchor: $handoffAnchor,
+            followLiveTrigger: followLiveTrigger,
             headerTitleVisible: headerTitleVisible, titleVisibilityChanged: { headerTitleVisible = $0 }
         )
         .onChange(of: primaryTranscript, initial: true) { _, next in
-            if !next.isEmpty { retainedTranscript = next }
+            if !next.isEmpty, !retainsPrevious { retainedTranscript = next }
+        }
+        .onChange(of: retainsPrevious) { _, stillRetaining in
+            if !stillRetaining, !primaryTranscript.isEmpty { retainedTranscript = primaryTranscript }
         }
         .onChange(of: mode) { _, _ in
             if primaryTranscript.isEmpty && !retainsPrevious { retainedTranscript = .empty }
+        }
+        .task(id: mode.showsDraft ? model.shownDraft : nil) {
+            if mode.showsDraft, let draft = model.shownDraft, !draft.words.isEmpty {
+                await cache.prepareDraft(draft)
+            }
         }
         .task(id: mode.showsReading ? sealedKey : nil) {
             if mode.showsReading { await cache.prepareSealed(sealedKey) }
@@ -240,6 +255,7 @@ struct NoteDetailView: View {
                 }
                 if mode.isLive, draftFollow.showsFollowLive, !activeTranscript.isEmpty {
                     FollowLiveChip {
+                        handoffAnchor = nil
                         draftFollow.resume()
                         followLiveTrigger += 1
                     }
@@ -247,9 +263,10 @@ struct NoteDetailView: View {
                 } else {
                     FollowChipHost(noteID: noteID, follow: model.screen.follow) { model.resumeFollowing() }
                 }
-                if mode == .recording, !(model.screen.search != nil && findFieldFocused) {
+                if mode == .recording {
                     RecordingBottomDock(screen: recording.screen, capturing: capturing,
                                         bookmarkCount: note.bookmarks.count,
+                                        compact: model.screen.search != nil && findFieldFocused,
                                         markMoment: { recording.addBookmark() })
                 } else if mode.hasPlayer, note.audio.isPlayable, !(model.screen.search != nil && findFieldFocused) {
                     NotePlayerBar(note: note, markMoment: { model.markMoment(at: $0) })
@@ -340,8 +357,10 @@ struct NoteSectionView: View {
             }
         case .banners:
             if mode == .recording || recording.screen.ended?.noteID == noteID,
-               let banner = recording.screen.banner {
-                Banner(spec: banner, onAction: { recording.screen.perform($0) })
+               let banner = recording.screen.inNoteBanner(for: noteID) {
+                Banner(spec: banner,
+                       onAction: { recording.screen.perform($0) },
+                       onDismiss: banner.dismissible ? { recording.screen.dismissEnded() } : nil)
             }
             RecordingNotices(noteID: noteID)
             if let speechModels = processing.speechModels, mode.showsReading {

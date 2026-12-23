@@ -32,6 +32,7 @@ import ZirmetoNotebook
         var notices: NoticeCenter
         var router: Router
         var ready: @MainActor () async -> Void
+        var recordingNotes: (any RecordingNotes)? = nil
         var precompute: (any RecordingPrecomputing)? = nil
         var liveTranscript: RecordingLiveTranscript? = nil
     }
@@ -41,7 +42,7 @@ import ZirmetoNotebook
         let locale = environment.locale, timeZone = environment.timeZone
         library = parts.library; playback = parts.playback; router = parts.router
         controller = RecordingController(parts: .init(
-            ready: parts.ready, notes: LibraryRecordingNotes(library: parts.library), capture: environment.capture, storage: environment.storage,
+            ready: parts.ready, notes: parts.recordingNotes ?? LibraryRecordingNotes(library: parts.library), capture: environment.capture, storage: environment.storage,
             audio: environment.audio, settings: parts.settings, handoff: ProcessingHandoff(parts.processing),
             consent: .recorded(settings: parts.settings, speech: environment.transcriber, speakers: environment.analyzer,
                                   parakeetReady: { [models = environment.models] in ModelCatalog.parakeet.ready(in: models) }),
@@ -61,17 +62,19 @@ import ZirmetoNotebook
                                    recoveredTitle: { RecordingCopy.recoveredTitle(RecordingTitles.day($0, locale: locale, timeZone: timeZone)) })
         screen.onEffect = { [weak self] in self?.perform($0) }
         router.onRecordingSetupRemoved = { [weak self] in self?.screen.cancelPendingStart() }
+        router.onPathChanged = { [weak self] old, new in self?.handlePathChange(from: old, to: new) }
         let clock = environment.clock
         controller.onCompressionFailed = { [weak self] _ in self?.compressionFailedAt = clock.now }
+        controller.onStartCommitted = { [weak self] noteID in
+            guard let self, self.router.path.last == .recording else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                self.router.replaceRecording(with: noteID)
+            }
+        }
         controller.observe { [weak self] state in
             self?.playback.setBlocked(state.inProgress)
-            if case .active(let active) = state, self?.router.path.last == .recording {
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    self?.router.replaceRecording(with: active.noteID)
-                }
-            }
         }
         RecordingIntentRouter.handler = { [weak self] action, noteID in self?.perform(action, for: noteID) }
     }
@@ -159,6 +162,17 @@ import ZirmetoNotebook
     /// The user closed a recording notice.
     func dismissNotice(_ kind: BannerKind) {
         if kind == .recCompressionFailed { compressionFailedAt = nil }
+    }
+
+    /// Track departure from an active or finishing recording note (native Back or iPad sidebar selection) so
+    /// deferred `.openNote` navigation after sealing finishes never hijacks the user's newer route.
+    private func handlePathChange(from old: [Route], to new: [Route]) {
+        guard let id = inProgressNoteID else { return }
+        let wasOnNote = old.contains { $0.noteID == id }
+        let stillOnNote = new.contains { $0.noteID == id }
+        if wasOnNote && !stillOnNote {
+            screen.markDismissed()
+        }
     }
 
     // MARK: Effects

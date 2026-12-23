@@ -71,6 +71,7 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
     }
 
     /// The turn closest to the vertical center of the visible viewport below `topInset`, or nil if none.
+    /// Iterates only the laid-out `frames` and resolves each turn via `transcript.position(of:)` in O(|frames|).
     public static func visibleAnchor(
         in transcript: NoteTranscript,
         frames: [String: (minY: Double, maxY: Double)],
@@ -79,20 +80,57 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
     ) -> TranscriptScrollAnchor? {
         guard viewportHeight > 0 else { return nil }
         let centerY = viewportHeight * 0.5
-        var best: (turn: NoteTurn, distance: Double)?
-        for turn in transcript.turns {
-            guard let frame = frames[turn.id] else { continue }
+        var best: (position: Int, turn: NoteTurn, distance: Double)?
+        for (turnID, frame) in frames {
             let visibleTop = frame.minY - topInset
             let visibleBottom = frame.maxY - topInset
             guard visibleBottom > 0, visibleTop < viewportHeight else { continue }
+            guard let position = transcript.position(of: turnID) else { continue }
+            let turn = transcript.turns[position]
             let midY = (visibleTop + visibleBottom) * 0.5
             let distance = abs(midY - centerY)
-            if best == nil || distance < best!.distance {
-                best = (turn, distance)
+            if let current = best {
+                if distance < current.distance || (distance == current.distance && position < current.position) {
+                    best = (position, turn, distance)
+                }
+            } else {
+                best = (position, turn, distance)
             }
         }
         guard let turn = best?.turn else { return nil }
         return TranscriptScrollAnchor(turnID: turn.id, time: turn.start)
+    }
+
+    /// Whether a replacement `transcript` has progressed far enough to cover this held passage.
+    public func isCovered(by transcript: NoteTranscript) -> Bool {
+        guard !transcript.isEmpty else { return false }
+        if let exact = transcript.turn(turnID), abs(exact.start - time) <= 5 {
+            return true
+        }
+        return transcript.turnID(covering: time) != nil || transcript.reaches(time)
+    }
+
+    /// Whether the view should retain `retained` instead of switching to `replacement` yet.
+    /// Retains while a replacement transcript is still empty during a live handoff, and while a growing
+    /// draft has not yet covered the reader's held `anchor` passage.
+    public static func shouldRetainPrevious(
+        retained: NoteTranscript,
+        replacement: NoteTranscript,
+        mode: NoteMode,
+        anchor: TranscriptScrollAnchor?,
+        isQueuedOrFinishing: Bool,
+        hasSealedTranscript: Bool
+    ) -> Bool {
+        guard !retained.isEmpty else { return false }
+        if replacement.isEmpty {
+            return (mode == .audioOnly && isQueuedOrFinishing)
+                || mode.showsDraft
+                || (mode.showsReading && hasSealedTranscript)
+        }
+        if mode.showsDraft, let anchor, !anchor.isCovered(by: replacement) {
+            return true
+        }
+        return false
     }
 
     /// Resolves the anchor in a replacement `transcript`: prefers the exact `turnID` if present and close in time,

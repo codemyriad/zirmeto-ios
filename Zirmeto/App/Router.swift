@@ -13,6 +13,9 @@ import ZirmetoEngine
             if oldValue.contains(.recording), !path.contains(.recording) {
                 onRecordingSetupRemoved?()
             }
+            if oldValue != path {
+                onPathChanged?(oldValue, path)
+            }
         }
     }
     private(set) var sessions: [UUID: NoteSession] = [:]
@@ -20,6 +23,8 @@ import ZirmetoEngine
     var isSplit = false
     /// Called when the transient `.recording` setup route leaves `path` (native Back, swipe-back, or iPad sidebar).
     @ObservationIgnored var onRecordingSetupRemoved: (() -> Void)?
+    /// Called whenever `path` changes, with `(oldPath, newPath)`.
+    @ObservationIgnored var onPathChanged: (([Route], [Route]) -> Void)?
 
     private var screens: ScreenStack { ScreenStack(path: path, sessions: sessions, isSplit: isSplit) }
 

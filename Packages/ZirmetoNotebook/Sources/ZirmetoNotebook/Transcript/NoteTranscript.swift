@@ -189,12 +189,20 @@ public struct NoteTranscript: Hashable, Sendable {
     public let speakerTints: [String: SpeakerTint]
     private let speakerTintsByID: [Data: SpeakerTint]
 
+    private struct TurnInterval: Hashable, Sendable {
+        let start: TimeInterval
+        let end: TimeInterval
+        let turnIndex: Int
+        let prefixMaxEnd: TimeInterval
+    }
+
     public func speakerTint(for id: String) -> SpeakerTint? { speakerTintsByID[Data(id.utf8)] }
     private let starts: [TimeInterval]
     private let turnOf: [Int]
     private let inTurn: [Int]
     private let positions: [String: Int]
     private let maxEnd: TimeInterval?
+    private let turnIntervals: [TurnInterval]
 
     public static let empty = NoteTranscript(turns: [])
 
@@ -202,6 +210,8 @@ public struct NoteTranscript: Hashable, Sendable {
         self.turns = turns
         var starts: [TimeInterval] = [], turnOf: [Int] = [], inTurn: [Int] = []
         var maxEnd: TimeInterval?
+        var rawIntervals: [(start: TimeInterval, end: TimeInterval, turnIndex: Int)] = []
+        rawIntervals.reserveCapacity(turns.count)
         var positions: [String: Int] = [:]
         var speakerTints: [String: SpeakerTint] = [:]
         var exactTints: [Data: SpeakerTint] = [:]
@@ -222,6 +232,8 @@ public struct NoteTranscript: Hashable, Sendable {
             }
             if let id = turn.speakerID { speakerTints[id] = turn.tint; exactTints[Data(id.utf8)] = turn.tint }
             for chip in turn.interjections { if let id = chip.speakerID { speakerTints[id] = chip.tint; exactTints[Data(id.utf8)] = chip.tint } }
+            var turnMinStart: TimeInterval?
+            var turnMaxEnd: TimeInterval?
             for (index, word) in turn.words.enumerated() {
                 if let id = word.speakerID {
                     let key = Data(id.utf8)
@@ -230,8 +242,13 @@ public struct NoteTranscript: Hashable, Sendable {
                     }
                 }
                 let wordEnd = max(word.start, word.end)
+                turnMinStart = turnMinStart.map { min($0, word.start) } ?? word.start
+                turnMaxEnd = turnMaxEnd.map { max($0, wordEnd) } ?? wordEnd
                 maxEnd = maxEnd.map { max($0, wordEnd) } ?? wordEnd
                 starts.append(word.start); turnOf.append(position); inTurn.append(index)
+            }
+            if let turnMinStart, let turnMaxEnd, turnMaxEnd > turnMinStart {
+                rawIntervals.append((start: turnMinStart, end: turnMaxEnd, turnIndex: position))
             }
         }
         let speakerOrder = firstWords.keys.sorted {
@@ -253,6 +270,18 @@ public struct NoteTranscript: Hashable, Sendable {
         self.starts = order.map { starts[$0] }; self.turnOf = order.map { turnOf[$0] }
         self.inTurn = order.map { inTurn[$0] }; self.positions = positions
         self.maxEnd = maxEnd
+        rawIntervals.sort {
+            if $0.start != $1.start { return $0.start < $1.start }
+            return $0.turnIndex < $1.turnIndex
+        }
+        var turnIntervals: [TurnInterval] = []
+        turnIntervals.reserveCapacity(rawIntervals.count)
+        var runningMaxEnd: TimeInterval = -.infinity
+        for item in rawIntervals {
+            runningMaxEnd = max(runningMaxEnd, item.end)
+            turnIntervals.append(TurnInterval(start: item.start, end: item.end, turnIndex: item.turnIndex, prefixMaxEnd: runningMaxEnd))
+        }
+        self.turnIntervals = turnIntervals
     }
 
     public var isEmpty: Bool { turns.isEmpty }
@@ -285,12 +314,31 @@ public struct NoteTranscript: Hashable, Sendable {
         return turn.words[word.index].start
     }
 
-    /// The paragraph covering `time` in the transcript so far, or nil when `time` lies beyond the last
-    /// transcribed word (or the transcript is empty). Uses the start-sorted playback index in O(log N).
+    /// The paragraph whose audio interval `[start, end)` covers `time`, or nil when `time` falls before speech,
+    /// in silence between turns, at an exclusive turn end, or beyond transcribed speech (D130 §3).
+    /// Uses a start-sorted turn interval index with prefix max ends to handle overlaps and gaps.
     public func turnID(covering time: TimeInterval) -> String? {
-        guard let maxEnd, time <= maxEnd else { return nil }
-        if let active = activeWord(at: time) { return active.turnID }
-        return turns.first?.id
+        guard !turnIntervals.isEmpty else { return nil }
+        var low = 0, high = turnIntervals.count
+        while low < high {
+            let mid = (low + high) / 2
+            if turnIntervals[mid].start <= time { low = mid + 1 } else { high = mid }
+        }
+        var index = low - 1
+        guard index >= 0, turnIntervals[index].prefixMaxEnd > time else { return nil }
+        while index >= 0 && turnIntervals[index].prefixMaxEnd > time {
+            if time < turnIntervals[index].end {
+                return turns[turnIntervals[index].turnIndex].id
+            }
+            index -= 1
+        }
+        return nil
+    }
+
+    /// Whether the transcript's transcribed span has reached `time`.
+    public func reaches(_ time: TimeInterval) -> Bool {
+        guard let maxEnd else { return false }
+        return maxEnd >= time
     }
 
     /// Speaker and spoken words at or just after `time`, for a marked-moment row.

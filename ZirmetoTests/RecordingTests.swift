@@ -284,6 +284,7 @@ import ZirmetoEngineTesting
             graph.recording.appActivityChanged(isActive: true)
             await waitUntil { graph.recording.state.isActive }
             let id = try XCTUnwrap(graph.recording.state.noteID)
+            await waitUntil { graph.router.path == [.note(id)] }
             XCTAssertEqual(graph.router.path, [.note(id)], "returning from Settings starts and opens the new capture")
             graph.recording.screen.finish()
             await waitUntil { !graph.recording.state.inProgress }
@@ -302,6 +303,7 @@ import ZirmetoEngineTesting
         await graph.recording.start()
         await waitUntil { graph.recording.state.isActive }
         let firstID = try XCTUnwrap(graph.recording.state.noteID)
+        await waitUntil { graph.router.path == [.note(firstID)] }
         XCTAssertEqual(graph.router.path, [.note(firstID)])
 
         test.capture.send(.failed)
@@ -366,6 +368,170 @@ import ZirmetoEngineTesting
         XCTAssertEqual(sealed.title, "Renamed while saving", "sealing must not overwrite a rename saved while finishing")
         XCTAssertEqual(sealed.titleSource, .user)
         XCTAssertTrue(graph.router.path.isEmpty, "dismissed finishing screen stays dismissed after sealing completes")
+    }
+
+    /// Failed position-zero write keeps the transient `.recording` setup route on screen with the
+    /// `.recCouldNotStart` banner and working Try Again control.
+    func testFailedPositionZeroWriteRetainsRecordingSetupBannerAndTryAgain() async throws {
+        let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .unsupported))
+        defer { test.tearDown() }
+        let graph = test.graph
+        await graph.start()
+
+        final class FailingPositionZeroNotes: RecordingNotes, @unchecked Sendable {
+            let base: LibraryRecordingNotes
+            var failNextUpdate = true
+            init(base: LibraryRecordingNotes) { self.base = base }
+            func create(_ note: Note) async throws { try await base.create(note) }
+            func note(_ id: UUID) async -> Note? { await base.note(id) }
+            func captureURL(for note: Note) async -> URL? { await base.captureURL(for: note) }
+            func update(_ id: UUID, _ change: @escaping @Sendable (inout Note) -> Void) async throws -> Note? {
+                if failNextUpdate {
+                    failNextUpdate = false
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                return try await base.update(id, change)
+            }
+            func discard(_ id: UUID) async throws { try await base.discard(id) }
+            func showUnsaved(_ id: UUID, _ change: @escaping @Sendable (inout Note) -> Void) async { await base.showUnsaved(id, change) }
+        }
+
+        let failingNotes = FailingPositionZeroNotes(base: LibraryRecordingNotes(library: graph.library))
+        let router = Router()
+        let store = RecordingStore(.init(
+            environment: AppEnvironment(
+                root: test.root, defaults: UserDefaults(suiteName: test.suite)!, clock: test.clock,
+                locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "UTC")!,
+                transcriber: FakeTranscriber(.returns([], total: 1), status: .unsupported),
+                analyzer: FakeAnalyzer(), capture: test.capture, microphone: test.microphone,
+                liveActivity: test.liveActivity, playback: test.playback,
+                audio: LocalAudioProcessing(), storage: FakeStorage(),
+                background: test.background, notifier: test.notifier, platform: .iOS26),
+            library: graph.library, processing: graph.processing, playback: graph.playback,
+            settings: graph.settings, notices: graph.notices.center, router: router,
+            ready: {}, recordingNotes: failingNotes))
+
+        await store.start()
+        await waitUntil { store.screen.ended?.outcome == .couldNotStart }
+        await store.controller.settle()
+        XCTAssertEqual(router.path, [.recording], "failed position-zero write keeps setup route on screen")
+        XCTAssertEqual(store.screen.banner?.kind, .recCouldNotStart)
+        XCTAssertEqual(store.screen.banner?.actions, [.tryAgain])
+
+        // Tapping Try Again succeeds once the write succeeds and replaces `.recording` with the new note.
+        store.screen.perform(.tryAgain)
+        await waitUntil { store.state.isActive }
+        let noteID = try XCTUnwrap(store.state.noteID)
+        await waitUntil { router.path == [.note(noteID)] }
+        XCTAssertEqual(router.path, [.note(noteID)])
+
+        store.screen.finish()
+        await waitUntil { !store.state.inProgress }
+        await store.controller.settle()
+    }
+
+    /// Leaving a `.finishing` note via native Back (compact) or iPad sidebar selection (split) suppresses
+    /// deferred `.openNote` navigation when sealing finishes.
+    func testLeavingFinishingNoteViaBackOrIPadSidebarSuppressesDeferredOpenNote() async throws {
+        // 1. Compact layout: native Back during `.finishing`
+        do {
+            let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .unsupported))
+            defer { test.tearDown() }
+            let graph = test.graph
+            await graph.start()
+            graph.router.isSplit = false
+
+            await graph.recording.start()
+            await waitUntil { graph.recording.state.isActive }
+            let id = try XCTUnwrap(graph.recording.state.noteID)
+            await waitUntil { graph.router.path == [.note(id)] }
+
+            let enteredStop = AsyncStream.makeStream(of: Void.self)
+            let releaseStop = AsyncStream.makeStream(of: Void.self)
+            test.capture.onStop = {
+                enteredStop.continuation.yield(())
+                var iter = releaseStop.stream.makeAsyncIterator()
+                _ = await iter.next()
+            }
+
+            graph.recording.screen.finish()
+            var enteredIter = enteredStop.stream.makeAsyncIterator()
+            _ = await enteredIter.next()
+            XCTAssertEqual(graph.recording.state, .finishing(noteID: id))
+
+            // Simulate native Back / swipe-back.
+            graph.router.path.removeLast()
+            XCTAssertTrue(graph.router.path.isEmpty)
+
+            releaseStop.continuation.yield(())
+            await waitUntil { !graph.recording.state.inProgress }
+            await graph.recording.controller.settle()
+            XCTAssertTrue(graph.router.path.isEmpty, "sealing must not reopen the note after native Back")
+        }
+
+        // 2. Split layout: iPad sidebar selecting another meeting during `.finishing`
+        do {
+            let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .unsupported))
+            defer { test.tearDown() }
+            let graph = test.graph
+            await graph.start()
+            graph.router.isSplit = true
+            let otherID = UUID()
+
+            await graph.recording.start()
+            await waitUntil { graph.recording.state.isActive }
+            let id = try XCTUnwrap(graph.recording.state.noteID)
+            await waitUntil { graph.router.path == [.note(id)] }
+
+            let enteredStop = AsyncStream.makeStream(of: Void.self)
+            let releaseStop = AsyncStream.makeStream(of: Void.self)
+            test.capture.onStop = {
+                enteredStop.continuation.yield(())
+                var iter = releaseStop.stream.makeAsyncIterator()
+                _ = await iter.next()
+            }
+
+            graph.recording.screen.finish()
+            var enteredIter = enteredStop.stream.makeAsyncIterator()
+            _ = await enteredIter.next()
+            XCTAssertEqual(graph.recording.state, .finishing(noteID: id))
+
+            // Simulate iPad sidebar selection of another meeting.
+            graph.router.show(.note(otherID))
+            XCTAssertEqual(graph.router.path, [.note(otherID)])
+
+            releaseStop.continuation.yield(())
+            await waitUntil { !graph.recording.state.inProgress }
+            await graph.recording.controller.settle()
+            XCTAssertEqual(graph.router.path, [.note(otherID)], "sealing must not replace the iPad sidebar selection")
+        }
+    }
+
+    /// After an automatic microphone stop that retains audio, the in-note notice strips `.openNote`,
+    /// is dismissible, and dismissing clears `ended` and removes the banner cleanly.
+    func testAutomaticStopInNoteNoticeStripsOpenNoteAndDismissesCleanly() async throws {
+        let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .unsupported))
+        defer { test.tearDown() }
+        let graph = test.graph
+        await graph.start()
+
+        await graph.recording.start()
+        await waitUntil { graph.recording.state.isActive }
+        let noteID = try XCTUnwrap(graph.recording.state.noteID)
+        await waitUntil { graph.router.path == [.note(noteID)] }
+
+        test.capture.send(.failed)
+        await waitUntil { graph.recording.screen.ended?.noteID == noteID }
+        await graph.recording.controller.settle()
+
+        let inNote = try XCTUnwrap(graph.recording.screen.inNoteBanner(for: noteID))
+        XCTAssertEqual(inNote.kind, .recMicFailed)
+        XCTAssertFalse(inNote.actions.contains(.openNote), "in-note notice must not offer Open note inside the same note")
+        XCTAssertTrue(inNote.dismissible, "in-note failure notice must be dismissible")
+
+        graph.recording.screen.dismissEnded()
+        XCTAssertNil(graph.recording.screen.ended)
+        XCTAssertNil(graph.recording.screen.inNoteBanner(for: noteID))
     }
 
     private func waitUntil(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async {

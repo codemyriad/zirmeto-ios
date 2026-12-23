@@ -107,6 +107,8 @@ public final class RecordingController {
 
     /// The compression of a finished recording failed; its original audio stays the recording.
     @ObservationIgnored public var onCompressionFailed: (@MainActor (UUID) -> Void)?
+    /// Startup committed cleanly (capture started and position-zero timestamp persisted).
+    @ObservationIgnored public var onStartCommitted: (@MainActor (UUID) -> Void)?
 
     @ObservationIgnored let parts: Parts
     @ObservationIgnored private var observers: [@MainActor (RecordingState) -> Void] = []
@@ -272,6 +274,7 @@ public final class RecordingController {
                 _ = try? await parts.capture.stop()
                 throw error
             }
+            onStartCommitted?(note.id)
             if !typed.isEmpty { scheduleTitleWrite(for: note.id) }
             startPolicy()
             if isAppActive, parts.settings.transcriptionMode.allowsPrecomputeDuringRecording {
