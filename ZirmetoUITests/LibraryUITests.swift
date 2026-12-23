@@ -1277,6 +1277,37 @@ final class LibraryUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["noteTitle"].label, "A quieter kind of productivity")
     }
 
+    /// Switching between All (with selectable meetings) and an empty Starred list keeps the All/Starred control
+    /// at the same vertical position even as Select hides and returns.
+    @MainActor func testStarredEmptyStateKeepsFilterControlAligned() {
+        let app = launch(["--seed", "library"])
+        let note = scrolledRow(app, "A quieter kind of productivity")
+        XCTAssertTrue(note.waitForExistence(within: uiWaitFloor))
+        note.press(forDuration: 1)
+        app.buttons["Remove star"].tapWhenSettled()
+        XCTAssertTrue(poll(within: uiWaitFloor) { note.exists && !note.label.contains("starred") })
+
+        let allButton = app.buttons["All"]
+        let starredButton = app.buttons["Starred"]
+        let selectButton = app.buttons["selectNotesForExport"]
+        XCTAssertTrue(allButton.waitForExistence(within: uiWaitFloor))
+        XCTAssertTrue(selectButton.waitForExistence(within: uiWaitFloor))
+        let allFrame = allButton.frame
+
+        starredButton.tapWhenSettled()
+        XCTAssertTrue(app.staticTexts["No stars yet."].waitForExistence(within: uiWaitFloor))
+        XCTAssertFalse(selectButton.exists, "Select hides when nothing is selectable in Starred")
+        let starredFrame = allButton.frame
+        XCTAssertEqual(starredFrame.minY, allFrame.minY, accuracy: 0.5,
+                       "All/Starred control must not shift vertically when Select hides")
+        XCTAssertEqual(starredFrame.height, allFrame.height, accuracy: 0.5)
+
+        allButton.tapWhenSettled()
+        XCTAssertTrue(selectButton.waitForExistence(within: uiWaitFloor))
+        XCTAssertEqual(allButton.frame.minY, allFrame.minY, accuracy: 0.5,
+                       "All/Starred control must stay in place when switching back to All")
+    }
+
     @MainActor private func openRename(_ app: XCUIApplication, _ title: String) -> XCUIElement {
         let note = row(app, title)
         XCTAssertTrue(note.waitForExistence(within: 5))

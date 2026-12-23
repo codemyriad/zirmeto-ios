@@ -434,9 +434,11 @@ with Xcode 27.0 on the configured trusted runner pool (hosted fallback for forks
 The [observational simulator workflow](docs/simulator-gate.md) runs `scripts/test.sh simulator` on rented self-hosted
 iOS runners for same-repository PRs, nightly schedules and manual main dispatches. Every run keeps the full default
 runtime coverage. Ordinary PRs run the iOS 18 smoke list plus all `AccessibilityAuditTests` and `WideScreenTests`,
-including their iPad tests, serially. Nightly, manual and `full-ci` PR runs retain the full iOS 18 leg. CI still runs on
-every main push; the simulator workflow does not repeat after each merge. Its job guard skips fork PRs; a server-side
-runner policy must also exclude PR-edited workflows, as described in that design. During the comparison period, the `drmeyers/test-all` status from
+including their iPad tests. On the 32 GiB scw32 host the iPad can run alongside one iPhone when each runtime's
+CPU and memory checks allow it. Other runners keep serial execution. Nightly, manual and `full-ci` PR runs retain
+the full iOS 18 leg. CI still runs on every main push. The simulator workflow skips merge pushes and fork PRs.
+Server-side runner policy must also exclude PR-edited workflows, as described in that design. During the comparison
+period, the `drmeyers/test-all` status from
 `ZIRMETO_POST_STATUS=1 scripts/test.sh all` remains the coordinator's merge gate.
 
 `scripts/screenshots.sh` takes the screenshots above. It runs `ZirmetoUITests/ScreenshotTests` on its own iPhone 17
@@ -526,6 +528,25 @@ To compare CPU builds on the same device, run
 Set `ZIRMETO_TEST_COHERE_CPU_RUNS=8` for repeated decodes of the same PCM after warm-up.
 Compare the `COHERE_CPU_RUN` hashes before comparing elapsed times. Each measurement includes the native
 decode and its Swift result conversion. Loading, VAD and cache lookup happen outside the timer.
+
+A phone that supports Metal can still transcribe faster on its CPU. To compare the two paths on a test
+iPhone, run the app’s speech decoder on the same two public clips. This command installs the test build
+and stages the verified model and audio in the app’s cache. Use a test device and replace `$UDID` with
+its identifier.
+
+```sh
+scripts/cohere-bench.sh --device "$UDID" --fetch
+```
+
+With the files cached, omit `--fetch`. Use `--model installed` to reuse the phone's installed model or
+`--backends cpu` on a phone where the app disables Metal. A request for Metal must actually run on Metal.
+A simulator run (`--simulator`, the default) checks the CPU path and labels the result as a smoke test.
+
+The JSON in `.tools/bench/` records model opening and warm recognition separately. Each public clip
+(FLEURS English and JFK) has one warm-up and at least three measured passes through word retrieval.
+The report gives speed in multiples of real time. At 10× a minute takes six seconds. Compare the output
+fingerprints before comparing speed. The tool rejects partial or inconsistent results and keeps the
+transcript out of the report. Speaker identification and formatting are outside the timer.
 
 Every iOS build links sherpa-onnx from the same fork and commit as Android, codemyriad/sherpa-onnx `0c2ee3f` (D16 §1:
 the NeMo frontend, Ultra's TDT selection by its plain URL, Nemotron-3 diarization), against ONNX Runtime 1.27.1, with

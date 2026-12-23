@@ -21,10 +21,16 @@ public struct TranscriptProvenance: Codable, Hashable, Sendable {
         /// for word.
         public static let assignmentRule = "largest union overlap; nearest turn in gaps; one speaker per word"
         /// Android's `SpeakerAttribution.record` values for Sortformer.
-        public static let sortformerBackend = "sherpa-onnx 1.13.7 with Sortformer diarization, CPU, 2 threads"
+        public static let sortformerBackend = backendDescription(threads: 2)
+
+        private static func backendDescription(threads: Int32) -> String {
+            "sherpa-onnx 1.13.7 with Sortformer diarization, CPU, \(threads) threads"
+        }
         public static let sortformerModel = "nvidia/Nemotron-3-Diarization INT8"
         /// Android's `x-incrementalDiarization`: how the streaming diarizer reads the recording.
         public static let incrementalWindows = "28 s windows with 2 s overlap, persistent Sortformer speaker cache"
+        /// The same for a completed file (`SpeakerBudget.fileWindowSamples`).
+        public static let fileWindows = "27.19 s windows with 2 s overlap, persistent Sortformer speaker cache"
 
         public var backend: String
         public var model: String
@@ -63,9 +69,16 @@ public struct TranscriptProvenance: Codable, Hashable, Sendable {
         /// `sha256` are the pinned model's (`ModelCatalog.diarization*`), `turnCount` the turns and `speakerCount`
         /// the speakers of the words. `streaming` adds `x-incrementalDiarization`.
         public static func sortformer(revision: String, sha256: String, elapsedMs: Int64, turnCount: Int,
-                                      speakerCount: Int, streaming: Bool) -> SpeakerDiarization {
-            SpeakerDiarization(modelRevision: revision, modelSha256: sha256, elapsedMs: elapsedMs, turnCount: turnCount,
-                               speakerCount: speakerCount, incremental: streaming ? incrementalWindows : nil)
+                                      speakerCount: Int, streaming: Bool, threads: Int32 = 2,
+                                      turnPolicy: Diarization.TurnPolicy = .standard) -> SpeakerDiarization {
+            var windows = incrementalWindows
+            if turnPolicy == .shortReplies {
+                windows = fileWindows + ", each speaker needs a turn longer than \(Diarization.minDurationOn) s that survives overlap trimming"
+            }
+            return SpeakerDiarization(backend: backendDescription(threads: threads), modelRevision: revision,
+                                      modelSha256: sha256, minDurationOn: decimal(turnPolicy.minDurationOn),
+                                      elapsedMs: elapsedMs, turnCount: turnCount, speakerCount: speakerCount,
+                                      incremental: streaming ? windows : nil)
         }
 
         /// A Float written as its shortest decimal (0.3, not the Float's 0.30000001192…), as Android's `toDouble()`

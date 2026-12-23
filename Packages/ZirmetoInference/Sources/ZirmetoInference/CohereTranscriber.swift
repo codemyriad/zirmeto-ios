@@ -76,6 +76,7 @@ public enum CohereFinalPipeline {
         public var profile: CohereFinalProfile
         public var emittedSegments: [PlannedSegment]
         public var cacheHits: Int
+        /// Calls to the primary decoder. A partial passage may also invoke the recovery hook.
         public var decoderCalls: Int
 
         public init(words: [Word],
@@ -96,11 +97,13 @@ public enum CohereFinalPipeline {
     /// Runs the full deterministic Cohere final pipeline (`cohere-vad-final-v1`) over one or more 16 kHz mono float32 tracks.
     /// Cold output is authoritative; a `rawCache` hit replaces only the `decode` call and never alters placement,
     /// presence filtering, or language labeling.
+    /// A partial decode may be retried on the same samples. Neither result enters the raw cache.
     public static func run(
         tracks: [TrackInput],
         modelIdentity: String,
         makeVAD: () throws -> ([Float]) throws -> Float,
         decode: ([Float]) throws -> CohereRecognizedWords,
+        recoverPartial: (([Float], CohereRecognizedWords) throws -> CohereRecognizedWords)? = nil,
         rawCache: (any CohereRawCaching)? = nil,
         languageClassifier: @escaping @Sendable () -> CohereLanguage.Classifier? = CohereLanguage.defaultClassifier,
         checkCancellation: () throws -> Void = {},
@@ -165,9 +168,15 @@ public enum CohereFinalPipeline {
                 raw = cached
                 cacheHits += 1
             } else {
-                raw = try decode(pcm)
+                let primary = try decode(pcm)
                 decoderCalls += 1
-                if !raw.partial { rawCache?.set(raw, for: key) }
+                if primary.partial {
+                    // A retry can use a different backend. Neither result belongs in this cache.
+                    raw = try recoverPartial?(pcm, primary) ?? primary
+                } else {
+                    raw = primary
+                    rawCache?.set(raw, for: key)
+                }
             }
             let placed = CohereFinal.placeWords(
                 raw: raw,
@@ -325,6 +334,50 @@ public struct CohereTranscriber: Transcribing {
     /// Resolve this once per loaded model, after native fallback has happened.
     public static func cacheIdentity(_ base: String = modelIdentity, decoder: any CohereDecoding) -> String {
         "\(base);backend=\(decoder.selectedBackend)"
+    }
+
+    /// A Metal decode can hit the token limit and lose all word timings for one span.
+    /// Keep the main session for later spans. Open a short-lived CPU session only when
+    /// the device reports enough spare memory for a second model and its workspace.
+    static func recoverPartial(
+        _ original: CohereRecognizedWords, samples: [Float], backend: String,
+        config: CohereConfig, makeDecoder: (CohereConfig) throws -> any CohereDecoding,
+        availableMemory: () -> Int64?, checkCancellation: () throws -> Void
+    ) throws -> CohereRecognizedWords {
+        try checkCancellation()
+        // Leave a partial with usable timings alone. The extra model is only for
+        // a result that would otherwise fail the entire job with a timing error.
+        if (try? CohereWords.decodedWords(original)) != nil { return original }
+
+        let name = backend.lowercased()
+        let numberedMetal = name.hasPrefix("mtl") && name.count > 3
+            && name.dropFirst(3).allSatisfy { $0.isASCII && $0.isNumber }
+        guard original.partial, name == "metal" || numberedMetal,
+              let free = availableMemory(), free >= CohereMemory.beforeLoadBytes else {
+            throw JobFailure.timings
+        }
+        var cpuConfig = config
+        cpuConfig.preferMetal = false
+        do {
+            let cpu = try makeDecoder(cpuConfig)
+            try checkCancellation()
+            guard cpu.selectedBackend.lowercased() == "cpu",
+                  let free = availableMemory(), free >= CohereMemory.beforeWindowBytes else {
+                throw JobFailure.timings
+            }
+            let candidate = try cpu.decode(samples, language: nil)
+            try checkCancellation()
+            if !candidate.partial, candidate.words.allSatisfy({ $0.endMs <= Int64(Int32.max) }),
+               let words = try? CohereWords.decodedWords(candidate), !words.isEmpty {
+                return candidate
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // The extra model is optional. Keep the primary failure if recovery fails.
+        }
+        try checkCancellation()
+        throw JobFailure.timings
     }
 
     private let models: Models
@@ -567,8 +620,8 @@ extension CohereTranscriber {
                 let began = nanoTime()
                 let recognized = try decoder.decode(samples, language: nil)
                 inferenceNanoseconds += nanoTime() - began
-                // Validate timestamps/timings strictly.
-                _ = try CohereWords.decodedWords(recognized)
+                // A partial result can have text but no timings. Validate it after recovery.
+                if !recognized.partial { _ = try CohereWords.decodedWords(recognized) }
                 return recognized
             }
 
@@ -587,6 +640,17 @@ extension CohereTranscriber {
                 modelIdentity: identity,
                 makeVAD: makeVAD,
                 decode: decodeSlice,
+                recoverPartial: { samples, original in
+                    guard let decoder else { throw JobFailure.model }
+                    let began = nanoTime()
+                    defer { inferenceNanoseconds += nanoTime() - began }
+                    return try CohereTranscriber.recoverPartial(
+                        original, samples: samples, backend: decoder.selectedBackend,
+                        config: CohereConfig(files, physicalCores: physicalCores),
+                        makeDecoder: runtime.makeDecoder, availableMemory: availableMemory,
+                        checkCancellation: cancel.check
+                    )
+                },
                 rawCache: rawCache,
                 languageClassifier: languageClassifier,
                 checkCancellation: cancel.check,

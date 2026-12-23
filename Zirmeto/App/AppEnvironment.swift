@@ -138,8 +138,9 @@ import ZirmetoEngineTesting
     /// Android's speaker pipeline (streaming Sortformer and CAM++) over the catalog's pinned files, which the shared
     /// installer fetches. Without the native runtime the speaker models are unsupported.
     static func speakerAnalyzer(models: PinnedModels) -> SpeakerAnalyzer {
-        SpeakerAnalyzer(models: SpeakerModels(repository: models.repository, installer: models.installer),
-                        runtime: SherpaRuntime.speakers)
+        let battery = UIDeviceBattery()
+        return SpeakerAnalyzer(models: SpeakerModels(repository: models.repository, installer: models.installer),
+                               runtime: SherpaRuntime.speakers, isCharging: { battery.reading()?.charging == true })
     }
 
     static func live() -> AppEnvironment {

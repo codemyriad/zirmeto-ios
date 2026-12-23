@@ -29,6 +29,24 @@ extension TranscriptionJobTests {
             #expect(await h.note()?.speakerAnalysisFailure == .speakers)
         }
 
+        @Test func aShortReplyGetsItsSpeakerAndBothDurationRulesInTheSavedNote() async throws {
+            let analysis = SpeakerAnalysis(
+                turns: [.init(speakerID: "a", start: 0, end: 30),
+                        .init(speakerID: "b", start: 30, end: 30.25),
+                        .init(speakerID: "a", start: 31, end: 45),
+                        .init(speakerID: "b", start: 45, end: 70)],
+                prints: [], turnPolicy: .shortReplies)
+            let h = try await Harness(analyzer: FakeAnalyzer(analysis: analysis))
+            #expect(await h.run().outcome == .done)
+            let note = try #require(await h.note())
+            let labels = note.transcript.flatMap { segment in segment.words.map { _ in segment.speakerID } }
+            try #require(labels.count == 70)
+            #expect(labels[29] == "a" && labels[30] == "b" && labels[31] == "a")
+            let record = try #require(h.provenance(of: note)?.speakerDiarization)
+            #expect(record.minDurationOn == 0.15)
+            #expect(record.incremental?.contains("longer than 0.3 s") == true)
+        }
+
         // ports: TranscriptionJobTest#provenanceEqualsThe010Record (adapted: the iOS record; ProvenanceGoldenTests pins
         // the key sets against Android's)
         @Test func provenanceCarriesTheEngineAndTheSpeakerRecord() async throws {

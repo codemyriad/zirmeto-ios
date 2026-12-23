@@ -14,6 +14,10 @@ public struct SpeakerAnalysis: Hashable, Sendable {
     public var transcript: [TranscriptSegment]?
     /// The time the diarizer itself took, without the model install or the voiceprints.
     public var elapsedMs: Int64?
+    /// Number of Sortformer worker threads used for these turns, for the transcript record.
+    public var diarizerThreads: Int32
+    /// The activity filter used for these turns. Live and restored streams use the standard minimum.
+    public var turnPolicy: Diarization.TurnPolicy
     /// The turns came from the streaming diarizer's windows (`x-incrementalDiarization`).
     public var streaming: Bool
     /// The voiceprint model was there to make prints, even when no speaker had enough speech for one
@@ -31,8 +35,10 @@ public struct SpeakerAnalysis: Hashable, Sendable {
 
     public init(turns: [SpeakerTurn], prints: [SpeakerPrint], transcript: [TranscriptSegment]? = nil,
                 elapsedMs: Int64? = nil, streaming: Bool = true, printsReady: Bool? = nil, names: DraftNames? = nil,
-                normalizeQuotes: Bool = false, expectedRawFingerprint: String? = nil) {
+                normalizeQuotes: Bool = false, expectedRawFingerprint: String? = nil,
+                diarizerThreads: Int32 = 2, turnPolicy: Diarization.TurnPolicy = .standard) {
         self.turns = turns; self.prints = prints; self.transcript = transcript; self.elapsedMs = elapsedMs
+        self.diarizerThreads = diarizerThreads; self.turnPolicy = turnPolicy
         self.streaming = streaming; self.printsReady = printsReady ?? !prints.isEmpty; self.names = names
         self.normalizeQuotes = normalizeQuotes; self.expectedRawFingerprint = expectedRawFingerprint
     }
@@ -132,13 +138,14 @@ public protocol SpeakerEngines: Sendable {
 public struct SpeakerRuntime: Sendable {
     public var linked: Bool
     /// A streaming Sortformer over the model file, new or going on from a saved state.
-    public var makeDiarizer: @Sendable (_ model: URL, _ restored: DiarizerState?) throws -> any StreamingDiarizer
+    public var makeDiarizer: @Sendable (_ model: URL, _ restored: DiarizerState?,
+                                        _ threads: Int32, _ policy: Diarization.TurnPolicy) throws -> any StreamingDiarizer
     /// CAM++ prints over the model file (Android's `VoiceprintExtractor.compute`).
     public var prints: @Sendable (_ model: URL, _ audio: any PcmSource, _ windows: [String: [PrintWindow]],
                                   _ active: () throws -> Void) throws -> [String: Voiceprint]
 
     public init(linked: Bool,
-                makeDiarizer: @escaping @Sendable (URL, DiarizerState?) throws -> any StreamingDiarizer,
+                makeDiarizer: @escaping @Sendable (URL, DiarizerState?, Int32, Diarization.TurnPolicy) throws -> any StreamingDiarizer,
                 prints: @escaping @Sendable (URL, any PcmSource, [String: [PrintWindow]], () throws -> Void) throws
                     -> [String: Voiceprint]) {
         self.linked = linked; self.makeDiarizer = makeDiarizer; self.prints = prints

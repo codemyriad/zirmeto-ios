@@ -803,6 +803,60 @@ class SerialResidencyTests(unittest.TestCase):
     def snapshots(self, h):
         return [json.loads(line) for line in (h.stub / "simulator-snapshots").read_text().splitlines()]
 
+    def test_pair_requires_measured_admission_and_reserves_memory_beside_the_booted_phone(self):
+        h = Harness(self)
+        code = '''
+runtime_tag=""
+our_clones() { echo "UDID Booted ts-wt-iphone-1"; }
+free_mb() { echo "$AVAILABLE"; }
+iostat() { [ -n "$IDLE" ] || return 1; echo "0 0 $IDLE"; }
+date() { echo 2000000000; }
+wait_for_room
+echo "paired=$paired_workers"
+'''
+        for available, idle, minutes, expected in [
+                (6144, "25", 1, 1), (6143, "75", 1, 0), (20000, "99", 1, 1),
+                (20000, "", 1, 0), (20000, "99", 0, 0)]:
+            with self.subTest(available=available, idle=idle, minutes=minutes):
+                result = h.shell(["cpu_idle", "wait_for_room"], code, ZIRMETO_UI_WORKERS="paired",
+                                 AVAILABLE=str(available), IDLE=idle, admit_minutes=str(minutes))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"paired={expected}", result.stdout)
+
+    def test_paired_gate_waits_for_both_shards_and_preserves_either_failure(self):
+        # A failed phone releases the iPad only once its own nonzero exit has been collected.
+        # The read timeout just bounds a missing handoff. No scheduling order is assumed.
+        code = '''
+runtime_tag=""; iphone_type=phone; ipad_type=pad
+step_start() { :; }; step_end() { :; }; reap_idle_clones() { :; }; wait_first_boot() { :; }
+wait_for_room() { paired_workers=1; }; our_clones() { :; }; planned_seconds() { cat >/dev/null; echo 1; }
+selected_ui_tests() { echo AlphaTests/testIPadTwo; }; plan_shards() { awk '{print "1\\t" $0}'; }
+clone_udid() { echo "$1"; }; boot() { :; }; record_durations() { :; }; xcrun() { :; }
+retry_killed_tests() { return 1; }
+mkfifo "$root/handoff"
+exec 3<> "$root/handoff"
+test_on_retrying() {
+    if [ "$2" = "$logs/ui-$FAIL.log" ]; then echo 'error: fixture' > "$2"; return 65; fi
+    if [ "$FAIL" = 1 ]; then read -r -t 30 token <&3 || return 66; fi
+    echo "Test Case '-[ZirmetoUITests.AlphaTests testIPadTwo]' passed (0.100 seconds)." > "$2"
+}
+wait() {
+    local rc=0
+    builtin wait "$1" || rc=$?
+    echo "$rc" >> "$root/collected"
+    if [ "$rc" = 65 ]; then echo done >&3; fi
+    return "$rc"
+}
+tier_ui
+'''
+        for fail, statuses in [("1", ["65", "0"]), ("ipad", ["0", "65"])]:
+            with self.subTest(fail=fail):
+                h = Harness(self)
+                result = h.shell(["count_ran", "tier_ui"], code, FAIL=fail, ZIRMETO_UI_WORKERS="paired")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"shard {fail} failed", result.stderr)
+                self.assertEqual((h.root / "collected").read_text().splitlines(), statuses)
+
     def test_forced_serial_boots_only_after_the_build_and_runs_every_test(self):
         h = Harness(self)
         result = h.run("all", ZIRMETO_UI_WORKERS="0", STUB_SIM_SNAPSHOTS="1", ZIRMETO_KEEP_SIMS="1")
@@ -1029,6 +1083,62 @@ class OwnershipTests(unittest.TestCase):
 
 class Ios18LegTests(unittest.TestCase):
     DEFAULT_CLONES = ("ts-wt-iphone-1", "ts-wt-iphone-2", "ts-wt-ipad-1")
+
+    def test_paired_all_drains_package_tests_before_admission_and_keeps_local_smoke(self):
+        h = Harness(self, WITH_18)
+        self.variant(h, function("free_mb"), 'free_mb() { echo 12000; }\n')
+        self.variant(h, function("cpu_idle"), 'cpu_idle() { echo 50; }\n')
+        h.git()
+        result = h.run("all", ZIRMETO_IOS18="smoke", ZIRMETO_UI_WORKERS="paired",
+                       ZIRMETO_ADMIT_MINUTES="1", ZIRMETO_POST_STATUS="1", STUB_SIM_SNAPSHOTS="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(any(c.startswith("swift | test") for c in h.calls()))
+        snapshots = [json.loads(line) for line in (h.stub / "simulator-snapshots").read_text().splitlines()]
+        self.assertEqual([s["booted"] for s in snapshots if s["action"] == "build"], [[]])
+        self.assertTrue(any(set(s["booted"]) == {"ts-wt-iphone-1", "ts-wt-ipad-1"}
+                            for s in snapshots if s["action"] == "test"))
+        self.assertIn("ts-wt-iphone18-1", h.names())
+        self.assertNotIn("ts-wt-ipad18-1", h.names())
+        self.assertEqual([state for state, _ in h.statuses()], ["pending", "success"])
+
+    def test_paired_all_package_failure_stops_before_boot(self):
+        h = Harness(self, WITH_18)
+        self.variant(h, function("swift_test"), 'swift_test() { echo failed > "$logs/swift-test.log"; return 7; }\n')
+        h.git()
+        result = h.run("all", ZIRMETO_IOS18="smoke", ZIRMETO_UI_WORKERS="paired", ZIRMETO_POST_STATUS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("swift test failed", result.stderr)
+        self.assertFalse(any("simctl | bootstatus |" in call for call in h.calls()))
+        self.assertEqual([state for state, _ in h.statuses()], ["pending", "failure"])
+
+    def test_paired_gate_defers_boot_and_admits_each_runtime_independently(self):
+        for mode, roomy in [("smoke", "18"), ("full", "")]:
+            with self.subTest(mode=mode, roomy=roomy):
+                h = Harness(self, WITH_18)
+                self.variant(h, function("free_mb"),
+                             f'free_mb() {{ if [ "$runtime_tag" = "{roomy}" ]; then echo 14000; else echo 4096; fi; }}\n')
+                self.variant(h, function("cpu_idle"), 'cpu_idle() { echo 50; }\n')
+                (h.root / "scripts/ios18-smoke-tests.txt").write_text("AlphaTests/testOne\nAlphaTests/testIPadTwo\n")
+                result = h.run("simulator", ZIRMETO_IOS18=mode, ZIRMETO_UI_WORKERS="0", ZIRMETO_GATE_PAIR="1",
+                               ZIRMETO_ADMIT_MINUTES="1", STUB_SIM_SNAPSHOTS="1")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                snapshots = [json.loads(line) for line in (h.stub / "simulator-snapshots").read_text().splitlines()]
+                self.assertEqual([s["booted"] for s in snapshots if s["action"] == "build"], [[]])
+                self.assertEqual(set(h.names()), {"ts-wt-iphone-1", "ts-wt-ipad-1", "ts-wt-iphone18-1", "ts-wt-ipad18-1"})
+                for tag in ("", "18"):
+                    phone, ipad = f"ts-wt-iphone{tag}-1", f"ts-wt-ipad{tag}-1"
+                    calls = [s for s in snapshots if s["action"] == "test" and ipad in s["booted"]]
+                    self.assertTrue(calls)
+                    for call in calls:
+                        self.assertEqual(set(call["booted"]), {phone, ipad} if tag == roomy else {ipad})
+                    tests = [a.split("/", 1)[1] for c in self.by_name(h) if phone in c or ipad in c
+                             for a in c.split(" | ") if a.startswith("-only-testing:ZirmetoUITests/")]
+                    expected = ["AlphaTests/testOne", "AlphaTests/testIPadTwo", "AlphaTests/testIPadTwo"]
+                    if not tag or mode == "full":
+                        expected.append("BetaTests/testThree")
+                    self.assertCountEqual(tests, expected)
+                self.assertTrue(all(d["state"] == "Shutdown" for ds in h.state()["devices"].values() for d in ds))
+                self.assertEqual(h.statuses(), [])
 
     def test_simulator_skips_fast_but_reuses_one_build_and_keeps_all_layout_audits(self):
         for mode in ("smoke", "full"):

@@ -794,7 +794,7 @@ public struct TranscriptionJob: TranscriptionJobRunning {
         let diarization = TranscriptProvenance.SpeakerDiarization.sortformer(
             revision: ModelCatalog.diarizationSourceRevision, sha256: ModelCatalog.diarizationModel.sha256,
             elapsedMs: analysis.elapsedMs ?? 0, turnCount: analysis.turns.count, speakerCount: speakers,
-            streaming: analysis.streaming)
+            streaming: analysis.streaming, threads: analysis.diarizerThreads, turnPolicy: analysis.turnPolicy)
         record.addSpeakers(diarization, identification: Self.identification(analysis, note), transcript: note.transcript)
         try? provenance.save(record, for: context.noteID)
     }

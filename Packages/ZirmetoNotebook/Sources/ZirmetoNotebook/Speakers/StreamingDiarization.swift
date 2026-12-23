@@ -13,6 +13,10 @@ public enum SpeakerBudget {
     /// (scripts/streaming-diarization.patch for the JNI, scripts/streaming-diarization-c-api.patch for the C API that
     /// iOS calls); SpeakerBudgetTests fails when they differ from this constant.
     public static let diarizerStateFloats = 200_000
+    /// The window of a whole-file analysis: 27.19 s, the most that fits in one model call. The model takes 340 frames
+    /// of 80 ms, and the native code adds a frame to the whole ones. A longer window costs a second call for the few
+    /// frames left over. That call reads all the saved speaker context again and can mix speakers up.
+    public static let fileWindowSamples = 340 * 1280 - 160
 }
 
 /// One stretch of a Sortformer result: `speaker` is the model's slot (0..7), times in milliseconds. Android's
@@ -46,6 +50,20 @@ public enum Diarization {
     public static let threshold: Float = 0.5
     public static let minDurationOn: Float = 0.3
     public static let minDurationOff: Float = 0.5
+
+    /// A completed file can use a longer turn to confirm who gave a short reply,
+    /// even if the longer turn comes later. Live windows keep the standard rule.
+    public enum TurnPolicy: Hashable, Sendable {
+        case standard
+        case shortReplies
+
+        public var minDurationOn: Float {
+            switch self {
+            case .standard: Diarization.minDurationOn
+            case .shortReplies: 0.15
+            }
+        }
+    }
 
     /// The turns of one streaming chunk of `durationMs`: finite segments of a slot below `SpeakerBudget.maxSpeakers`,
     /// in milliseconds cut toward zero and held to the chunk, without empty ones. The order is the native one (sorted

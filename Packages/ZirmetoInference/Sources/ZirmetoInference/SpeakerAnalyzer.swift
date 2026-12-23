@@ -9,7 +9,7 @@ import Synchronization
 ///
 /// - **During a Parakeet decode** the job asks for `streamingEngines()` and tells each window's speakers apart on the
 ///   transcriber's inference thread (`WindowSpeakers`).
-/// - **After the words** (a speakers-only job, an Apple Speech transcription) `analyze` reads the whole file as 16 kHz
+/// - **After the words** (Cohere, Apple Speech or a speakers-only job) `analyze` reads the whole file as 16 kHz
 ///   mono floats in the job's 28 s windows with 2 s overlap, gives each window to the same `WindowSpeakers` with the
 ///   transcript's words that fall in it, and makes a CAM++ print per speaker from the voice clips (kept in memory: at
 ///   most 45 s per speaker). It runs on the speech inference thread, one native body at a time.
@@ -29,6 +29,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     private let thread: InferenceThread
     private let availableMemory: @Sendable () -> Int64?
     private let session = Session()
+    private let fileThreads: @Sendable () async -> Int32
 
     /// What this analyzer's checks found in this process.
     private final class Session: Sendable {
@@ -41,12 +42,28 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     }
 
     public init(models: SpeakerModels, runtime: SpeakerRuntime,
+                isCharging: @escaping @MainActor @Sendable () -> Bool = { false },
                 availableMemory: @escaping @Sendable () -> Int64? = TranscriptionJob.availableMemory) {
-        self.init(models: models, runtime: runtime, availableMemory: availableMemory, thread: .speech)
+        self.init(models: models, runtime: runtime, availableMemory: availableMemory, thread: .speech) {
+            let charging = await isCharging()
+            let info = ProcessInfo.processInfo
+            return Self.finalThreads(charging: charging, lowPower: info.isLowPowerModeEnabled,
+                                     thermal: info.thermalState, activeProcessors: info.activeProcessorCount)
+        }
+    }
+
+    /// The extra CPU time is worthwhile only on external power, with room for four workers.
+    /// Choose once per file before queuing on the inference thread.
+    /// The streaming engines used for recording and checkpoint restores keep two workers.
+    static func finalThreads(charging: Bool, lowPower: Bool, thermal: ProcessInfo.ThermalState,
+                             activeProcessors: Int) -> Int32 {
+        guard charging, !lowPower, activeProcessors >= 4 else { return 2 }
+        return thermal == .nominal || thermal == .fair ? 4 : 2
     }
 
     init(models: SpeakerModels, runtime: SpeakerRuntime, availableMemory: @escaping @Sendable () -> Int64?,
-         thread: InferenceThread) {
+         thread: InferenceThread, fileThreads: @escaping @Sendable () async -> Int32 = { 2 }) {
+        self.fileThreads = fileThreads
         self.models = models; self.runtime = runtime; self.availableMemory = availableMemory; self.thread = thread
     }
 
@@ -67,7 +84,8 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     public func streamingEngines() async -> (any SpeakerEngines)? {
         guard runtime.linked, models.diarizerReady else { return nil }
         guard let checked = try? await checkModels(), checked.diarizer == .passed else { return nil }
-        return Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint, thread: thread)
+        return Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint,
+                       thread: thread, diarizerThreads: 2, turnPolicy: .standard)
     }
 
     /// The per-session check of the speaker models: the diarizer's result, and CAM++'s (`.failed` when it is not
@@ -133,13 +151,14 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         // One that cannot be read is still installed: a download would change nothing.
         case .unreadable: throw JobFailure.model
         }
-        let engines = Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint, thread: thread)
+        let engines = Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint,
+                              thread: thread, diarizerThreads: await fileThreads(), turnPolicy: .shortReplies)
         let printsReady = models.printsReady && checked.voiceprint == .passed, memory = availableMemory
         let cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await thread.run {
-                try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady, memory: memory,
-                                   cancel: cancel, progress: progress)
+                try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady,
+                                   memory: memory, cancel: cancel, progress: progress)
             }
         } onCancel: {
             cancel.set()
@@ -151,11 +170,12 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(ZirmetoNotebook.Limits.asrRate),
                                       channels: 1, interleaved: false)!
 
-    /// The whole-file analysis, on the inference thread: windows as `IncrementalTranscript` cuts them (28 s, the last
-    /// 2 s carried into the next), each with the words that overlap it on its own clock. Its speaker ids begin with
+    /// The whole-file analysis, on the inference thread: windows of `SpeakerBudget.fileWindowSamples`
+    /// (27.19 s, the last 2 s carried into the next), each with the words that overlap it on its own clock. Its speaker
+    /// ids begin with
     /// `prefix`, fresh for every analysis (`WindowSpeakers.freshPrefix()`), so a new analysis never reuses an earlier
     /// run's ids and none of their names or saved voices land on its speakers (D56, D59 as amended).
-    static func wholeFile(_ url: URL, words: [Word], engines: any SpeakerEngines, printsReady: Bool,
+    static func wholeFile(_ url: URL, words: [Word], engines: Engines, printsReady: Bool,
                           prefix: String = WindowSpeakers.freshPrefix(),
                           memory: @escaping @Sendable () -> Int64?, cancel: CancelFlag,
                           progress: (SpeakerAnalysisEvent) -> Void) throws -> SpeakerAnalysis {
@@ -166,7 +186,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let clips: MemoryClips? = printsReady ? MemoryClips() : nil
         let speakers = try WindowSpeakers(engines: engines, clips: clips, prefix: prefix, availableMemory: memory)
         defer { speakers.close() }
-        let windowSamples = IncrementalTranscript.windowSamples, overlap = IncrementalTranscript.overlapSamples
+        let windowSamples = SpeakerBudget.fileWindowSamples, overlap = IncrementalTranscript.overlapSamples
         let rate = Int64(format.sampleRate)
         let plain = words.map { Word("", $0.startMs, $0.endMs, $0.text) }
         var window: [Float] = []
@@ -182,6 +202,11 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
                 Word("", max($0.startMs, startMs) - startMs, min($0.endMs, endMs) - startMs, $0.text)
             }
             _ = try speakers.window(audio, startMs: startMs, words: Transcript(inside))
+            try cancel.check()
+            // WindowSpeakers keeps a live transcript going after a failure. Here the
+            // words are already safe. A partial set of turns would attribute the
+            // entire unread tail to the last speaker we happened to hear.
+            guard !speakers.failed else { throw JobFailure.speakers }
             decodedEnd = start + Int64(window.count)
             progress(.analyzing(min(1, Double(decodedEnd) / Double(totalSamples))))
         }
@@ -204,7 +229,6 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         // An exact window end leaves just its overlap, which was analysed already.
         if start + Int64(window.count) > decodedEnd, !window.isEmpty { try process() }
         try cancel.check()
-        guard !(speakers.failed && speakers.turns.isEmpty) else { throw JobFailure.speakers }
         var prints: [SpeakerPrint] = []
         if let clips, !speakers.clipWindows.isEmpty, SpeakerMemory.allows(availableBytes: memory(), SpeakerMemory.beforePrintsBytes) {
             // Best effort: without prints the speakers are still told apart, and nobody is named from a saved voice.
@@ -216,7 +240,8 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
             }
         }
         return SpeakerAnalysis(turns: speakers.turns.map { $0.speakerTurn(prefix: speakers.prefix) }, prints: prints, transcript: nil,
-                               elapsedMs: speakers.elapsedMs, streaming: true, printsReady: printsReady)
+                               elapsedMs: speakers.elapsedMs, streaming: true, printsReady: printsReady,
+                               diarizerThreads: engines.diarizerThreads, turnPolicy: engines.turnPolicy)
     }
 
     // MARK: - Engines
@@ -227,9 +252,11 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let diarizer: URL
         let voiceprint: URL
         let thread: InferenceThread
+        let diarizerThreads: Int32
+        let turnPolicy: Diarization.TurnPolicy
 
         func openDiarizer(restored: DiarizerState?) throws -> any StreamingDiarizer {
-            try runtime.makeDiarizer(diarizer, restored)
+            try runtime.makeDiarizer(diarizer, restored, diarizerThreads, turnPolicy)
         }
 
         func prints(_ audio: any PcmSource, windows: [String: [PrintWindow]],
