@@ -91,8 +91,8 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
         try Task.checkCancellation()
         let began = DispatchTime.now().uptimeNanoseconds
         #if canImport(SherpaOnnxC)
-        let segments = audio.samples.withUnsafeBufferPointer { buffer in
-            Self.segments(SherpaOnnxOfflineSpeakerDiarizationProcessStreamingChunk(diarizer, buffer.baseAddress, Int32(buffer.count)))
+        let segments = try audio.samples.withUnsafeBufferPointer { buffer in
+            try Self.segments(SherpaOnnxOfflineSpeakerDiarizationProcessStreamingChunk(diarizer, buffer.baseAddress, Int32(buffer.count)))
         }
         #else
         let segments: [DiarizerSegment] = []
@@ -144,9 +144,9 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
         defer { SherpaOnnxDestroyOfflineSpeakerDiarization(diarizer) }
         final class Box { let report: (Int, Int) -> Void; init(_ report: @escaping (Int, Int) -> Void) { self.report = report } }
         let box = Box(progress)
-        let segments = withExtendedLifetime(box) {
-            audio.samples.withUnsafeBufferPointer { buffer in
-                segments(SherpaOnnxOfflineSpeakerDiarizationProcessWithCallback(
+        let segments = try withExtendedLifetime(box) {
+            try audio.samples.withUnsafeBufferPointer { buffer in
+                try Self.segments(SherpaOnnxOfflineSpeakerDiarizationProcessWithCallback(
                     diarizer, buffer.baseAddress, Int32(buffer.count),
                     { done, total, arg in
                         // Never unwind across the C call; the return value does not cancel computation.
@@ -189,11 +189,15 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
     }
 
     /// The segments of a result sorted by start time, as the JNI returns them; frees the result.
-    private static func segments(_ result: OpaquePointer?) -> [DiarizerSegment] {
-        guard let result else { return [] }
+    private static func segments(_ result: OpaquePointer?) throws -> [DiarizerSegment] {
+        // The native API allocates a result even for a silent chunk.
+        guard let result else { throw JobFailure.speakers }
         defer { SherpaOnnxOfflineSpeakerDiarizationDestroyResult(result) }
         let count = Int(SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments(result))
-        guard count > 0, let sorted = SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime(result) else { return [] }
+        if count == 0 { return [] }
+        guard count > 0, let sorted = SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime(result) else {
+            throw JobFailure.speakers
+        }
         defer { SherpaOnnxOfflineSpeakerDiarizationDestroySegment(sorted) }
         return UnsafeBufferPointer(start: sorted, count: count).map {
             DiarizerSegment(start: $0.start, end: $0.end, speaker: Int($0.speaker))
