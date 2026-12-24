@@ -46,6 +46,7 @@ import ZirmetoWhistle
     @ObservationIgnored var onDownload: @MainActor () -> Void = {}
     private(set) var whistleAvailable: Bool
     private(set) var installation: ParakeetInstallation = .missing
+    private(set) var parakeetInstallPercent: Int?
     private(set) var cohereInstallation: ParakeetInstallation = .missing
     private(set) var cohereInstallState: CohereNanoInstall.State = .idle
     private(set) var suggestion: ParakeetSuggestionState
@@ -287,6 +288,7 @@ import ZirmetoWhistle
         if case .installing(let parts, let progress, _, let speech) = status, parts.contains(.speech) {
             if speech == ModelCatalog.cohereNano {
                 speechInstalling = false
+                parakeetInstallPercent = nil
                 if !wasCohereInstalling { cohereInstallationRevision += 1 }
                 if let progress {
                     cohereInstallState = progress.verifying ? .verifying : .downloading(percent: progress.percent)
@@ -296,11 +298,17 @@ import ZirmetoWhistle
                 if cohereInstallation != .verified { publishCohere(.installing) }
             } else {
                 speechInstalling = true
+                if let progress {
+                    parakeetInstallPercent = progress.verifying ? 100 : progress.percent
+                } else {
+                    parakeetInstallPercent = 0
+                }
                 if !wasParakeetInstalling { installationRevision += 1 }
                 if installation != .verified { publish(.installing) }
             }
         } else {
             speechInstalling = false
+            parakeetInstallPercent = nil
             if wasParakeetInstalling { installationRevision += 1 }
             if wasCohereInstalling {
                 cohereInstallationRevision += 1

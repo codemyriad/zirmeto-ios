@@ -2,7 +2,7 @@
   "sourceLanguage": "en",
   "strings": {
     "common.cancel": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, common.cancel.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, common.cancel.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -44,7 +44,7 @@
       }
     },
     "common.quote": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, common.quote; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, common.quote; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -86,7 +86,7 @@
       }
     },
     "common.savedVoices": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, common.savedVoices.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, common.savedVoices.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -128,7 +128,7 @@
       }
     },
     "common.stop": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, common.stop.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, common.stop.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -170,7 +170,7 @@
       }
     },
     "common.undo": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, common.undo.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, common.undo.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -212,7 +212,7 @@
       }
     },
     "library.allMeetings": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, library.allMeetings.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, library.allMeetings.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -254,7 +254,7 @@
       }
     },
     "library.backToAllMeetings": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, library.backToAllMeetings.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, library.backToAllMeetings.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -296,7 +296,7 @@
       }
     },
     "meeting.find.placeholder": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, meeting.find.placeholder.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, meeting.find.placeholder.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -338,7 +338,7 @@
       }
     },
     "moments.card.toggle.a11y": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.card.toggle.a11y.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.card.toggle.a11y.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -380,7 +380,7 @@
       }
     },
     "moments.markDuringRecording": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.markDuringRecording.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.markDuringRecording.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -422,7 +422,7 @@
       }
     },
     "moments.markThisMoment": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.markThisMoment.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.markThisMoment.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -464,7 +464,7 @@
       }
     },
     "moments.markedAt.a11y": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.markedAt.a11y; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.markedAt.a11y; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -506,7 +506,7 @@
       }
     },
     "moments.remove": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.remove.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.remove.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -548,7 +548,7 @@
       }
     },
     "moments.seek.a11y": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.seek.a11y; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.seek.a11y; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -590,7 +590,7 @@
       }
     },
     "phone.row.resume": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, phone.row.resume.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, phone.row.resume.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -632,7 +632,7 @@
       }
     },
     "player.pause": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, player.pause.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, player.pause.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -674,7 +674,7 @@
       }
     },
     "speakers.backgroundVoice": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -716,7 +716,7 @@
       }
     },
     "speakers.backgroundVoice.description": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.description.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.description.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -758,7 +758,7 @@
       }
     },
     "speakers.backgroundVoice.namePlaceholder": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.namePlaceholder.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.namePlaceholder.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -800,7 +800,7 @@
       }
     },
     "speakers.backgroundVoice.toast.single": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.toast.single; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.toast.single; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -842,7 +842,7 @@
       }
     },
     "speakers.dialog.a11y": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.dialog.a11y.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.dialog.a11y.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -884,7 +884,7 @@
       }
     },
     "speakers.duplicate.notice": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.duplicate.notice; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.duplicate.notice; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -926,7 +926,7 @@
       }
     },
     "speakers.duplicate.samePerson": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.duplicate.samePerson.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.duplicate.samePerson.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -968,7 +968,7 @@
       }
     },
     "speakers.duplicate.someoneElse": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.duplicate.someoneElse.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.duplicate.someoneElse.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1010,7 +1010,7 @@
       }
     },
     "speakers.mergeInto": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.mergeInto.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.mergeInto.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1052,7 +1052,7 @@
       }
     },
     "speakers.nameLabel": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.nameLabel.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.nameLabel.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1094,7 +1094,7 @@
       }
     },
     "speakers.playSample": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.playSample.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.playSample.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1136,7 +1136,7 @@
       }
     },
     "speakers.rememberVoice.cardBody.iphone": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.rememberVoice.cardBody.iphone; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.rememberVoice.cardBody.iphone; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1178,7 +1178,7 @@
       }
     },
     "speakers.rememberVoice.cardBody.iphone.unnamed": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.rememberVoice.cardBody.iphone.unnamed.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.rememberVoice.cardBody.iphone.unnamed.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1220,7 +1220,7 @@
       }
     },
     "speakers.rememberVoice.modelsNeeded": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.rememberVoice.modelsNeeded.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.rememberVoice.modelsNeeded.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1262,7 +1262,7 @@
       }
     },
     "speakers.rememberVoice.title": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.rememberVoice.title.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.rememberVoice.title.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1304,7 +1304,7 @@
       }
     },
     "speakers.rememberVoice.tooShort": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.rememberVoice.tooShort.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.rememberVoice.tooShort.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1346,7 +1346,7 @@
       }
     },
     "speakers.saveName": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.saveName.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.saveName.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1388,7 +1388,7 @@
       }
     },
     "speakers.savedVoices.heading": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.savedVoices.heading.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.savedVoices.heading.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1430,7 +1430,7 @@
       }
     },
     "speakers.savedVoices.likely": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.savedVoices.likely.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.savedVoices.likely.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1472,7 +1472,7 @@
       }
     },
     "speakers.talkTime": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.talkTime; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.talkTime; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1514,7 +1514,7 @@
       }
     },
     "transcribing.details.a11y": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.details.a11y.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.details.a11y.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1556,7 +1556,7 @@
       }
     },
     "transcribing.heading": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.heading.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.heading.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1598,7 +1598,7 @@
       }
     },
     "transcribing.speakerSuggestion.no": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.speakerSuggestion.no.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.speakerSuggestion.no.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1640,7 +1640,7 @@
       }
     },
     "transcribing.speakerSuggestion.yes": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.speakerSuggestion.yes.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.speakerSuggestion.yes.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1682,7 +1682,7 @@
       }
     },
     "transcribing.stat.audioDone": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.stat.audioDone.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.stat.audioDone.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1724,7 +1724,7 @@
       }
     },
     "transcribing.stat.batteryAtFinish": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.stat.batteryAtFinish.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.stat.batteryAtFinish.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1766,7 +1766,7 @@
       }
     },
     "transcribing.stat.timeLeft": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.stat.timeLeft.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.stat.timeLeft.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1808,7 +1808,7 @@
       }
     },
     "transcribing.stat.wordsSoFar": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.stat.wordsSoFar.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.stat.wordsSoFar.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1850,7 +1850,7 @@
       }
     },
     "transcribing.step.preparing": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.step.preparing.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.step.preparing.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1892,7 +1892,7 @@
       }
     },
     "transcribing.step.reading": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.step.reading.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.step.reading.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1934,7 +1934,7 @@
       }
     },
     "transcribing.step.saving": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.step.saving.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.step.saving.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1976,7 +1976,7 @@
       }
     },
     "transcribing.step.speakers": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.step.speakers.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.step.speakers.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2018,7 +2018,7 @@
       }
     },
     "transcribing.step.words": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.step.words.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.step.words.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2060,7 +2060,7 @@
       }
     },
     "transcribing.stopAndKeepProgress": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.stopAndKeepProgress.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.stopAndKeepProgress.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2102,7 +2102,7 @@
       }
     },
     "transcribing.transcriptSoFar": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.transcriptSoFar.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.transcriptSoFar.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2144,7 +2144,7 @@
       }
     },
     "transcribing.speakerSuggestion": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.speakerSuggestion; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.speakerSuggestion; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2186,7 +2186,7 @@
       }
     },
     "transcribing.stat.audioDoneValue": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.stat.audioDoneValue; named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.stat.audioDoneValue; named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2228,7 +2228,7 @@
       }
     },
     "moments.card.heading.one": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.card.heading (one); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.card.heading (one); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2270,7 +2270,7 @@
       }
     },
     "moments.card.heading.other": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.card.heading (other); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.card.heading (other); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2312,7 +2312,7 @@
       }
     },
     "moments.rowCount.a11y.one": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.rowCount.a11y (one); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.rowCount.a11y (one); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2354,7 +2354,7 @@
       }
     },
     "moments.rowCount.a11y.other": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, moments.rowCount.a11y (other); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, moments.rowCount.a11y (other); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2396,7 +2396,7 @@
       }
     },
     "speakers.backgroundVoice.hidden.one": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.hidden (one); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.hidden (one); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2438,7 +2438,7 @@
       }
     },
     "speakers.backgroundVoice.hidden.other": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.hidden (other); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.hidden (other); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2480,7 +2480,7 @@
       }
     },
     "speakers.backgroundVoice.toast.count.one": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.toast.count (one); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.toast.count (one); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2522,7 +2522,7 @@
       }
     },
     "speakers.backgroundVoice.toast.count.other": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.toast.count (other); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.toast.count (other); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2564,7 +2564,7 @@
       }
     },
     "transcribing.eta.minutes.one": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.eta.minutes (one); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.eta.minutes (one); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2606,7 +2606,7 @@
       }
     },
     "transcribing.eta.minutes.other": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, transcribing.eta.minutes (other); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, transcribing.eta.minutes (other); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2648,7 +2648,7 @@
       }
     },
     "speakers.backgroundVoice.toast.namedAndBackground.one": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.toast.namedAndBackground (one); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.toast.namedAndBackground (one); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2690,7 +2690,7 @@
       }
     },
     "speakers.backgroundVoice.toast.namedAndBackground.other": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, speakers.backgroundVoice.toast.namedAndBackground (other); named placeholders stay verbatim.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, speakers.backgroundVoice.toast.namedAndBackground (other); named placeholders stay verbatim.",
       "extractionState": "manual",
       "localizations": {
         "en": {

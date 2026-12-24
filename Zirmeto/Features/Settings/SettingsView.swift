@@ -336,9 +336,10 @@ private struct SettingsForm: View {
             .listRowBackground(Color.card)
             .listRowSeparatorTint(Color.line)
             Section {
-                Button { router.push(.licenseText(.modelSources)) } label: {
-                    SettingsAnswerRow(title: SettingsPhase2Copy.whereFrom, answer: "")
+                Button { router.push(.modelGuide) } label: {
+                    SettingsAnswerRow(title: ModelGuideCopy.entry, answer: "")
                 }
+                .accessibilityIdentifier("modelGuideRow")
             } header: { Text(SettingsPhase2Copy.goingOnline).padding(.top, 24) } footer: { Text(SettingsPhase2Copy.online) }
             .listRowBackground(Color.card)
             .listRowSeparatorTint(Color.line)

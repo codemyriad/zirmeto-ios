@@ -2,7 +2,7 @@
   "sourceLanguage": "en",
   "strings": {
     "models.semanticSearch.description.short": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.semanticSearch.description.short.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.semanticSearch.description.short.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -44,7 +44,7 @@
       }
     },
     "models.semanticSearch.downloadFailed": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.semanticSearch.downloadFailed.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.semanticSearch.downloadFailed.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -86,7 +86,7 @@
       }
     },
     "models.semanticSearch.downloadNoSpace": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.semanticSearch.downloadNoSpace.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.semanticSearch.downloadNoSpace.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -128,7 +128,7 @@
       }
     },
     "models.semanticSearch.downloadOffline": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.semanticSearch.downloadOffline.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.semanticSearch.downloadOffline.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -170,7 +170,7 @@
       }
     },
     "models.semanticSearch.downloadTimedOut": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.semanticSearch.downloadTimedOut.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.semanticSearch.downloadTimedOut.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -212,7 +212,7 @@
       }
     },
     "models.semanticSearch.name": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.semanticSearch.name.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.semanticSearch.name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -254,7 +254,7 @@
       }
     },
     "models.semanticSearch.removeFailed": {
-      "comment": "Generated from shared UX revision aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7, models.semanticSearch.removeFailed.",
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.semanticSearch.removeFailed.",
       "extractionState": "manual",
       "localizations": {
         "en": {

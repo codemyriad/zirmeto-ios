@@ -125,6 +125,8 @@ private struct RouteDestination: View {
         case .modelDownload(let noteID, let part, let fromSwitch):
             ModelDownloadView(noteID: noteID, part: part, declineTurnsOff: fromSwitch == true).id(route)
         case .parakeetDownload: ModelDownloadView(noteID: nil, parakeetOnly: true)
+        case .modelGuide: ModelGuideView(onOpenFileDetails: { router.push(.modelFileDetails) })
+        case .modelFileDetails: ModelFileDetailsView()
         }
     }
 }

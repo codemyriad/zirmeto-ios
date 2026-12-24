@@ -406,6 +406,7 @@ extension AppEnvironment {
                   semanticModelReady: arguments.contains("--semantic-model-ready"),
                   semanticModelOffline: arguments.contains("--semantic-model-offline"),
                   semanticModelHoldDownload: arguments.contains("--semantic-model-hold-download"),
+                  stagePartialSpeakerDownload: arguments.contains("--stage-partial-speaker-download"),
                   inProcess: inProcess, token: token)
         environment.holdArchiveExport = arguments.contains("--hold-archive-export")
         environment.suppressVoicesQuestion = !arguments.contains("--ask-voices")
@@ -442,6 +443,7 @@ extension AppEnvironment {
                           semanticModelReady: Bool = false,
                           semanticModelOffline: Bool = false,
                           semanticModelHoldDownload: Bool = false,
+                          stagePartialSpeakerDownload: Bool = false,
                           inProcess: Bool = false, token: String = "") -> AppEnvironment {
         let storage = UITestStorage.generation(reset: reset, inProcess: inProcess)
         let root = storage.root
@@ -529,6 +531,16 @@ extension AppEnvironment {
             value.speechModels = speechModels
         }
         if let speechFailure { value.transcriber = FakeUnavailableTranscriber(speechFailure == "hardware" ? .model : .unsupportedLanguage) }
+        if stagePartialSpeakerDownload, let download = ModelCatalog.diarizationModel.download {
+            let stage = ModelCatalog.diarization.staging(in: value.models)
+            try? FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+            let partURL = stage.appendingPathComponent("\(download.sha256).part")
+            FileManager.default.createFile(atPath: partURL.path, contents: nil)
+            if let handle = try? FileHandle(forWritingTo: partURL) {
+                try? handle.truncate(atOffset: 20_000_000)
+                try? handle.close()
+            }
+        }
         value.semanticSearchModels = makeTestingSemanticSearchModels(
             root: value.models,
             readyFlag: semanticModelReady,

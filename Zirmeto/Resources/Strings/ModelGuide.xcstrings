@@ -1,0 +1,1644 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "models.guide.details": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.details.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model credits and file details"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crediti dei modelli e dettagli dei file"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crédits des modèles et détails des fichiers"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créditos de los modelos y detalles de los archivos"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créditos dos modelos e detalhes dos arquivos"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créditos dos modelos e detalhes dos ficheiros"
+          }
+        }
+      }
+    },
+    "models.guide.details.address": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.details.address.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File address"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indirizzo del file"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adresse du fichier"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dirección del archivo"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endereço do arquivo"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endereço do ficheiro"
+          }
+        }
+      }
+    },
+    "models.guide.details.checksum": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.details.checksum.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checksum"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Somma di controllo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Somme de contrôle"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suma de comprobación"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soma de verificação"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soma de verificação"
+          }
+        }
+      }
+    },
+    "models.guide.details.credits": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.details.credits.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Credits"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riconoscimenti"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crédits"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créditos"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créditos"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créditos"
+          }
+        }
+      }
+    },
+    "models.guide.details.installed": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.details.installed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed size"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dimensioni dopo l’installazione"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taille après installation"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tamaño tras la instalación"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tamanho após a instalação"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tamanho após a instalação"
+          }
+        }
+      }
+    },
+    "models.guide.details.licence": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.details.licence.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licence"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licenza"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licence"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licencia"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licença"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licença"
+          }
+        }
+      }
+    },
+    "models.guide.details.source": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.details.source.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fonte"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fuente"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fonte"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fonte"
+          }
+        }
+      }
+    },
+    "models.guide.draft": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.draft.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After transcription, Zirmeto can draft a title without another download."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dopo la trascrizione, Zirmeto può proporre un primo titolo senza altri download."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Après la transcription, Zirmeto peut proposer un premier titre sans téléchargement supplémentaire."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tras la transcripción, Zirmeto puede proponer un primer título sin descargar nada más."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Após a transcrição, o Zirmeto pode sugerir um título inicial sem baixar mais nada."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Após a transcrição, o Zirmeto pode sugerir um título inicial sem transferir mais nada."
+          }
+        }
+      }
+    },
+    "models.guide.entry": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.entry.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What can I download?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cosa posso scaricare?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Que puis-je télécharger ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Qué puedo descargar?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que posso baixar?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que posso transferir?"
+          }
+        }
+      }
+    },
+    "models.guide.nano": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.nano.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With Cohere Transcribe 2 Nano, you can transcribe in Chinese even offline."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con Cohere Transcribe 2 Nano puoi trascrivere in cinese anche offline."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avec Cohere Transcribe 2 Nano, vous pouvez transcrire en chinois même hors ligne."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con Cohere Transcribe 2 Nano puedes transcribir en chino incluso sin conexión."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Com o Cohere Transcribe 2 Nano, você pode transcrever em chinês mesmo sem internet."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Com o Cohere Transcribe 2 Nano, pode transcrever em chinês mesmo sem ligação à Internet."
+          }
+        }
+      }
+    },
+    "models.guide.nano.languages": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.nano.languages.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arabo, cinese, coreano, francese, giapponese, greco, inglese, italiano, olandese, polacco, portoghese, spagnolo, tedesco, vietnamita"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allemand, anglais, arabe, chinois, coréen, espagnol, français, grec, italien, japonais, néerlandais, polonais, portugais, vietnamien"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alemán, árabe, chino, coreano, español, francés, griego, inglés, italiano, japonés, neerlandés, polaco, portugués, vietnamita"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alemão, árabe, chinês, coreano, espanhol, francês, grego, holandês, inglês, italiano, japonês, polonês, português, vietnamita"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alemão, árabe, chinês, coreano, espanhol, francês, grego, inglês, italiano, japonês, neerlandês, polaco, português, vietnamita"
+          }
+        }
+      }
+    },
+    "models.guide.nano.offer": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.nano.offer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cohere Transcribe 2 Nano lets you transcribe offline in 14 languages."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con Cohere Transcribe 2 Nano puoi trascrivere offline in 14 lingue."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avec Cohere Transcribe 2 Nano, vous pouvez transcrire hors ligne dans 14 langues."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con Cohere Transcribe 2 Nano puedes transcribir sin conexión en 14 idiomas."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Com o Cohere Transcribe 2 Nano, você pode transcrever sem internet em 14 idiomas."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Com o Cohere Transcribe 2 Nano, pode transcrever sem ligação à Internet em 14 línguas."
+          }
+        }
+      }
+    },
+    "models.guide.nano.question": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.nano.question.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can I transcribe a meeting in Chinese?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posso trascrivere una riunione in cinese?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puis-je transcrire une réunion en chinois ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Puedo transcribir una reunión en chino?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posso transcrever uma reunião em chinês?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posso transcrever uma reunião em chinês?"
+          }
+        }
+      }
+    },
+    "models.guide.offline": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.offline.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once installed, this works offline."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dopo l’installazione funziona offline."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Après l’installation, cette fonction est disponible hors ligne."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tras la instalación, funciona sin conexión."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Após a instalação, funciona sem internet."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Após a instalação, funciona sem ligação à Internet."
+          }
+        }
+      }
+    },
+    "models.guide.parakeet": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.parakeet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parakeet Ultra lets you transcribe offline in 25 European languages, including Greek and Ukrainian."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con Parakeet Ultra puoi trascrivere offline in 25 lingue europee, tra cui greco e ucraino."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avec Parakeet Ultra, vous pouvez transcrire hors ligne dans 25 langues européennes, dont le grec et l’ukrainien."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con Parakeet Ultra puedes transcribir sin conexión en 25 idiomas europeos, entre ellos griego y ucraniano."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Com o Parakeet Ultra, você pode transcrever sem internet em 25 idiomas europeus, incluindo grego e ucraniano."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Com o Parakeet Ultra, pode transcrever sem ligação à Internet em 25 línguas europeias, incluindo grego e ucraniano."
+          }
+        }
+      }
+    },
+    "models.guide.parakeet.languages": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.parakeet.languages.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Ukrainian"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bulgaro, ceco, croato, danese, estone, finlandese, francese, greco, inglese, italiano, lettone, lituano, maltese, olandese, polacco, portoghese, rumeno, russo, slovacco, sloveno, spagnolo, svedese, tedesco, ucraino, ungherese"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allemand, anglais, bulgare, croate, danois, espagnol, estonien, finnois, français, grec, hongrois, italien, letton, lituanien, maltais, néerlandais, polonais, portugais, roumain, russe, slovaque, slovène, suédois, tchèque, ukrainien"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alemán, búlgaro, checo, croata, danés, eslovaco, esloveno, español, estonio, finés, francés, griego, húngaro, inglés, italiano, letón, lituano, maltés, neerlandés, polaco, portugués, rumano, ruso, sueco, ucraniano"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alemão, búlgaro, croata, dinamarquês, eslovaco, esloveno, espanhol, estoniano, finlandês, francês, grego, holandês, húngaro, inglês, italiano, letão, lituano, maltês, polonês, português, romeno, russo, sueco, tcheco, ucraniano"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alemão, búlgaro, checo, croata, dinamarquês, eslovaco, esloveno, espanhol, estónio, finlandês, francês, grego, húngaro, inglês, italiano, letão, lituano, maltês, neerlandês, polaco, português, romeno, russo, sueco, ucraniano"
+          }
+        }
+      }
+    },
+    "models.guide.ready.question": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.ready.question.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What can I use right away?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cosa posso usare subito?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Que puis-je utiliser dès maintenant ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Qué puedo usar ya?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que posso usar agora?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que posso usar já?"
+          }
+        }
+      }
+    },
+    "models.guide.ready.recordFirst": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.ready.recordFirst.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can record, save and play meetings offline right away. Transcription, speaker labels and saved voices work offline after a one-time setup download."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puoi registrare, salvare e riprodurre riunioni offline subito. Trascrizione, etichette dei parlanti e voci salvate funzionano offline dopo un unico download di configurazione."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous pouvez enregistrer, sauvegarder et écouter des réunions hors ligne dès maintenant. La transcription, l’identification des intervenants et les voix enregistrées fonctionnent hors ligne après un seul téléchargement de configuration."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puedes grabar, guardar y reproducir reuniones sin conexión de inmediato. La transcripción, las etiquetas de hablantes y las voces guardadas funcionan sin conexión tras una única descarga de configuración."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você pode gravar, salvar e reproduzir reuniões offline agora mesmo. Transcrição, identificação de falantes e vozes salvas funcionam offline após um único download de configuração."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pode gravar, guardar e reproduzir reuniões offline de imediato. Transcrição, identificação de oradores e vozes guardadas funcionam offline após uma única transferência de configuração."
+          }
+        }
+      }
+    },
+    "models.guide.refine": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.refine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you choose, a model on this device can refine the draft. Titles you write stay as you wrote them."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se vuoi, un modello su questo dispositivo può perfezionare la proposta. I titoli che scrivi restano invariati."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si vous le souhaitez, un modèle sur cet appareil peut affiner la proposition. Les titres que vous écrivez restent inchangés."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si quieres, un modelo de este dispositivo puede mejorar la propuesta. Los títulos que escribas no cambian."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se quiser, um modelo neste dispositivo pode aprimorar a sugestão. Os títulos que você escrever ficam como estão."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se quiser, um modelo neste dispositivo pode aperfeiçoar a sugestão. Os títulos que escrever ficam como estão."
+          }
+        }
+      }
+    },
+    "models.guide.remaining": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.remaining.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{size} left to download"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restano {size} da scaricare"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il reste {size} à télécharger"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quedan {size} por descargar"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faltam {size} para baixar"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faltam {size} para transferir"
+          }
+        }
+      }
+    },
+    "models.guide.search": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.search.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search by meaning can find a passage even if you use different words."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La ricerca per significato può trovare un passaggio anche se usi parole diverse."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La recherche par sens peut retrouver un passage même si vous utilisez d’autres mots."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La búsqueda por significado puede encontrar un fragmento aunque uses otras palabras."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A busca por significado pode encontrar um trecho mesmo que você use outras palavras."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pesquisa por significado pode encontrar um excerto mesmo que use outras palavras."
+          }
+        }
+      }
+    },
+    "models.guide.search.question": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.search.question.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What if I forget the exact words?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E se non ricordo le parole esatte?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et si j’oublie les mots exacts ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Y si olvido las palabras exactas?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E se eu esquecer as palavras exatas?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E se me esquecer das palavras exatas?"
+          }
+        }
+      }
+    },
+    "models.guide.speakers.question": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.speakers.question.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Who said what?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chi ha detto cosa?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qui a dit quoi ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Quién dijo qué?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quem disse o quê?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quem disse o quê?"
+          }
+        }
+      }
+    },
+    "models.guide.speech.question": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.speech.question.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which model speaks my language?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quale modello parla la mia lingua?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quel modèle parle ma langue ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Qué modelo habla mi idioma?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qual modelo fala meu idioma?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Que modelo fala a minha língua?"
+          }
+        }
+      }
+    },
+    "models.guide.title": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What can I download?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cosa posso scaricare?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Que puis-je télécharger ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Qué puedo descargar?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que posso baixar?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que posso transferir?"
+          }
+        }
+      }
+    },
+    "models.guide.titles.question": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.titles.question.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do titles need a download?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serve un download per i titoli?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faut-il un téléchargement pour les titres ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Hay que descargar algo para los títulos?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preciso baixar algo para os títulos?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tenho de transferir algo para os títulos?"
+          }
+        }
+      }
+    },
+    "models.guide.voices": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.voices.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once Zirmeto can tell speakers apart, it can also recognise a voice you’ve saved and suggest a name in later meetings."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quando riesce a distinguere le voci, Zirmeto può anche riconoscere una voce che hai salvato e suggerire un nome nelle riunioni successive."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une fois les intervenants distingués, Zirmeto peut aussi reconnaître une voix que vous avez mémorisée et suggérer un nom lors des réunions suivantes."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una vez que distingue a los hablantes, Zirmeto también puede reconocer una voz que hayas guardado y sugerir un nombre en reuniones posteriores."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Depois de distinguir os locutores, o Zirmeto também pode reconhecer uma voz que você salvou e sugerir um nome em reuniões futuras."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Depois de distinguir os oradores, o Zirmeto também pode reconhecer uma voz que guardou e sugerir um nome em reuniões futuras."
+          }
+        }
+      }
+    },
+    "models.guide.wait": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.wait.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can download later on Wi-Fi. Zirmeto keeps your recording."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puoi scaricare più tardi tramite Wi-Fi. Zirmeto conserva la registrazione."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous pouvez télécharger plus tard en Wi-Fi. Zirmeto conserve votre enregistrement."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puedes descargar más tarde con wifi. Zirmeto conserva tu grabación."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você pode baixar depois pelo Wi-Fi. O Zirmeto mantém sua gravação."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pode transferir mais tarde por Wi-Fi. O Zirmeto guarda a sua gravação."
+          }
+        }
+      }
+    },
+    "models.guide.wifi.question": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.wifi.question.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can I wait for Wi-Fi?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posso aspettare il Wi-Fi?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puis-je attendre d’avoir du Wi-Fi ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Puedo esperar a tener wifi?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posso esperar pelo Wi-Fi?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posso esperar pelo Wi-Fi?"
+          }
+        }
+      }
+    },
+    "models.guide.words": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.guide.words.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can already search for words in a transcript."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puoi già cercare parole in una trascrizione."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous pouvez déjà rechercher des mots dans une transcription."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ya puedes buscar palabras en una transcripción."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você já pode buscar palavras em uma transcrição."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já pode pesquisar palavras numa transcrição."
+          }
+        }
+      }
+    },
+    "models.offer.guide.link": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.offer.guide.link.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What can I download?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cosa posso scaricare?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Que puis-je télécharger ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Qué puedo descargar?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que posso baixar?"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que posso transferir?"
+          }
+        }
+      }
+    },
+    "models.selection.noAutoRouting": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.selection.noAutoRouting.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zirmeto does not switch models automatically by language. Choose the model for new meetings here."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zirmeto non cambia modello automaticamente in base alla lingua. Scegli qui il modello per le nuove riunioni."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zirmeto ne change pas de modèle automatiquement selon la langue. Choisissez ici le modèle pour les nouvelles réunions."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zirmeto no cambia de modelo automáticamente según el idioma. Elige aquí el modelo para las reuniones nuevas."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Zirmeto não troca de modelo automaticamente conforme o idioma. Escolha aqui o modelo para novas reuniões."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Zirmeto não muda de modelo automaticamente consoante a língua. Escolha aqui o modelo para novas reuniões."
+          }
+        }
+      }
+    },
+    "models.status.downloaded": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.status.downloaded.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaded"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scaricato"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Téléchargé"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descargado"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baixado"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transferido"
+          }
+        }
+      }
+    },
+    "models.status.downloading": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.status.downloading.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading, {percent}%"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download, {percent}%"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Téléchargement, {percent} %"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descargando, {percent} %"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baixando, {percent}%"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A transferir, {percent}%"
+          }
+        }
+      }
+    },
+    "models.status.inUse": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.status.inUse.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In use for new meetings"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso per le nuove riunioni"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utilisé pour les nouvelles réunions"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En uso para reuniones nuevas"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em uso para novas reuniões"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em uso para novas reuniões"
+          }
+        }
+      }
+    },
+    "models.status.needsTellApart": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.status.needsTellApart.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs “Tell speakers apart” first"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Richiede prima “Distingui le voci”"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nécessite d’abord « Distinguer les intervenants »"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primero necesita “Distinguir hablantes”"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requer “Distinguir locutores” primeiro"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requer primeiro «Distinguir oradores»"
+          }
+        }
+      }
+    },
+    "models.status.notDownloaded": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.status.notDownloaded.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not downloaded"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non scaricato"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non téléchargé"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin descargar"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não baixado"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não transferido"
+          }
+        }
+      }
+    },
+    "models.status.offUntilTellApart": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.status.offUntilTellApart.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off until “Tell speakers apart” is downloaded"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disattivato finché “Distingui le voci” non è scaricato"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactivé tant que « Distinguer les intervenants » n’est pas téléchargé"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desactivado hasta que se descargue “Distinguir hablantes”"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desativado até baixar “Distinguir locutores”"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desativado até transferir «Distinguir oradores»"
+          }
+        }
+      }
+    },
+    "models.tellSpeakersApart.description": {
+      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.tellSpeakersApart.description.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Labels each voice in a meeting: Speaker 1, Speaker 2 and so on."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dà un’etichetta a ogni voce di una riunione: Voce 1, Voce 2 e così via."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identifie chaque voix d’une réunion : Intervenant 1, Intervenant 2, etc."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etiqueta cada voz de una reunión: Hablante 1, Hablante 2, etc."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identifica cada voz de uma reunião: Locutor 1, Locutor 2 e assim por diante."
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identifica cada voz de uma reunião: Orador 1, Orador 2 e assim por diante."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

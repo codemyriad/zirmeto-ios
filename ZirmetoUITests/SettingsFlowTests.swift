@@ -449,4 +449,59 @@ final class SettingsFlowTests: XCTestCase {
         XCTAssertTrue(error.waitForExistence(within: 15))
         XCTAssertTrue(error.label.contains("No connection"), error.label)
     }
+
+    @MainActor func testTranscriptionOpensOfflineModelGuideAndFileDetailsPreservingState() {
+        let app = openSettings(["--d78", "--d78-capable", "--d78-verified"])
+        openPage(app, "transcriptionRow", title: "Transcription")
+        let cohere = app.buttons["chooseCohereNano"]
+        let parakeet = app.buttons["chooseParakeet"]
+        XCTAssertTrue(cohere.wait(until: NSPredicate(format: "selected == true"), within: 15))
+        parakeet.tap()
+        XCTAssertTrue(parakeet.wait(until: NSPredicate(format: "selected == true"), within: 15))
+
+        let guideRow = app.buttons["modelGuideRow"]
+        reveal(guideRow, in: app)
+        XCTAssertTrue(guideRow.label.contains("What can I download?"), guideRow.label)
+        guideRow.tap()
+
+        XCTAssertTrue(app.navigationBars["What can I download?"].waitForExistence(within: 15))
+        XCTAssertTrue(app.staticTexts["modelGuideSection-nano"].waitForExistence(within: 15))
+        XCTAssertTrue(app.staticTexts["modelGuideNanoTradeoff"].exists)
+        XCTAssertTrue(app.staticTexts["modelGuideRecordFirst"].exists)
+
+        let detailsLink = app.buttons["modelGuideFileDetails"]
+        reveal(detailsLink, in: app)
+        XCTAssertEqual(detailsLink.label, "Model credits and file details")
+        detailsLink.tap()
+
+        XCTAssertTrue(app.navigationBars["Model credits and file details"].waitForExistence(within: 15))
+        XCTAssertTrue(app.otherElements["modelFileDetailsScroll"].waitForExistence(within: 15)
+                      || app.scrollViews["modelFileDetailsScroll"].waitForExistence(within: 15))
+        app.navigationBars["Model credits and file details"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["What can I download?"].waitForExistence(within: 15))
+        app.navigationBars["What can I download?"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["Transcription"].waitForExistence(within: 15))
+
+        // Selection is unchanged after reading the guide and file details.
+        app.scroll(up: false) { parakeet.isHittable }
+        XCTAssertTrue(parakeet.isSelected)
+    }
+
+    @MainActor func testModelGuideScrollsAtAX5() {
+        let app = openSettings([
+            "--d78", "--d78-capable",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge",
+        ])
+        openPage(app, "transcriptionRow", title: "Transcription")
+        let guideRow = app.buttons["modelGuideRow"]
+        reveal(guideRow, in: app)
+        guideRow.tap()
+
+        XCTAssertTrue(app.navigationBars["What can I download?"].waitForExistence(within: 15))
+        let detailsLink = app.buttons["modelGuideFileDetails"]
+        reveal(detailsLink, in: app)
+        XCTAssertTrue(detailsLink.isHittable)
+        detailsLink.tap()
+        XCTAssertTrue(app.navigationBars["Model credits and file details"].waitForExistence(within: 15))
+    }
 }

@@ -20,6 +20,24 @@ extension ModelPart {
     public var models: [ModelDescriptor] { [primary] + extras }
 }
 
+extension ModelDescriptor {
+    /// Compressed bytes still needed over the network to install this model under `root`, subtracting only reusable
+    /// `.part` prefixes and already-decoded artifacts in staging. Zero when the model is ready.
+    public func remainingDownloadBytes(in root: URL) -> Int64 {
+        guard !ready(in: root) else { return 0 }
+        let stage = staging(in: root)
+        return artifacts.reduce(0) { total, artifact in
+            if ModelFiles.length(of: stage.appendingPathComponent(artifact.name)) == artifact.size {
+                return total
+            }
+            if let download = artifact.download {
+                return total + ArtifactFetcher.bytesToFetch(download, in: stage)
+            }
+            return total + ArtifactFetcher.bytesToFetch(artifact, in: stage)
+        }
+    }
+}
+
 /// What a model download still has to install, with the sizes the Model download screen shows and the free space it
 /// checks before the first byte (Android's `ModelPlan`).
 ///
@@ -34,6 +52,11 @@ public struct ModelPlan: Hashable, Sendable {
 
         /// Bytes fetched over the network.
         public var downloadBytes: Int64 { models.reduce(0) { $0 + $1.downloadBytes } }
+
+        /// Compressed bytes still needed over the network under `root`, subtracting reusable partial data.
+        public func remainingDownloadBytes(in root: URL) -> Int64 {
+            models.reduce(0) { $0 + $1.remainingDownloadBytes(in: root) }
+        }
 
         /// Bytes on disk at most while installing: the models install one after another, so every installed file plus
         /// the largest single download being decompressed (`ModelDescriptor.installBytes`).
@@ -59,6 +82,11 @@ public struct ModelPlan: Hashable, Sendable {
 
     /// Every byte the plan fetches over the network.
     public var totalBytes: Int64 { missing.reduce(0) { $0 + $1.downloadBytes } }
+
+    /// Compressed bytes still needed over the network under `root`, subtracting reusable partial data.
+    public func remainingDownloadBytes(in root: URL) -> Int64 {
+        missing.reduce(0) { $0 + $1.remainingDownloadBytes(in: root) }
+    }
 
     /// The total the screen shows: the sum of the rounded part sizes, so the numbers on screen add up (440 + 62 + 26 =
     /// 528 for a fresh install; `mebibytes(totalBytes)` would round the same bytes to 530).

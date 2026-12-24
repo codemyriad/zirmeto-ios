@@ -38,6 +38,10 @@ public enum Route: Codable, Hashable, Sendable {
     case modelDownload(noteID: UUID?, part: ModelPart? = nil, fromSwitch: Bool? = nil)
     /// D78: the speech-only upgrade advertised by the Parakeet suggestion.
     case parakeetDownload
+    /// D-1617: offline model guide ("What can I download?").
+    case modelGuide
+    /// D-1617: technical model credits, file addresses, checksums and licences.
+    case modelFileDetails
 
     public var noteID: UUID? {
         if case .note(let id, _, _) = self { id } else { nil }
