@@ -167,13 +167,19 @@ import ZirmetoNotebook
         ))
         #expect(bookmarkHandoff.pendingRestoration == sentence2)
 
-        // 3. Navigating search to sentence 15 while retaining updates the held passage without dropping the retained transcript.
+        // 3. Navigating search while retaining: an intermediate keystroke matching an early turn (sentence 2)
+        // must NOT drop the retained transcript while search is open; refining to sentence 15 updates the held passage.
         var searchHandoff = TranscriptHandoff()
         searchHandoff.begin(at: sentence12)
+        searchHandoff.navigated(to: sentence2, retainingPrevious: true)
+        #expect(searchHandoff.shouldRetainPrevious(
+            retained: live, replacement: shortDraft, mode: .processing,
+            isQueuedOrFinishing: false, hasSealedTranscript: false, searchActive: true
+        ))
         searchHandoff.navigated(to: sentence15, retainingPrevious: true)
         #expect(searchHandoff.shouldRetainPrevious(
             retained: live, replacement: shortDraft, mode: .processing,
-            isQueuedOrFinishing: false, hasSealedTranscript: false
+            isQueuedOrFinishing: false, hasSealedTranscript: false, searchActive: false
         ))
         #expect(searchHandoff.pendingRestoration == sentence15)
 

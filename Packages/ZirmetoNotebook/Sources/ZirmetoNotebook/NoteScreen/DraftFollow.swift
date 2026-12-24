@@ -112,7 +112,8 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
 
     /// Whether the view should retain `retained` instead of switching to `replacement` yet.
     /// Retains while a replacement transcript is still empty during a live handoff, and while a growing
-    /// draft has not yet covered the reader's held `anchor` passage (or while the user is actively scrolling).
+    /// draft has not yet covered the reader's held `anchor` passage (or while the user is actively scrolling
+    /// or searching within the retained transcript).
     public static func shouldRetainPrevious(
         retained: NoteTranscript,
         replacement: NoteTranscript,
@@ -120,7 +121,8 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
         anchor: TranscriptScrollAnchor?,
         isQueuedOrFinishing: Bool,
         hasSealedTranscript: Bool,
-        userScrolling: Bool = false
+        userScrolling: Bool = false,
+        searchActive: Bool = false
     ) -> Bool {
         guard !retained.isEmpty else { return false }
         if replacement.isEmpty {
@@ -128,7 +130,7 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
                 || mode.showsDraft
                 || (mode.showsReading && hasSealedTranscript)
         }
-        if mode.showsDraft, let anchor, userScrolling || !anchor.isCovered(by: replacement) {
+        if mode.showsDraft, let anchor, userScrolling || searchActive || !anchor.isCovered(by: replacement) {
             return true
         }
         return false
@@ -209,7 +211,8 @@ public struct TranscriptHandoff: Equatable, Sendable {
         mode: NoteMode,
         isQueuedOrFinishing: Bool,
         hasSealedTranscript: Bool,
-        userScrolling: Bool = false
+        userScrolling: Bool = false,
+        searchActive: Bool = false
     ) -> Bool {
         TranscriptScrollAnchor.shouldRetainPrevious(
             retained: retained,
@@ -218,7 +221,8 @@ public struct TranscriptHandoff: Equatable, Sendable {
             anchor: retentionAnchor,
             isQueuedOrFinishing: isQueuedOrFinishing,
             hasSealedTranscript: hasSealedTranscript,
-            userScrolling: userScrolling
+            userScrolling: userScrolling,
+            searchActive: searchActive
         )
     }
 }

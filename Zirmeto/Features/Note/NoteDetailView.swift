@@ -171,7 +171,8 @@ struct NoteDetailView: View {
             mode: mode,
             isQueuedOrFinishing: note.status == .queued || recording.finishingNoteID == noteID,
             hasSealedTranscript: !note.transcript.isEmpty,
-            userScrolling: draftFollow.userScrolling
+            userScrolling: draftFollow.userScrolling,
+            searchActive: model.screen.search != nil
         )
         let activeTranscript = retainsPrevious ? retainedTranscript : primaryTranscript
         let searchKey = TranscriptCache.SearchKey(activeTranscript, query: model.screen.search?.query ?? "")
