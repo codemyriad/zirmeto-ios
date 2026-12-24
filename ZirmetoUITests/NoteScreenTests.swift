@@ -875,39 +875,70 @@ final class NoteScreenTests: XCTestCase {
 
         let anyTurn = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "turn-")).firstMatch
         XCTAssertTrue(anyTurn.waitForExistence(within: 15))
+        let head = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 1 of the continuity check")).firstMatch
         let passage12 = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 12 of the continuity check")).firstMatch
         let passage18 = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 18 of the continuity check")).firstMatch
         let scroll = app.scrollViews["noteReadingScroll"]
         XCTAssertTrue(scroll.waitForExistence(within: 10))
+        let dock = app.otherElements["recordingBottomDock"]
+        func visibleScrollBounds() -> CGRect {
+            var bounds = scroll.frame
+            if dock.exists, !dock.frame.isEmpty {
+                let bottomLimit = min(bounds.maxY, dock.frame.minY)
+                bounds.size.height = max(0, bottomLimit - bounds.minY)
+            }
+            return bounds
+        }
+        func isInViewport(_ element: XCUIElement, centered: Bool = false) -> Bool {
+            guard element.exists else { return false }
+            let frame = element.frame
+            let bounds = visibleScrollBounds()
+            guard !frame.isEmpty, !bounds.isEmpty else { return false }
+            if centered {
+                return frame.midY >= bounds.minY + 20 && frame.midY <= bounds.maxY - 20
+            }
+            return bounds.intersects(frame)
+        }
         let follow = app.staticTexts["uiTestState-draftFollow"]
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
 
-        // Scroll up to Sentence 12 so Stop captures a handoff anchor at Sentence 12.
-        for _ in 0..<10 {
+        // Scroll to Sentence 12 (middle of 24 turns) so Stop captures a handoff anchor at Sentence 12.
+        let scrollUpTowardTop = !isInViewport(head)
+        for _ in 0..<15 {
             if (follow.value as? String) == "scrolling=false,following=false",
-               passage12.exists, scroll.frame.intersects(passage12.frame) {
+               isInViewport(passage12, centered: true) {
                 break
             }
-            let frame = scroll.frame
-            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.minY + frame.height * 0.35))
-            let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.minY + frame.height * 0.72))
+            let bounds = visibleScrollBounds()
+            let topY = bounds.minY + max(24, bounds.height * 0.15)
+            let bottomY = max(topY + 80, bounds.maxY - 72)
+            let startY = scrollUpTowardTop ? topY : bottomY
+            let endY = scrollUpTowardTop ? bottomY : topY
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: startY))
+            let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: endY))
             start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
             _ = poll(within: 5) { (follow.value as? String)?.hasPrefix("scrolling=false") == true }
         }
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage12) },
+                      "Sentence 12 must be visible before stopping Recording")
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=false"))
 
         // Enter Transcribing with a short initial draft (3 sentences) so the live transcript is retained.
         app.buttons["stopRecording"].tap()
         XCTAssertTrue(app.buttons["transcribingDetails"].waitForExistence(within: 15))
         app.appendDraft(sentences: 3)
-        XCTAssertTrue(poll(within: 10) { passage12.exists && scroll.frame.intersects(passage12.frame) })
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage12) },
+                      "Sentence 12 must stay visible while the replacement draft only covers the beginning")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists,
+                       "short replacement draft must not replace the held live transcript before covering it")
 
-        // 1. Scrolling within the retained transcript must NOT release retention to the 3-sentence draft.
-        let frame = scroll.frame
-        let dragStart = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.minY + frame.height * 0.65))
-        let dragEnd = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.minY + frame.height * 0.40))
+        // 1. Scrolling within the retained transcript (toward Sentence 15) must NOT release retention to the 3-sentence draft.
+        let bounds = visibleScrollBounds()
+        let dragStart = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: bounds.minY + bounds.height * 0.65))
+        let dragEnd = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: bounds.minY + bounds.height * 0.40))
         dragStart.press(forDuration: 0, thenDragTo: dragEnd, withVelocity: .slow, thenHoldForDuration: 0)
         XCTAssertTrue(poll(within: 5) { (follow.value as? String)?.hasPrefix("scrolling=false") == true })
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists,
@@ -924,7 +955,7 @@ final class NoteScreenTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["searchCounter"].label, "1 of 1")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists,
                        "search navigation must keep the retained transcript while the replacement draft is too short")
-        XCTAssertTrue(poll(within: 10) { passage18.exists && scroll.frame.intersects(passage18.frame) },
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) },
                       "Sentence 18 must be revealed in the retained transcript")
         app.buttons["Close search"].tap()
         XCTAssertTrue(query.waitForNonExistence(within: 5))
@@ -933,14 +964,14 @@ final class NoteScreenTests: XCTestCase {
         app.appendDraft(sentences: 11)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists,
                        "retained transcript must stay held until the replacement covers the updated Sentence 18 passage")
-        XCTAssertTrue(poll(within: 10) { passage18.exists && scroll.frame.intersects(passage18.frame) })
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) })
 
         // 4. Growing to all 24 sentences covers Sentence 18, handing off cleanly without jumping back to Sentence 12.
         app.appendDraft(sentences: 10)
         XCTAssertTrue(poll(within: 15) {
             app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists
         })
-        XCTAssertTrue(poll(within: 10) { passage18.exists && scroll.frame.intersects(passage18.frame) },
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) },
                       "takeover must preserve the updated Sentence 18 passage")
     }
 
