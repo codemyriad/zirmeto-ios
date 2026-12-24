@@ -45,7 +45,6 @@ struct RootView: View {
             }
         }
         #endif
-        .fullScreenCover(item: $router.fullScreen) { _ in RecordingView() }
         .trashStopConfirmation()
         .alert(RootCopy.errorTitle, isPresented: Binding(get: { errors.current != nil }, set: { if !$0, let id = errors.current?.id { errors.dismiss(id) } }),
                presenting: errors.current) { error in
@@ -113,6 +112,7 @@ private struct RouteDestination: View {
     @ViewBuilder private var screen: some View {
         switch route {
         case .library: LibraryView()
+        case .recording: RecordingSetupView()
         case .note(let id, let query, _):
             // Split-view selection replaces a destination at the same stack depth. Its state belongs to this note.
             NoteDetailView(model: notes.model(id, query: query)).id(id)

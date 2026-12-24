@@ -119,6 +119,23 @@ import ZirmetoEngine
         #expect(!screens.session(a).started, "a fresh open runs it")
     }
 
+    @Test func recordingSetupReplacesWithItsNoteAndIsNotPersisted() {
+        var screens = ScreenStack()
+        screens.show(.recording)
+        #expect(screens.path == [.recording])
+        var restored = ScreenStack()
+        restored.restore(screens.encodedPath)
+        #expect(restored.path.isEmpty, "transient recording setup is never persisted across launches")
+
+        screens.replaceRecording(with: a)
+        #expect(screens.path == [.note(a)])
+        #expect(screens.session(a).opening > 0)
+
+        screens.show(.recording)
+        screens.popRecording()
+        #expect(screens.path == [.note(a)])
+    }
+
     // ports: NoteViewModelTest#searchFromTheLibraryIsPrefilledAndStepsThroughMatches
     /// The kept stack carries no start action and each note's search as the user left it: changed, or closed.
     @Test func theKeptStackCarriesTheSearchesAndNoStartAction() {

@@ -26,6 +26,7 @@ import ZirmetoEngineTesting
     var holdArchiveExport = false
     var suppressVoicesQuestion = false
     var draftClock: PermitClock?
+    var heldAudio: FakeAudioProcessing?
     var modelInstallRecorder: FakeModelInstallRecorder?
     #endif
     var transcriber: any Transcribing
@@ -79,6 +80,7 @@ import ZirmetoEngineTesting
         var failedImportFixture = false
         var importingFixture = false
         var draftSpeakerSuggestion = false
+        var seedBookmarks = false
         var backupExcluded = false
         #endif
     }
@@ -393,6 +395,7 @@ extension AppEnvironment {
                   openFixture: fixture(in: arguments), modelsMissing: arguments.contains("--models-missing"),
                   modelDownloading: arguments.contains("--model-downloading"),
                   holdModelDownload: arguments.contains("--hold-model-download"),
+                  holdCompression: arguments.contains("--hold-compression"),
                   draftGrowing: arguments.contains("--draft-growing"),
                   draftSpeakerSuggestion: draftSpeakerSuggestion,
                   speakersReady: arguments.contains("--speakers-ready"),
@@ -414,6 +417,7 @@ extension AppEnvironment {
         environment.launch.failedImportFixture = arguments.contains("--failed-import-fixture")
         environment.launch.importingFixture = arguments.contains("--importing-fixture")
         environment.launch.draftSpeakerSuggestion = draftSpeakerSuggestion
+        environment.launch.seedBookmarks = arguments.contains("--seed-bookmarks")
         environment.launch.backupExcluded = arguments.contains("--backup-excluded")
         return environment
     }
@@ -433,7 +437,8 @@ extension AppEnvironment {
     /// without Apple speech the default device has no recognizer that can run, so its transcriber refuses every job,
     /// and the background runner never asks for continued processing.
     static func uiTesting(reset: Bool, seed: Seed?, openFixture: OpenFixture? = nil,
-                          modelsMissing: Bool = false, modelDownloading: Bool = false, holdModelDownload: Bool = false, draftGrowing: Bool = false,
+                          modelsMissing: Bool = false, modelDownloading: Bool = false, holdModelDownload: Bool = false,
+                          holdCompression: Bool = false, draftGrowing: Bool = false,
                           draftSpeakerSuggestion: Bool = false,
                           speakersReady: Bool = false, parakeet: Bool = false,
                           microphoneDenied: Bool = false,
@@ -451,6 +456,9 @@ extension AppEnvironment {
         let status: ModelPartStatus = modelsMissing && !bundledSpeech ? .notDownloaded : .ready
         let recognizer: SpeechRecognizer = bundledSpeech ? .whistle : (parakeet ? .parakeet : .appleSpeech)
         let script: FakeTranscriber.Script = switch seed {
+        case .recording where draftGrowing:
+            .growing(TestFixtures.continuityDraft, every: .milliseconds(1_200),
+                     total: Double(TestFixtures.continuityDraft.count) * 3, completes: true)
         case .processing where modelDownloading: .downloading(fraction: 0.46)
         case .processing where draftGrowing:
             .growing(draftSpeakerSuggestion ? TestFixtures.processingSpeakerDraft : TestFixtures.growingDraft,
@@ -473,10 +481,20 @@ extension AppEnvironment {
         // The recording seed tells the speakers apart, as a walk from recording to naming needs; the processing seed's
         // job has its speaker step ahead.
         let analyzer = switch seed {
+        case .recording where draftGrowing: FakeAnalyzer(analysis: TestFixtures.continuityAnalysis, installRecorder: installRecorder)
         case .recording, _ where speakersReady && !modelsMissing: FakeAnalyzer(analysis: TestFixtures.recordingAnalysis, installRecorder: installRecorder)
         case .processing where !modelsMissing: FakeAnalyzer(installRecorder: installRecorder)
         default: FakeAnalyzer(modelIdentity: nil, installRecorder: installRecorder)
         }
+        let heldAudio: FakeAudioProcessing?
+        if holdCompression {
+            let fake = FakeAudioProcessing(duration: 72, opensAnyFile: true)
+            fake.set(held: true)
+            heldAudio = fake
+        } else {
+            heldAudio = nil
+        }
+        let audio: any AudioProcessing = if let heldAudio { heldAudio } else { LocalAudioProcessing() }
         var value = AppEnvironment(
             root: root, defaults: defaults, clock: FixedClock(now: uiTestingNow),
             locale: Locale(identifier: region ?? "en_US"), timeZone: TimeZone(identifier: "UTC") ?? .gmt,
@@ -484,7 +502,8 @@ extension AppEnvironment {
             capture: seed != .recording ? AVCaptureAdapter()
                 : heldCapture ? FakeCapture(levels: TestFixtures.speechLevels, heldAt: TestFixtures.heldCaptureStart) : FakeCapture(),
             microphone: microphoneDenied ? FakeMicrophonePermission(access: .denied, answer: false) : (seed == .recording ? FakeMicrophonePermission() : AVMicrophonePermission() as any MicrophonePermission),
-            liveActivity: ActivityKitAdapter(), playback: AVPlaybackAdapter(captureSeeks: true), audio: LocalAudioProcessing(),
+            liveActivity: ActivityKitAdapter(), playback: AVPlaybackAdapter(captureSeeks: true),
+            audio: audio,
             // A held capture also holds the free space, so its hint reads the same on every run.
             storage: heldCapture ? FakeStorage() : FileSystemStorageProbe(),
             background: platform.continuedProcessing ? uiTestingBackground : uiTestingFiniteBackground,
@@ -494,6 +513,7 @@ extension AppEnvironment {
             models: root.appendingPathComponent("ZirmetoModels", isDirectory: true))
         value.modelInstallRecorder = installRecorder
         value.draftClock = draftClock
+        value.heldAudio = heldAudio
         let pacingStart = uiTestingNow
         value.transcriptionUptimeMs = { Int64((pacingClock.now.timeIntervalSince(pacingStart) * 1_000).rounded()) }
         if bundledSpeech {

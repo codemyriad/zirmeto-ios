@@ -86,11 +86,45 @@ enum TestFixtures {
 
     private static let waveform = (0..<96).map { Float(0.15 + abs(sin(Double($0) * 0.73)) * 0.55) }
 
+    /// 24 distinct speaker turns for Recording -> Transcribing -> Completed scroll-continuity UI tests.
+    static let continuityDraft: [TranscriptSegment] = (0..<24).map { index in
+        let start = Double(index) * 3
+        let speaker = index.isMultiple(of: 2) ? "s1" : "s2"
+        let texts = "Sentence \(index + 1) of the continuity check stays in view.".split(separator: " ").map(String.init)
+        let words = texts.enumerated().map { offset, text in
+            TimedWord(text: (offset == 0 ? "" : " ") + text, start: start + Double(offset) * 0.25,
+                      end: start + Double(offset) * 0.25 + 0.2)
+        }
+        return TranscriptSegment(text: texts.joined(separator: " "), start: start, end: start + 3,
+                                 speakerID: speaker, words: words)
+    }
+
+    /// Speaker turns matching `continuityDraft` across its full 72 s span so Completed keeps distinct turns.
+    static let continuityAnalysis = SpeakerAnalysis(
+        turns: (0..<24).map { index in
+            SpeakerTurn(speakerID: index.isMultiple(of: 2) ? "s1" : "s2",
+                        start: Double(index) * 3, end: Double(index + 1) * 3)
+        },
+        prints: [SpeakerPrint(speakerID: "s1", model: VoiceprintModel.sha256, vector: [1, 0, 0], speechSeconds: 36),
+                 SpeakerPrint(speakerID: "s2", model: VoiceprintModel.sha256, vector: [0, 1, 0], speechSeconds: 36)])
+
+    /// `continuityDraft` as `DraftWord`s for live recording continuity UI tests.
+    static var growingLiveWords: [DraftWord] {
+        continuityDraft.flatMap { segment in
+            (segment.words ?? []).map { word in
+                DraftWord(speaker: segment.speakerID ?? "", startMs: Int64((word.start * 1000).rounded()),
+                          endMs: Int64((word.end * 1000).rounded()),
+                          text: word.text.trimmingCharacters(in: .whitespaces))
+            }
+        }
+    }
+
     /// Writes the notes of `seed` into an empty library. `recognizer` is the device's: a seeded job and its saved
     /// progress are that recognizer's, so they resume where the system has no Apple speech; Apple speech's job is a
     /// legacy one, without an identity.
     static func seed(_ seed: AppEnvironment.Seed, into store: NoteStore, now: Date,
-                     recognizer: SpeechRecognizer, draftSpeakerSuggestion: Bool = false) async throws {
+                     recognizer: SpeechRecognizer, draftSpeakerSuggestion: Bool = false,
+                     seedBookmarks: Bool = false) async throws {
         guard try store.root.isEmptyDirectory else { return }
         var main = fixture(now: now)
         var notes: [Note] = []
@@ -184,7 +218,11 @@ enum TestFixtures {
             silent.duration = fixtureDuration; silent.status = .ready; silent.language = "en-US"; silent.waveform = waveform
             notes += [long(now: now), silent]
         case .processing:
-            notes.append(processingCall(now: now))
+            var call = processingCall(now: now)
+            if seedBookmarks {
+                call.bookmarks = [Bookmark(time: 3.5), Bookmark(time: 500)]
+            }
+            notes.append(call)
         case .statuses:
             notes += statusNotes(now: now)
         }

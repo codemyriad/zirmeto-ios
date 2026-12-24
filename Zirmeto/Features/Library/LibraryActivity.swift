@@ -18,11 +18,11 @@ struct LibraryNotices: View {
 /// The Library retains its recording card and standalone model download banner. Meeting jobs stay in their rows.
 struct LibraryActivity: View {
     @Environment(LibraryScreenModel.self) private var model
-    @Environment(Router.self) private var router
+    @Environment(RecordingStore.self) private var recording
 
     var body: some View {
         if let card = model.recordingCard {
-            RecordingCard(card: card) { router.presentRecording() }
+            RecordingCard(card: card) { recording.returnToRecording() }
         }
         if let banner = model.progress, banner.noteID == nil {
             ProgressBannerCard(banner: banner) { model.openProgress() }
@@ -40,7 +40,10 @@ struct RecordingCard: View {
             HStack(spacing: 14) {
                 Image(systemName: card.paused ? "pause.circle" : "waveform.circle.fill").font(.title).foregroundStyle(Color.recordInk)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(LibraryCopy.recordingCard(card.title, paused: card.paused)).font(.headline).lineLimit(1)
+                    Text(LibraryCopy.recordingCard(card.title, paused: card.paused))
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                     Text(LibraryCopy.tapToReturn).font(.caption).foregroundStyle(Color.muted)
                 }
                 Spacer(minLength: 8)

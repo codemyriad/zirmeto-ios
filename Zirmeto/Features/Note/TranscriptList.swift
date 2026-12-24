@@ -14,6 +14,7 @@ import ZirmetoNotebook
     var maxOffset: CGFloat = 0
     var titleVisibility = MeetingTitleVisibility()
     var titleContentBottom: CGFloat?
+    var visibleAnchor: TranscriptScrollAnchor?
 }
 
 /// The search hits of a transcript, by paragraph, and the current one.
@@ -165,6 +166,26 @@ struct FollowChip: View {
         .shadow(color: Color.shadow, radius: 8, y: 2)
         .padding(.bottom, 16)
         .accessibilityIdentifier("followPlayback")
+    }
+}
+
+/// "Follow live", floating above the bottom dock while recording or transcribing and the user scrolled up.
+struct FollowLiveChip: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(NoteCopy.followLive, systemImage: "arrow.down")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16).frame(minHeight: HitTarget.minimum)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.onInverse)
+        .background(Color.inverse, in: Capsule())
+        .shadow(color: Color.shadow, radius: 8, y: 2)
+        .accessibilityIdentifier("followLive")
+        .padding(.bottom, 16)
     }
 }
 

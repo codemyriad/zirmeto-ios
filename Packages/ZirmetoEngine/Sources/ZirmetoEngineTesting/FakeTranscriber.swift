@@ -14,12 +14,13 @@ public struct FakeTranscriber: Transcribing {
         case frozen(done: TimeInterval, total: TimeInterval, draft: [TranscriptSegment] = [], pace: TimeInterval? = nil)
         /// Downloads the speech model up to `fraction` and never finishes.
         case downloading(fraction: Double)
-        /// Finalizes one of `segments` every `interval`, then never finishes: a draft that grows.
-        case growing([TranscriptSegment], every: Duration, total: TimeInterval)
+        /// Finalizes one of `segments` every `interval`, then either holds or completes once one more `interval` passes.
+        case growing([TranscriptSegment], every: Duration, total: TimeInterval, completes: Bool = false)
         case fails(TranscriptionError)
     }
 
     private let installRecorder: FakeModelInstallRecorder?
+    private let onAssetStatus: (@Sendable () async -> Void)?
     private let clock: any AppClock
     public let script: Script
     private static let resultInterval = Duration.milliseconds(1_200)
@@ -29,8 +30,10 @@ public struct FakeTranscriber: Transcribing {
     public let recognizer: SpeechRecognizer
 
     public init(_ script: Script, status: ModelPartStatus = .ready, recognizer: SpeechRecognizer = .appleSpeech,
-                clock: any AppClock = SystemClock(), installRecorder: FakeModelInstallRecorder? = nil) {
+                clock: any AppClock = SystemClock(), installRecorder: FakeModelInstallRecorder? = nil,
+                onAssetStatus: (@Sendable () async -> Void)? = nil) {
         self.installRecorder = installRecorder
+        self.onAssetStatus = onAssetStatus
         self.script = script; self.status = status; self.recognizer = recognizer; self.clock = clock
     }
 
@@ -63,7 +66,7 @@ public struct FakeTranscriber: Transcribing {
         case .downloading(let fraction):
             events(.preparingModel(.downloading(fraction)))
             while true { try await Task.sleep(for: .seconds(3600)) }
-        case .growing(let segments, let interval, let total):
+        case .growing(let segments, let interval, let total, let completes):
             if recognizer == .whistle {
                 let resumedMs = request.whistleResume?.doneMs ?? 0
                 events(.progress(done: Double(resumedMs) / 1000, total: total))
@@ -81,6 +84,10 @@ public struct FakeTranscriber: Transcribing {
                     events(.progress(done: segment.end, total: total))
                 }
             }
+            if completes {
+                try await clock.sleep(for: interval)
+                return TranscriptionResult(segments: segments)
+            }
             while true { try await Task.sleep(for: .seconds(3600)) }
         case .fails(let error):
             throw error
@@ -97,7 +104,10 @@ public struct FakeTranscriber: Transcribing {
         return TranscriptionResult(segments: segments)
     }
 
-    public func assetStatus(locale: Locale) async -> ModelPartStatus { status }
+    public func assetStatus(locale: Locale) async -> ModelPartStatus {
+        await onAssetStatus?()
+        return status
+    }
 
     /// Reports the download as done at once; nothing is installed, so `assetStatus` stays as it was.
     public func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import ZirmetoEngine
 import ZirmetoNotebook
 
@@ -31,6 +32,7 @@ import ZirmetoNotebook
         var notices: NoticeCenter
         var router: Router
         var ready: @MainActor () async -> Void
+        var recordingNotes: (any RecordingNotes)? = nil
         var precompute: (any RecordingPrecomputing)? = nil
         var liveTranscript: RecordingLiveTranscript? = nil
     }
@@ -40,7 +42,7 @@ import ZirmetoNotebook
         let locale = environment.locale, timeZone = environment.timeZone
         library = parts.library; playback = parts.playback; router = parts.router
         controller = RecordingController(parts: .init(
-            ready: parts.ready, notes: LibraryRecordingNotes(library: parts.library), capture: environment.capture, storage: environment.storage,
+            ready: parts.ready, notes: parts.recordingNotes ?? LibraryRecordingNotes(library: parts.library), capture: environment.capture, storage: environment.storage,
             audio: environment.audio, settings: parts.settings, handoff: ProcessingHandoff(parts.processing),
             consent: .recorded(settings: parts.settings, speech: environment.transcriber, speakers: environment.analyzer,
                                   parakeetReady: { [models = environment.models] in ModelCatalog.parakeet.ready(in: models) }),
@@ -59,9 +61,21 @@ import ZirmetoNotebook
         recovery = CaptureRecovery(audio: environment.audio, repairer: CAFCaptureRepairer(), clock: environment.clock,
                                    recoveredTitle: { RecordingCopy.recoveredTitle(RecordingTitles.day($0, locale: locale, timeZone: timeZone)) })
         screen.onEffect = { [weak self] in self?.perform($0) }
+        router.onRecordingSetupRemoved = { [weak self] in self?.screen.cancelPendingStart() }
+        router.onPathChanged = { [weak self] old, new in self?.handlePathChange(from: old, to: new) }
         let clock = environment.clock
         controller.onCompressionFailed = { [weak self] _ in self?.compressionFailedAt = clock.now }
-        controller.observe { [weak self] state in self?.playback.setBlocked(state.inProgress) }
+        controller.onStartCommitted = { [weak self] noteID in
+            guard let self, self.router.path.last == .recording else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                self.router.replaceRecording(with: noteID)
+            }
+        }
+        controller.observe { [weak self] state in
+            self?.playback.setBlocked(state.inProgress)
+        }
         RecordingIntentRouter.handler = { [weak self] action, noteID in self?.perform(action, for: noteID) }
     }
 
@@ -80,15 +94,29 @@ import ZirmetoNotebook
         return controller.finalizing.first
     }
 
-    /// Shows the Recording screen and starts a recording there, or returns to the one in progress.
+    /// The note belonging to an active or finishing recording (nil while idle, starting, or ended).
+    private var inProgressNoteID: UUID? {
+        switch state {
+        case .active(let active): active.noteID
+        case .finishing(let id): id
+        case .idle, .starting, .ended: nil
+        }
+    }
+
+    /// Shows the Recording screen in the unified meeting view and starts a recording there, or returns to the one in progress.
+    /// Every fresh capture uses the transient `.recording` setup route rather than reopening a previous failed note.
     func start() async {
-        router.presentRecording()
+        router.presentRecording(noteID: inProgressNoteID)
         await screen.enter()
     }
 
-    /// Back to the recording in progress (the Live Activity's tap).
+    /// Back to the recording in progress (the Live Activity's tap or Library active recording card).
     func returnToRecording() {
-        if state.inProgress || screen.ended != nil { router.presentRecording() }
+        if let id = inProgressNoteID ?? screen.ended?.noteID {
+            router.presentRecording(noteID: id)
+        } else if state.inProgress || screen.ended != nil {
+            router.presentRecording()
+        }
     }
 
     /// "Mark a moment": a bookmark at the time captured now.
@@ -136,19 +164,38 @@ import ZirmetoNotebook
         if kind == .recCompressionFailed { compressionFailedAt = nil }
     }
 
+    /// Track departure from the topmost active, finishing, or finish-lookup recording note (native Back, iPad
+    /// sidebar selection, or another meeting pushed on top via notification) so deferred `.openNote` navigation
+    /// after sealing or model lookup never hijacks the user's newer route.
+    private func handlePathChange(from old: [Route], to new: [Route]) {
+        guard let id = inProgressNoteID ?? screen.pendingFinishNoteID else { return }
+        let wasTop = old.last?.noteID == id
+        let isTop = new.last?.noteID == id
+        if wasTop && !isTop {
+            screen.markDismissed()
+        }
+    }
+
     // MARK: Effects
 
     private func perform(_ effect: RecordingEffect) {
         switch effect {
         case .close:
-            router.dismissRecording()
+            router.dismissRecording(activeNoteID: inProgressNoteID ?? screen.ended?.noteID)
         case .openSettings:
             openSystemSettings()
         case .show:
-            router.presentRecording()
+            router.presentRecording(noteID: inProgressNoteID ?? screen.ended?.noteID)
         case .openNote(let id, let modelDownload):
-            router.dismissRecording()
-            router.openNote(id)
+            if router.path.last == .recording {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    router.replaceRecording(with: id)
+                }
+            } else {
+                router.openNote(id)
+            }
             if modelDownload { router.offerModelDownload(for: id) }
         }
     }

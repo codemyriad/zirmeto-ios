@@ -68,6 +68,7 @@ enum NoteCopy {
     static let nameThisSpeaker = String(localized: "Name this speaker", table: "Note")
     static let auto = String(localized: "auto", table: "Note", comment: "Badge of a speaker named automatically from a saved voice")
     static let playFromStartOfTurn = String(localized: "Play from start of turn", table: "Note")
+    static let followLive = String(localized: "Follow live", table: "Note")
     static let followPlayback = String(localized: "Follow playback", table: "Note")
     static let editPassage = String(localized: "Edit passage", table: "Note")
     static let markThisMoment = MeetingPhase1Copy.markThisMoment

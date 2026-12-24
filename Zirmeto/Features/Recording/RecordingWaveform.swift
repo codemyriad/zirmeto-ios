@@ -5,8 +5,9 @@ import ZirmetoNotebook
 /// Observe meter samples here, never in the screen's layout, title or controls.
 struct LiveRecordingWaveform: View {
     let screen: RecordingScreenModel
+    var compact = false
     var body: some View {
-        RecordingWaveform(bars: screen.controller.bars, isPaused: screen.phase != .recording)
+        RecordingWaveform(bars: screen.controller.bars, isPaused: screen.phase != .recording, compact: compact)
     }
 }
 
@@ -14,9 +15,11 @@ struct LiveRecordingWaveform: View {
 struct RecordingWaveform: View {
     let bars: WaveformBars
     var isPaused = false
+    var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 96
+    @ScaledMetric(relativeTo: .body) private var fullHeight: CGFloat = 96
+    @ScaledMetric(relativeTo: .subheadline) private var compactHeight: CGFloat = 28
 
     var body: some View {
         Group {
@@ -26,7 +29,7 @@ struct RecordingWaveform: View {
                 RecordingWaveformCanvas(frame: WaveformAnimation.still(bars), isPaused: isPaused)
             }
         }
-        .frame(height: height)
+        .frame(height: compact ? compactHeight : fullHeight)
         .clipped()
         .accessibilityElement()
         .accessibilityAddTraits(.isImage)
@@ -70,8 +73,8 @@ private struct RecordingWaveformCanvas: View {
                 if fresh { freshPath.addRoundedRect(in: rect, cornerSize: CGSize(width: 2, height: 2)) }
                 else { historyPath.addRoundedRect(in: rect, cornerSize: CGSize(width: 2, height: 2)) }
             }
-            context.fill(historyPath, with: .color(Color.recordingSecondary))
-            context.fill(freshPath, with: .color(Color.recordingAccent))
+            context.fill(historyPath, with: .color(Color.muted.opacity(0.45)))
+            context.fill(freshPath, with: .color(Color.record))
         }
     }
 }

@@ -44,10 +44,10 @@ import ZirmetoNotebook
         let router = test.graph.router
         router.path = [.note(first.id), .settings]
         router.presentRecording()
+        #expect(router.path.last == .recording)
         await DeepLinkHandler(router: router, library: test.graph.library, processing: test.graph.processing,
                               recording: test.graph.recording, ready: {}).handle(.note(first.id))
         #expect(router.path == [.note(first.id)])
-        #expect(router.fullScreen == nil)
         await DeepLinkHandler(router: router, library: test.graph.library, processing: test.graph.processing,
                               recording: test.graph.recording, ready: {}).handle(.note(second.id))
         #expect(router.path == [.note(first.id), .note(second.id)])

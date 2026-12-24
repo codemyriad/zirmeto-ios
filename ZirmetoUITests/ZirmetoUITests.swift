@@ -282,8 +282,9 @@ final class ZirmetoUITests: XCTestCase {
         app.buttons["recordButton"].tap()
         let pause = app.buttons["Pause recording"]
         XCTAssertTrue(pause.waitForEnabled(within: 8))
-        let title = app.textFields["recordingTitle"]
-        XCTAssertEqual(title.value as? String, "Voice note 8 Oct, 09:41", "the field starts with the default title")
+        let title = app.staticTexts["noteTitle"]
+        XCTAssertTrue(title.waitForExistence(within: 5))
+        XCTAssertEqual(title.label, "Voice note 8 Oct, 09:41", "the header starts with the default title")
         XCTAssertTrue(app.images["Microphone level, last 7 seconds"].exists || app.otherElements["Microphone level, last 7 seconds"].exists)
         XCTAssertFalse(app.staticTexts["PCM 48 kHz"].exists)
         capture("Recording")

@@ -383,4 +383,37 @@ import ZirmetoNotebook
         await uncachedSheet.open(draft: nil) { _ in }
         #expect(uncachedSheet.displayedRoster.map(\.speakerID) == ["s2", "s3", "s1"])
     }
+
+    nonisolated private static func isOnMainThread() -> Bool { Thread.isMainThread }
+
+    @Test func draftNamesSubscriptionAndCancellationRunOffMainActor() async {
+        let subscribed = AsyncStream.makeStream(of: Bool.self)
+        let terminated = AsyncStream.makeStream(of: Bool.self)
+        var ports = fake.ports
+        ports.draftNames = { _ in
+            subscribed.continuation.yield(Self.isOnMainThread())
+            return AsyncStream { continuation in
+                continuation.onTermination = { _ in
+                    terminated.continuation.yield(Self.isOnMainThread())
+                }
+                continuation.yield(DraftNames(labels: ["s1": "Alex"]))
+            }
+        }
+        let offMainModel = NoteScreenModel(noteID: model.noteID, ports: ports)
+        offMainModel.appeared(start: nil)
+
+        var subIter = subscribed.stream.makeAsyncIterator()
+        let subscribedOnMain = await subIter.next()
+        #expect(subscribedOnMain == false, "draftNames subscription setup must run off MainActor")
+
+        // Wait until the yielded DraftNames reaches the model on MainActor.
+        while offMainModel.draftNames.labels["s1"] != "Alex" {
+            await Task.yield()
+        }
+
+        offMainModel.disappeared()
+        var termIter = terminated.stream.makeAsyncIterator()
+        let terminatedOnMain = await termIter.next()
+        #expect(terminatedOnMain == false, "draftNames cancellation/onTermination must run off MainActor")
+    }
 }

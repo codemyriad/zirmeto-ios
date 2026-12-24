@@ -138,6 +138,11 @@ extension XCUIApplication {
         XCUIDevice.shared.system.open(URL(string: "zirmeto://ui-test/append-draft?count=\(sentences)")!)
     }
 
+    /// Releases held post-recording compression when launched with `--hold-compression`.
+    @MainActor func releaseCompression() {
+        XCUIDevice.shared.system.open(URL(string: "zirmeto://ui-test/release-compression")!)
+    }
+
     /// Launches and waits until the app's launch work is done: the seed written, the library read and any fixture note
     /// opened. A step taken before that, on a busy machine, could find an empty screen.
     ///
@@ -171,7 +176,7 @@ extension XCUIApplication {
     private static let options: [String: Bool] = [
         "--ui-testing": false, "--reset-test-data": false, "--seed-test-data": false, "--seed": true,
         "--open-fixture": true, "--models-missing": false, "--notifications-denied": false, "--capture-held": false,
-        "--draft-speaker-suggestion": false, "--hold-archive-export": false, "--ask-voices": false,
+        "--draft-speaker-suggestion": false, "--hold-archive-export": false, "--hold-compression": false, "--ask-voices": false,
     ]
     /// The system arguments of the process this runner launched last; nil when a new process must come first.
     private static var processArguments: [String]?

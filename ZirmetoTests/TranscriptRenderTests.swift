@@ -30,10 +30,14 @@ import ZirmetoNotebook
     private struct ReadingHost: View {
         let reading: ReadingModel
         let model: NoteScreenModel
+        @State private var draftFollow = DraftFollow()
         var body: some View {
-            NoteReadingScroll(note: reading.note, mode: .reading, transcript: reading.cache.sealed(reading.key),
+            let sealed = reading.cache.sealed(reading.key)
+            NoteReadingScroll(note: reading.note, mode: .reading, transcript: sealed, activeTranscript: sealed,
+                              retainsPrevious: false,
                               subtitle: nil, matches: [], current: 0, model: model, cache: reading.cache,
-                              actions: TranscriptActions(), suggestion: { _ in nil })
+                              actions: TranscriptActions(), suggestion: { _ in nil },
+                              openDetails: {}, draftFollow: $draftFollow, handoff: .constant(TranscriptHandoff()), followLiveTrigger: 0)
         }
     }
 

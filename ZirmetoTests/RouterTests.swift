@@ -124,11 +124,16 @@ import ZirmetoEngine
         XCTAssertEqual(restored.path, [.note(a), .savedVoices], "an unreadable saved stack changes nothing")
     }
 
-    func testRecordingIsAFullScreenCover() {
+    func testRecordingLivesInTheNavigationStackAndReplacesWithItsNote() {
         let router = Router()
         router.presentRecording()
-        XCTAssertEqual(router.fullScreen, .recording)
-        router.dismissRecording()
-        XCTAssertNil(router.fullScreen)
+        XCTAssertEqual(router.path, [.recording])
+        let id = UUID()
+        router.replaceRecording(with: id)
+        XCTAssertEqual(router.path, [.note(id)])
+        router.dismissRecording(activeNoteID: id)
+        XCTAssertTrue(router.path.isEmpty)
+        router.presentRecording(noteID: id)
+        XCTAssertEqual(router.path, [.note(id)])
     }
 }

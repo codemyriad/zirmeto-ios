@@ -3,6 +3,8 @@ import Foundation
 
 /// The mode of the Note screen (Android `NoteMode`): one destination whose body follows the note's job and audio.
 public enum NoteMode: Hashable, Sendable {
+    /// An active live recording (`note.status == .recording`): compact recording strip, live transcript and recording dock.
+    case recording
     /// A plain note (or one whose job waits for consent): the plain audio banner and the player.
     case audioOnly
     /// A queued job: the Queued card, `ahead` jobs before it; over a transcript, the reading content follows.
@@ -19,8 +21,9 @@ public enum NoteMode: Hashable, Sendable {
     case unplayable
 
     /// The mode for `note` with its `job` (nil without one); `ahead` counts the jobs that run before a queued one.
-    /// First match wins: unplayable, queued, processing, paused, failed, reading, audio only.
+    /// First match wins: recording, unplayable, queued, processing, paused, failed, reading, audio only.
     public static func of(_ note: Note, job: Job?, ahead: Int = 0) -> NoteMode {
+        if note.status == .recording { return .recording }
         let document = note.hasDocument
         if case .unplayable = note.audio { return .unplayable }
         switch job?.state {
@@ -44,12 +47,17 @@ public enum NoteMode: Hashable, Sendable {
         }
     }
 
-    /// The mode has a player: all but processing and unplayable.
+    /// The mode has a player: all but recording, processing and unplayable.
     public var hasPlayer: Bool {
         switch self {
-        case .processing, .unplayable: false
+        case .recording, .processing, .unplayable: false
         default: true
         }
+    }
+
+    /// Whether the transcript grows live (recording or transcribing), enabling Follow live auto-scroll.
+    public var isLive: Bool {
+        self == .recording || self == .processing
     }
 
     /// The reading content (transcript, chips, trust banner) shows, alone or below a card or banner.
@@ -76,6 +84,7 @@ extension NoteMode {
     /// first, comes below a Queued card or a failure banner, and the card comes before the banners.
     public var sections: [NoteSection] {
         switch self {
+        case .recording: [.card, .banners]
         case .reading: [.chips, .banners]
         case .queued(_, let overDocument): overDocument ? [.card, .chips, .banners] : [.card, .banners]
         case .processing: [.card, .banners]
@@ -178,7 +187,9 @@ public struct NoteSubtitle: Hashable, Sendable {
     public var provenance: MeetingProvenance = .own
 
     /// Reading keeps the same resolved meeting date and duration as the other modes (L-44).
+    /// During active recording, the live timer sits in the pinned recording strip directly below the title.
     public static func of(_ note: Note, mode: NoteMode, now: Date, calendar: Calendar) -> NoteSubtitle? {
+        if mode == .recording { return nil }
         return NoteSubtitle(day: note.meetingTime.day(in: calendar).map { DayGroups.key($0, now: now, calendar: calendar) } ?? .undated,
                             createdAt: note.createdAt, meetingTime: note.meetingTime,
                             duration: note.duration, provenance: MeetingProvenance.of(note))

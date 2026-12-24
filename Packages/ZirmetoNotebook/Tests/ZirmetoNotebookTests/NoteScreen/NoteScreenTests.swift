@@ -61,6 +61,14 @@ import Testing
         #expect(NoteMode.failed(overDocument: false).showsDraft, "a failure without a transcript shows the draft so far")
         #expect(NoteSubtitle.of(note, mode: .reading, now: note.createdAt, calendar: .current) != nil,
                 "reading retains the meeting date and duration")
+
+        var live = note
+        live.status = .recording; live.audio = .live; live.transcript = []
+        let recording = NoteMode.of(live, job: nil)
+        #expect(recording == .recording)
+        #expect(recording.isLive && !recording.hasPlayer && !recording.showsDraft && !recording.showsReading)
+        #expect(recording.sections == [.card, .banners])
+        #expect(NoteSubtitle.of(live, mode: recording, now: live.createdAt, calendar: .current) == nil)
     }
 
     @Test(arguments: [MeetingTime.unknown, .instant(Date(timeIntervalSince1970: 0)), .local("1970-01-01T00:15:00")])

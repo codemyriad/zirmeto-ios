@@ -62,6 +62,8 @@ public final class RecordingScreenModel {
     /// Waiting for microphone access to start.
     public private(set) var pendingStart = false
     public private(set) var ended: Ended?
+    /// The note whose saved finish is awaiting the speech-model lookup before emitting `.openNote`.
+    public private(set) var pendingFinishNoteID: UUID?
     /// The capture as last shown, for the title and time while it is being saved.
     @ObservationIgnored private var shown: ActiveRecording?
     /// Layout observes lifecycle facts independently of the once-per-second duration.
@@ -130,6 +132,17 @@ public final class RecordingScreenModel {
                           ended: endedOutcome).first
     }
 
+    /// The banner to show inside `NoteDetailView` for `noteID`. When an automatic stop retained audio and the
+    /// user is already viewing that note, strip the redundant `.openNote` action and make the notice dismissible.
+    public func inNoteBanner(for noteID: UUID) -> BannerSpec? {
+        guard var spec = banner else { return nil }
+        if ended?.noteID == noteID {
+            spec.actions.removeAll { $0 == .openNote }
+            spec.dismissible = true
+        }
+        return spec
+    }
+
     /// The outcome the screen shows: the one it kept, or the recorder's before the screen has taken it.
     private var endedOutcome: RecordingOutcome? {
         if let ended { return ended.outcome }
@@ -141,6 +154,7 @@ public final class RecordingScreenModel {
 
     /// The screen is shown, however it was brought up: it may lead away again.
     public func appeared() {
+        pendingFinishNoteID = nil
         leaving = false
         generation += 1
     }
@@ -169,8 +183,32 @@ public final class RecordingScreenModel {
         if ports.permission.access == .granted, pendingStart, !controller.state.inProgress { startCapture() }
     }
 
+    /// The transient setup screen was removed from navigation (Back button, swipe-back, or iPad sidebar selection);
+    /// drop any pending microphone-permission start so granting access later never starts a recording off screen.
+    public func cancelPendingStart() {
+        dropPendingStart()
+    }
+
+    /// The user navigated away from the active, finishing, or finish-lookup recording note (native Back or iPad
+    /// sidebar); suppress any deferred navigation (such as `.openNote` when sealing or model lookup finishes) for
+    /// this showing.
+    public func markDismissed() {
+        dropPendingStart()
+        pendingFinishNoteID = nil
+        leaving = true
+        generation += 1
+    }
+
+    /// The user dismissed the ended-recording notice shown inside the retained note.
+    public func dismissEnded() {
+        ended = nil
+        controller.dismissEnded()
+        if !controller.state.inProgress { liveTranscript.clear() }
+    }
+
     private func startCapture() {
         generation += 1
+        pendingFinishNoteID = nil
         pendingStart = false
         microphoneDenied = false
         ended = nil
@@ -254,17 +292,21 @@ public final class RecordingScreenModel {
         controller.dismissEnded()
         guard let noteID else { return close() }
         guard next == .askConsent else { return leave(.openNote(noteID, modelDownload: false)) }
+        guard !leaving else { return }
         let asked = generation
+        pendingFinishNoteID = noteID
         Task {
             let download = await ports.modelsMissing()
             // A new showing or recording since the finish owns the screen now.
             guard asked == generation, !controller.state.inProgress else { return }
+            pendingFinishNoteID = nil
             leave(.openNote(noteID, modelDownload: download))
         }
     }
 
     private func leave(_ effect: RecordingEffect) {
         dropPendingStart()
+        pendingFinishNoteID = nil
         guard !leaving else { return }
         leaving = true
         onEffect?(effect)

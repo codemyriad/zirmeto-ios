@@ -67,14 +67,14 @@ final class WideScreenTests: XCTestCase {
         assertCentred([firstTopic], in: detailColumn(app))
     }
 
-    /// Recording covers the whole window.
+    /// Recording lives in the unified Meeting detail column alongside the Library sidebar on iPad.
     @MainActor func testIPadRecordingIsCappedAndCentred() throws {
         let app = try launch(["--seed", "recording"])
         XCTAssertTrue(app.buttons["recordButton"].waitForExistence(within: 10))
         app.buttons["recordButton"].tap()
         XCTAssertTrue(app.buttons["Pause recording"].waitForEnabled(within: 8))
-        assertCentred([app.descendants(matching: .any)["recordingTitle"], app.buttons["pauseResumeRecording"], app.buttons["stopRecording"]],
-                      in: app.windows.firstMatch.frame)
+        assertCentred([app.staticTexts["noteTitle"], app.buttons["pauseResumeRecording"], app.buttons["stopRecording"]],
+                      in: detailColumn(app), cap: Self.meetingLandscapeCap)
     }
 
     /// Where the system has no Apple speech (`DeviceUnderTest`), the speech model to download is Parakeet's, whose

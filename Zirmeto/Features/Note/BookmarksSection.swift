@@ -9,6 +9,8 @@ struct BookmarksSection: View {
     var transcript: NoteTranscript = .empty
     @Binding var isExpanded: Bool
     let model: NoteScreenModel
+    var canSeek = true
+    var revealTurn: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -58,34 +60,44 @@ struct BookmarksSection: View {
     }
 
     private func bookmarkRow(_ bookmark: Bookmark) -> some View {
-        let preview = transcript.bookmarkPreview(at: bookmark.time)
-        return HStack(spacing: 4) {
-            Button { model.seek(bookmark.time) } label: {
-                HStack(spacing: 6) {
-                    Text(TimeText.clock(bookmark.time))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.muted)
-                        .fixedSize()
-                    if let custom = bookmark.label, !custom.isEmpty {
-                        Text(custom)
-                            .foregroundStyle(Color.ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    } else if let preview {
-                        momentSummary(speaker: preview.speaker, words: preview.words)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, 14)
-                .padding(.vertical, 10)
-                .frame(minHeight: HitTarget.minimum)
-                .contentShape(Rectangle())
+        let coveredTurnID = canSeek ? nil : transcript.turnID(covering: bookmark.time)
+        let preview = (canSeek || coveredTurnID != nil) ? transcript.bookmarkPreview(at: bookmark.time) : nil
+        let rowContent = HStack(spacing: 6) {
+            Text(TimeText.clock(bookmark.time))
+                .monospacedDigit()
+                .foregroundStyle(Color.muted)
+                .fixedSize()
+            if let custom = bookmark.label, !custom.isEmpty {
+                Text(custom)
+                    .foregroundStyle(Color.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else if let preview {
+                momentSummary(speaker: preview.speaker, words: preview.words)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(MeetingPhase1Copy.markedMomentSeekA11y(TimeText.clock(bookmark.time)))
-            .accessibilityValue(bookmarkAccessibilityValue(bookmark, preview: preview))
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: HitTarget.minimum)
+        .contentShape(Rectangle())
+        return HStack(spacing: 4) {
+            if canSeek {
+                Button { model.seek(bookmark.time) } label: { rowContent }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(MeetingPhase1Copy.markedMomentSeekA11y(TimeText.clock(bookmark.time)))
+                    .accessibilityValue(bookmarkAccessibilityValue(bookmark, preview: preview))
+            } else if let turnID = coveredTurnID, let revealTurn {
+                Button { revealTurn(turnID) } label: { rowContent }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(TimeText.clock(bookmark.time))
+                    .accessibilityValue(bookmarkAccessibilityValue(bookmark, preview: preview))
+            } else {
+                rowContent
+                    .accessibilityElement(children: .combine)
+            }
 
             Button(NoteCopy.removeBookmark, systemImage: "minus.circle") {
                 model.removeBookmark(bookmark.id)

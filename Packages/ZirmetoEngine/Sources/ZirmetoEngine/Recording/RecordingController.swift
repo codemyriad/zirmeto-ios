@@ -107,6 +107,8 @@ public final class RecordingController {
 
     /// The compression of a finished recording failed; its original audio stays the recording.
     @ObservationIgnored public var onCompressionFailed: (@MainActor (UUID) -> Void)?
+    /// Startup committed cleanly (capture started and position-zero timestamp persisted).
+    @ObservationIgnored public var onStartCommitted: (@MainActor (UUID) -> Void)?
 
     @ObservationIgnored let parts: Parts
     @ObservationIgnored private var observers: [@MainActor (RecordingState) -> Void] = []
@@ -116,6 +118,8 @@ public final class RecordingController {
     @ObservationIgnored var compressions: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var events: Task<Void, Never>?
     @ObservationIgnored var captureURL: URL?
+    /// A user rename saved while the recording is `.finishing`, preserved when sealing commits.
+    @ObservationIgnored var finishingTitle: (noteID: UUID, title: String)?
     @ObservationIgnored private var activity: RecordingActivityState?
     /// States not yet told to every observer, oldest first.
     @ObservationIgnored private var undelivered: [RecordingState] = []
@@ -146,6 +150,7 @@ public final class RecordingController {
     @discardableResult public func start() -> Bool {
         guard !state.inProgress else { return false }
         startingTitle = nil
+        finishingTitle = nil
         setState(.starting)
         serialized { await self.begin() }
         return true
@@ -166,6 +171,13 @@ public final class RecordingController {
         case .idle, .finishing, .ended:
             break
         }
+    }
+
+    /// Preserves an explicit user rename (from the Library or Rename dialog) saved while this recording is `.finishing`,
+    /// so sealing does not overwrite the newer user title.
+    public func preserveFinishingRename(_ text: String, for noteID: UUID) {
+        guard state == .finishing(noteID: noteID), let cleaned = NoteTitles.clean(text) else { return }
+        finishingTitle = (noteID, cleaned)
     }
 
     /// The time captured so far, read from the microphone now; 0 without a recording. `ActiveRecording.elapsed` is
@@ -262,6 +274,7 @@ public final class RecordingController {
                 _ = try? await parts.capture.stop()
                 throw error
             }
+            onStartCommitted?(note.id)
             if !typed.isEmpty { scheduleTitleWrite(for: note.id) }
             startPolicy()
             if isAppActive, parts.settings.transcriptionMode.allowsPrecomputeDuringRecording {
