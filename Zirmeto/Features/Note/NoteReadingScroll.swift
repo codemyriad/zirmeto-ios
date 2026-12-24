@@ -360,7 +360,22 @@ struct NoteReadingScroll: View {
                     updateHandoffForNavigation(to: targetAnchor)
                     if tracksLiveScroll { draftFollow.pause() }
                     await Task.yield()
+                    guard !Task.isCancelled else { return }
                     reveal(currentMatch, proxy: proxy)
+                    // When jumping across many LazyVStack rows (or while the keyboard/safe-area inset settles),
+                    // a single scrollTo can land short using estimated heights; re-apply until the match is in view.
+                    for _ in 0..<3 {
+                        try? await Task.sleep(for: .milliseconds(32))
+                        guard !Task.isCancelled else { return }
+                        if let frame = geometry.frames[currentMatch.turnID], geometry.height > 0 {
+                            let top = frame.minY - geometry.top
+                            let bottom = frame.maxY - geometry.top
+                            if bottom > 0 && top < geometry.height { break }
+                        }
+                        withAnimation(reduceMotion ? nil : .default) {
+                            proxy.scrollTo(currentMatch.turnID, anchor: .center)
+                        }
+                    }
                 }
             }
         }
