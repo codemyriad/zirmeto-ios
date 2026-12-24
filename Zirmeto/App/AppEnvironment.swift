@@ -483,13 +483,15 @@ extension AppEnvironment {
         case .processing where !modelsMissing: FakeAnalyzer(installRecorder: installRecorder)
         default: FakeAnalyzer(modelIdentity: nil, installRecorder: installRecorder)
         }
-        let heldAudio: FakeAudioProcessing? = if holdCompression {
+        let heldAudio: FakeAudioProcessing?
+        if holdCompression {
             let fake = FakeAudioProcessing(duration: 72, opensAnyFile: true)
             fake.set(held: true)
-            fake
+            heldAudio = fake
         } else {
-            nil
+            heldAudio = nil
         }
+        let audio: any AudioProcessing = if let heldAudio { heldAudio } else { LocalAudioProcessing() }
         var value = AppEnvironment(
             root: root, defaults: defaults, clock: FixedClock(now: uiTestingNow),
             locale: Locale(identifier: region ?? "en_US"), timeZone: TimeZone(identifier: "UTC") ?? .gmt,
@@ -498,7 +500,7 @@ extension AppEnvironment {
                 : heldCapture ? FakeCapture(levels: TestFixtures.speechLevels, heldAt: TestFixtures.heldCaptureStart) : FakeCapture(),
             microphone: microphoneDenied ? FakeMicrophonePermission(access: .denied, answer: false) : (seed == .recording ? FakeMicrophonePermission() : AVMicrophonePermission() as any MicrophonePermission),
             liveActivity: ActivityKitAdapter(), playback: AVPlaybackAdapter(captureSeeks: true),
-            audio: heldAudio ?? LocalAudioProcessing(),
+            audio: audio,
             // A held capture also holds the free space, so its hint reads the same on every run.
             storage: heldCapture ? FakeStorage() : FileSystemStorageProbe(),
             background: platform.continuedProcessing ? uiTestingBackground : uiTestingFiniteBackground,
