@@ -1045,14 +1045,17 @@ final class NoteScreenTests: XCTestCase {
                        "compression must still be held before transcription starts")
         XCTAssertTrue(poll(within: 10) { isInViewport(passage12) })
 
-        // Scroll to Sentence 18 while compression is held.
+        // Scroll to Sentence 18 while compression is held (use a controlled step and reverse if overshot).
         for _ in 0..<15 {
             if isInViewport(passage18, centered: true) { break }
             let bounds = visibleScrollBounds()
-            let topY = bounds.minY + max(24, bounds.height * 0.15)
-            let bottomY = max(topY + 80, bounds.maxY - 72)
-            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: bottomY))
-            let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: topY))
+            let topY = bounds.minY + bounds.height * 0.35
+            let bottomY = bounds.minY + bounds.height * 0.65
+            let passageAbove = passage18.exists && !passage18.frame.isEmpty && passage18.frame.midY < bounds.midY
+            let startY = passageAbove ? topY : bottomY
+            let endY = passageAbove ? bottomY : topY
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: startY))
+            let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: endY))
             start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
             _ = poll(within: 5) { (follow.value as? String)?.hasPrefix("scrolling=false") == true }
         }

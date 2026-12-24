@@ -38,6 +38,7 @@ struct NoteReadingScroll: View {
     @State private var completedScrolls = 0
     @State private var userScrollInFlight = false
     @State private var lastTranscriptSource: TranscriptSource = .none
+    @State private var lastRevealedMatchTurnID: String?
     @Environment(\.uiTesting) private var uiTesting
 
     private enum TranscriptSource: Equatable {
@@ -350,7 +351,10 @@ struct NoteReadingScroll: View {
                 }
                 // Also on the first value: a search the Library opened scrolls to its first match.
                 .task(id: currentMatch) {
-                    guard let currentMatch else { return }
+                    guard let currentMatch else {
+                        lastRevealedMatchTurnID = nil
+                        return
+                    }
                     let targetAnchor = anchor(for: currentMatch.turnID)
                     if let targetAnchor { geometry.visibleAnchor = targetAnchor }
                     updateHandoffForNavigation(to: targetAnchor)
@@ -425,10 +429,13 @@ struct NoteReadingScroll: View {
         }
     }
 
-    /// Scrolls the current search match into the middle of the pane, unless its line is in view already; without
-    /// animation under Reduce Motion.
+    /// Scrolls the current search match into the middle of the pane, unless its line is in view already on the
+    /// same turn (moving to a different turn always scrolls so an in-flight animation to an earlier keystroke's
+    /// match cannot carry the viewport away); without animation under Reduce Motion.
     private func reveal(_ match: TranscriptMatch, proxy: ScrollViewProxy) {
-        if let turn = activeTranscript.turn(match.turnID), let frame = geometry.frames[match.turnID] {
+        let sameTurn = lastRevealedMatchTurnID == match.turnID
+        lastRevealedMatchTurnID = match.turnID
+        if sameTurn, let turn = activeTranscript.turn(match.turnID), let frame = geometry.frames[match.turnID] {
             let fraction = turn.text.isEmpty ? 0 : Double(match.range.lowerBound) / Double(turn.text.count)
             let lineY = frame.minY - geometry.top + frame.height * fraction
             if PlaybackFollow.isInView(lineY: lineY, lineHeight: Self.lineHeight, height: geometry.height) { return }
