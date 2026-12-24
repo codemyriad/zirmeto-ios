@@ -100,6 +100,13 @@ struct NoteReadingScroll: View {
         pinsLiveHeader || mode == .recording
     }
 
+    /// Whether live auto-follow and retained-handoff scroll tracking apply in the current mode
+    /// (Recording, Transcribing/Paused draft, or an intermediate mode retaining the previous live transcript,
+    /// such as `.audioOnly` during post-recording compression).
+    private var tracksLiveScroll: Bool {
+        mode.isLive || mode.showsDraft || (retainsPrevious && !mode.showsReading)
+    }
+
     /// Live speaker renaming stays in Transcribing (while naming is open) and Completed; during active Recording
     /// live speaker labels are read-only (D-1690).
     private var speakersRenamable: Bool {
@@ -148,7 +155,7 @@ struct NoteReadingScroll: View {
                                                  let targetAnchor = anchor(for: turnID)
                                                  if let targetAnchor { geometry.visibleAnchor = targetAnchor }
                                                  updateHandoffForNavigation(to: targetAnchor)
-                                                 if mode.isLive || mode.showsDraft { draftFollow.pause() }
+                                                 if tracksLiveScroll { draftFollow.pause() }
                                                  withAnimation(reduceMotion ? nil : .default) {
                                                      proxy.scrollTo(turnID, anchor: .center)
                                                  }
@@ -243,7 +250,7 @@ struct NoteReadingScroll: View {
                     if mode.hasPlayer {
                         model.scrolled(PlaybackFollow.Scrolling(new), playing: playback.owns(note.id) && playback.controls.isPlaying)
                     }
-                    if mode.isLive || mode.showsDraft {
+                    if tracksLiveScroll {
                         if new == .interacting { draftFollow.scrollBegan() }
                         if new == .idle, old == .interacting || old == .decelerating {
                             let geo = context.geometry
@@ -252,17 +259,20 @@ struct NoteReadingScroll: View {
                                 offset: geo.contentOffset.y + geo.contentInsets.top,
                                 visibleHeight: visibleHeight,
                                 contentHeight: geo.contentSize.height))
-                            if retainsPrevious, !activeTranscript.isEmpty {
-                                let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
-                                let settled = TranscriptScrollAnchor.visibleAnchor(
-                                    in: activeTranscript, frames: rawFrames,
-                                    topInset: Double(geo.contentInsets.top), viewportHeight: Double(visibleHeight)
-                                ) ?? geometry.visibleAnchor
-                                if let settled {
-                                    geometry.visibleAnchor = settled
-                                    updateHandoffForNavigation(to: settled)
-                                }
-                            }
+                        }
+                    }
+                    if retainsPrevious, !activeTranscript.isEmpty,
+                       new == .idle, old == .interacting || old == .decelerating {
+                        let geo = context.geometry
+                        let visibleHeight = geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom
+                        let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
+                        let settled = TranscriptScrollAnchor.visibleAnchor(
+                            in: activeTranscript, frames: rawFrames,
+                            topInset: Double(geo.contentInsets.top), viewportHeight: Double(visibleHeight)
+                        ) ?? geometry.visibleAnchor
+                        if let settled {
+                            geometry.visibleAnchor = settled
+                            updateHandoffForNavigation(to: settled)
                         }
                     }
                     if uiTesting {
@@ -344,7 +354,7 @@ struct NoteReadingScroll: View {
                     let targetAnchor = anchor(for: currentMatch.turnID)
                     if let targetAnchor { geometry.visibleAnchor = targetAnchor }
                     updateHandoffForNavigation(to: targetAnchor)
-                    if mode.isLive || mode.showsDraft { draftFollow.pause() }
+                    if tracksLiveScroll { draftFollow.pause() }
                     await Task.yield()
                     reveal(currentMatch, proxy: proxy)
                 }
@@ -359,7 +369,7 @@ struct NoteReadingScroll: View {
         }
         #if DEBUG
         .overlay(alignment: .bottomLeading) {
-            if mode.isLive || mode.showsDraft {
+            if tracksLiveScroll {
                 UITestStateMarker(identifier: "draftFollow",
                                   value: "scrolling=\(draftFollow.userScrolling),following=\(draftFollow.followsNewText)")
             }
@@ -389,7 +399,7 @@ struct NoteReadingScroll: View {
         NoteHeader(note: note, subtitle: subtitle, speakers: activeTranscript.headerSpeakers,
                    speakersRenamable: speakersRenamable,
                    nameSpeaker: { model.speakerTapped($0) },
-                   openSpeakers: { model.perform(.speakers) },
+                   openSpeakers: mode.showsReading ? { model.perform(.speakers) } : nil,
                    renameTitle: { model.perform(.rename) },
                    headerTitleVisible: tracksCollapse ? headerTitleVisible : true,
                    titleContentBottomChanged: tracksCollapse ? { bottom in

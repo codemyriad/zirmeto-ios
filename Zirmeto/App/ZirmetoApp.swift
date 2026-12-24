@@ -28,6 +28,7 @@ import ZirmetoNotebook
                 .onOpenURL { url in
                     #if DEBUG
                     if graph.appendUITestDraft(url) { return }
+                    if graph.releaseUITestCompression(url) { return }
                     if let relaunch = UITestRelaunch(url: url, launchedForUITests: graph.environment.launch.marksLaunchFinished) {
                         graph = relaunch.graph(replacing: graph)
                         return

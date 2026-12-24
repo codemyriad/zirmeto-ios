@@ -629,6 +629,101 @@ import ZirmetoEngineTesting
         }
     }
 
+    /// Pushing another meeting on top of the recording note (for example from a notification) leaves the
+    /// recording ID lower in `router.path`. Departing the topmost recording destination during `.finishing`
+    /// or during the subsequent `modelsMissing()` lookup must still suppress deferred `.openNote` navigation.
+    func testPushingAnotherMeetingAboveFinishingOrLookupNoteSuppressesDeferredOpenNote() async throws {
+        // 1. Another meeting pushed on top while `.finishing` is suspended
+        do {
+            let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .unsupported))
+            defer { test.tearDown() }
+            let graph = test.graph
+            await graph.start()
+            graph.router.isSplit = false
+            let otherID = UUID()
+
+            await graph.recording.start()
+            await waitUntil { graph.recording.state.isActive }
+            let id = try XCTUnwrap(graph.recording.state.noteID)
+            await waitUntil { graph.router.path == [.note(id)] }
+
+            let enteredStop = AsyncStream.makeStream(of: Void.self)
+            let releaseStop = AsyncStream.makeStream(of: Void.self)
+            test.capture.onStop = {
+                enteredStop.continuation.yield(())
+                var iter = releaseStop.stream.makeAsyncIterator()
+                _ = await iter.next()
+            }
+
+            graph.recording.screen.finish()
+            var enteredIter = enteredStop.stream.makeAsyncIterator()
+            _ = await enteredIter.next()
+            XCTAssertEqual(graph.recording.state, .finishing(noteID: id))
+
+            // Push another meeting on top of the recording note (notification / deep link).
+            graph.router.push(.note(otherID))
+            XCTAssertEqual(graph.router.path, [.note(id), .note(otherID)])
+
+            releaseStop.continuation.yield(())
+            await waitUntil { !graph.recording.state.inProgress }
+            await graph.recording.controller.settle()
+            XCTAssertEqual(graph.router.path, [.note(id), .note(otherID)],
+                           "sealing must not pop back to the recording note when another meeting was pushed on top")
+        }
+
+        // 2. Another meeting pushed on top while `modelsMissing()` lookup is suspended
+        do {
+            @MainActor final class LookupProbe {
+                weak var recording: RecordingStore?
+                let entered = AsyncStream.makeStream(of: Void.self)
+                let release = AsyncStream.makeStream(of: Void.self)
+                let finished = AsyncStream.makeStream(of: Void.self)
+
+                func waitIfPendingFinish() async {
+                    guard let recording, recording.state == .idle, recording.screen.pendingFinishNoteID != nil else { return }
+                    entered.continuation.yield(())
+                    var iter = release.stream.makeAsyncIterator()
+                    _ = await iter.next()
+                    finished.continuation.yield(())
+                }
+            }
+
+            let probe = LookupProbe()
+            let test = TestGraph(transcriber: FakeTranscriber(.returns([], total: 1), status: .notDownloaded,
+                                                              onAssetStatus: { await probe.waitIfPendingFinish() }))
+            defer { test.tearDown() }
+            let graph = test.graph
+            probe.recording = graph.recording
+            await graph.start()
+            graph.router.isSplit = false
+            let otherID = UUID()
+
+            await graph.recording.start()
+            await waitUntil { graph.recording.state.isActive }
+            let id = try XCTUnwrap(graph.recording.state.noteID)
+            await waitUntil { graph.router.path == [.note(id)] }
+
+            var enteredIter = probe.entered.stream.makeAsyncIterator()
+            var finishedIter = probe.finished.stream.makeAsyncIterator()
+            graph.recording.screen.finish()
+            _ = await enteredIter.next()
+            XCTAssertEqual(graph.recording.state, .idle)
+            XCTAssertEqual(graph.recording.screen.pendingFinishNoteID, id)
+
+            // Push another meeting on top of the recording note during the consent model lookup.
+            graph.router.push(.note(otherID))
+            XCTAssertEqual(graph.router.path, [.note(id), .note(otherID)])
+            XCTAssertNil(graph.recording.screen.pendingFinishNoteID)
+
+            probe.release.continuation.yield(())
+            _ = await finishedIter.next()
+            for _ in 0..<5 { await Task.yield() }
+            await graph.recording.controller.settle()
+            XCTAssertEqual(graph.router.path, [.note(id), .note(otherID)],
+                           "completing model lookup must not pop back to the recording note when another meeting was pushed on top")
+        }
+    }
+
     private func waitUntil(timeout: Duration = .seconds(30), _ condition: @MainActor () -> Bool) async {
         let clock = ContinuousClock()
         let deadline = clock.now + timeout

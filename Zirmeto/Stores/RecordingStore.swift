@@ -164,13 +164,14 @@ import ZirmetoNotebook
         if kind == .recCompressionFailed { compressionFailedAt = nil }
     }
 
-    /// Track departure from an active, finishing, or finish-lookup recording note (native Back or iPad sidebar
-    /// selection) so deferred `.openNote` navigation after sealing or model lookup never hijacks the user's newer route.
+    /// Track departure from the topmost active, finishing, or finish-lookup recording note (native Back, iPad
+    /// sidebar selection, or another meeting pushed on top via notification) so deferred `.openNote` navigation
+    /// after sealing or model lookup never hijacks the user's newer route.
     private func handlePathChange(from old: [Route], to new: [Route]) {
         guard let id = inProgressNoteID ?? screen.pendingFinishNoteID else { return }
-        let wasOnNote = old.contains { $0.noteID == id }
-        let stillOnNote = new.contains { $0.noteID == id }
-        if wasOnNote && !stillOnNote {
+        let wasTop = old.last?.noteID == id
+        let isTop = new.last?.noteID == id
+        if wasTop && !isTop {
             screen.markDismissed()
         }
     }

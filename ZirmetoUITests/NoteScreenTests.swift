@@ -975,6 +975,136 @@ final class NoteScreenTests: XCTestCase {
                       "takeover must preserve the updated Sentence 18 passage")
     }
 
+    @MainActor func testScrollingDuringHeldCompressionUpdatesRetainedPassage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-test-data", "--seed", "recording", "--draft-growing",
+                               "--hold-compression"] + DeviceUnderTest.workingSpeech
+        app.launchAndWait()
+        XCTAssertTrue(app.buttons["recordButton"].waitForExistence(within: 15))
+        app.buttons["recordButton"].tap()
+        XCTAssertTrue(app.buttons["stopRecording"].waitForEnabled(within: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["recordingLiveTranscript"].waitForExistence(within: 15))
+
+        let anyTurn = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "turn-")).firstMatch
+        XCTAssertTrue(anyTurn.waitForExistence(within: 15))
+        let head = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 1 of the continuity check")).firstMatch
+        let passage12 = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 12 of the continuity check")).firstMatch
+        let passage18 = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sentence 18 of the continuity check")).firstMatch
+        let scroll = app.scrollViews["noteReadingScroll"]
+        XCTAssertTrue(scroll.waitForExistence(within: 10))
+        let dock = app.otherElements["recordingBottomDock"]
+        func visibleScrollBounds() -> CGRect {
+            var bounds = scroll.frame
+            if dock.exists, !dock.frame.isEmpty {
+                let bottomLimit = min(bounds.maxY, dock.frame.minY)
+                bounds.size.height = max(0, bottomLimit - bounds.minY)
+            }
+            return bounds
+        }
+        func isInViewport(_ element: XCUIElement, centered: Bool = false) -> Bool {
+            guard element.exists else { return false }
+            let frame = element.frame
+            let bounds = visibleScrollBounds()
+            guard !frame.isEmpty, !bounds.isEmpty else { return false }
+            if centered {
+                return frame.midY >= bounds.minY + 20 && frame.midY <= bounds.maxY - 20
+            }
+            return bounds.intersects(frame)
+        }
+        let follow = app.staticTexts["uiTestState-draftFollow"]
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
+
+        // Scroll to Sentence 12 before stopping Recording.
+        let scrollUpTowardTop = !isInViewport(head)
+        for _ in 0..<15 {
+            if (follow.value as? String) == "scrolling=false,following=false",
+               isInViewport(passage12, centered: true) {
+                break
+            }
+            let bounds = visibleScrollBounds()
+            let topY = bounds.minY + max(24, bounds.height * 0.15)
+            let bottomY = max(topY + 80, bounds.maxY - 72)
+            let startY = scrollUpTowardTop ? topY : bottomY
+            let endY = scrollUpTowardTop ? bottomY : topY
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: startY))
+            let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: endY))
+            start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+            _ = poll(within: 5) { (follow.value as? String)?.hasPrefix("scrolling=false") == true }
+        }
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage12) },
+                      "Sentence 12 must be visible before stopping Recording")
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=false"))
+
+        // Stop recording; compression is held so the note is in intermediate `.audioOnly` mode retaining the live transcript.
+        app.buttons["stopRecording"].tap()
+        XCTAssertTrue(app.buttons["stopRecording"].waitForNonExistence(within: 15))
+        XCTAssertFalse(app.buttons["transcribingDetails"].exists,
+                       "compression must still be held before transcription starts")
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage12) })
+
+        // Scroll to Sentence 18 while compression is held.
+        for _ in 0..<15 {
+            if isInViewport(passage18, centered: true) { break }
+            let bounds = visibleScrollBounds()
+            let topY = bounds.minY + max(24, bounds.height * 0.15)
+            let bottomY = max(topY + 80, bounds.maxY - 72)
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: bottomY))
+            let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: topY))
+            start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+            _ = poll(within: 5) { (follow.value as? String)?.hasPrefix("scrolling=false") == true }
+        }
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) },
+                      "Sentence 18 must be visible while compression is held")
+
+        // Release compression so transcription starts; 14 sentences cover old Sentence 12 but not Sentence 18.
+        app.releaseCompression()
+        XCTAssertTrue(app.buttons["transcribingDetails"].waitForExistence(within: 15),
+                      "releasing compression transitions into Transcribing")
+        app.appendDraft(sentences: 14)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists,
+                       "retained transcript must stay held until replacement covers Sentence 18 scrolled during compression")
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) })
+
+        // Once all 24 sentences arrive, takeover preserves Sentence 18 instead of snapping back to Sentence 12.
+        app.appendDraft(sentences: 10)
+        XCTAssertTrue(poll(within: 15) {
+            app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists
+        })
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) },
+                      "Sentence 18 scrolled during compression must survive takeover")
+    }
+
+    @MainActor func testDraftSpeakerRenamingWorksAtAccessibilityTextSize() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing", "--reset-test-data", "--seed", "processing", "--draft-speaker-suggestion",
+            "--open-fixture", "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge",
+        ] + DeviceUnderTest.workingSpeech
+        app.launchAndWait(fresh: true)
+        XCTAssertTrue(app.buttons["transcribingDetails"].waitForExistence(within: 15))
+        XCTAssertTrue(app.staticTexts["uiTestState-transcribingAudioDone"].waitForValue("29:53 of 48:13"))
+
+        XCTAssertFalse(app.buttons["headerSpeakersCollapsed"].exists,
+                       "draft header speakers must stay individual buttons at accessibility text sizes")
+        let speaker = app.buttons["headerSpeaker-s1"]
+        XCTAssertTrue(speaker.waitForExistence(within: 10))
+        speaker.tap()
+
+        let field = app.textFields["speakerNameField"]
+        XCTAssertTrue(field.waitForExistence(within: 5),
+                      "tapping a draft header speaker at AX5 must open Name a speaker rather than a read-only alert")
+        field.tap()
+        field.clearAndType("Morgan")
+        app.buttons["saveSpeakerName"].tap()
+        XCTAssertTrue(field.waitForNonExistence(within: 10))
+        XCTAssertTrue(poll(within: 10) { speaker.label.contains("Morgan") },
+                      "renamed draft speaker must appear in the header at AX5: \(speaker.label)")
+    }
+
     @MainActor func testRecordingTimerAndEssentialControlsStayPinnedWhileScrollingAndSearchingAtLargeText() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--reset-test-data", "--seed", "recording", "--draft-growing",

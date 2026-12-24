@@ -26,6 +26,7 @@ import ZirmetoEngineTesting
     var holdArchiveExport = false
     var suppressVoicesQuestion = false
     var draftClock: PermitClock?
+    var heldAudio: FakeAudioProcessing?
     var modelInstallRecorder: FakeModelInstallRecorder?
     #endif
     var transcriber: any Transcribing
@@ -393,6 +394,7 @@ extension AppEnvironment {
                   openFixture: fixture(in: arguments), modelsMissing: arguments.contains("--models-missing"),
                   modelDownloading: arguments.contains("--model-downloading"),
                   holdModelDownload: arguments.contains("--hold-model-download"),
+                  holdCompression: arguments.contains("--hold-compression"),
                   draftGrowing: arguments.contains("--draft-growing"),
                   draftSpeakerSuggestion: draftSpeakerSuggestion,
                   speakersReady: arguments.contains("--speakers-ready"),
@@ -433,7 +435,8 @@ extension AppEnvironment {
     /// without Apple speech the default device has no recognizer that can run, so its transcriber refuses every job,
     /// and the background runner never asks for continued processing.
     static func uiTesting(reset: Bool, seed: Seed?, openFixture: OpenFixture? = nil,
-                          modelsMissing: Bool = false, modelDownloading: Bool = false, holdModelDownload: Bool = false, draftGrowing: Bool = false,
+                          modelsMissing: Bool = false, modelDownloading: Bool = false, holdModelDownload: Bool = false,
+                          holdCompression: Bool = false, draftGrowing: Bool = false,
                           draftSpeakerSuggestion: Bool = false,
                           speakersReady: Bool = false, parakeet: Bool = false,
                           microphoneDenied: Bool = false,
@@ -480,6 +483,13 @@ extension AppEnvironment {
         case .processing where !modelsMissing: FakeAnalyzer(installRecorder: installRecorder)
         default: FakeAnalyzer(modelIdentity: nil, installRecorder: installRecorder)
         }
+        let heldAudio: FakeAudioProcessing? = if holdCompression {
+            let fake = FakeAudioProcessing(duration: 72, opensAnyFile: true)
+            fake.set(held: true)
+            fake
+        } else {
+            nil
+        }
         var value = AppEnvironment(
             root: root, defaults: defaults, clock: FixedClock(now: uiTestingNow),
             locale: Locale(identifier: region ?? "en_US"), timeZone: TimeZone(identifier: "UTC") ?? .gmt,
@@ -487,7 +497,8 @@ extension AppEnvironment {
             capture: seed != .recording ? AVCaptureAdapter()
                 : heldCapture ? FakeCapture(levels: TestFixtures.speechLevels, heldAt: TestFixtures.heldCaptureStart) : FakeCapture(),
             microphone: microphoneDenied ? FakeMicrophonePermission(access: .denied, answer: false) : (seed == .recording ? FakeMicrophonePermission() : AVMicrophonePermission() as any MicrophonePermission),
-            liveActivity: ActivityKitAdapter(), playback: AVPlaybackAdapter(captureSeeks: true), audio: LocalAudioProcessing(),
+            liveActivity: ActivityKitAdapter(), playback: AVPlaybackAdapter(captureSeeks: true),
+            audio: heldAudio ?? LocalAudioProcessing(),
             // A held capture also holds the free space, so its hint reads the same on every run.
             storage: heldCapture ? FakeStorage() : FileSystemStorageProbe(),
             background: platform.continuedProcessing ? uiTestingBackground : uiTestingFiniteBackground,
@@ -497,6 +508,7 @@ extension AppEnvironment {
             models: root.appendingPathComponent("ZirmetoModels", isDirectory: true))
         value.modelInstallRecorder = installRecorder
         value.draftClock = draftClock
+        value.heldAudio = heldAudio
         let pacingStart = uiTestingNow
         value.transcriptionUptimeMs = { Int64((pacingClock.now.timeIntervalSince(pacingStart) * 1_000).rounded()) }
         if bundledSpeech {

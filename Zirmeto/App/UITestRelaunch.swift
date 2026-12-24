@@ -84,6 +84,14 @@ extension AppGraph {
         return true
     }
 
+    /// Releases held post-recording compression in UI tests launched with `--hold-compression`.
+    func releaseUITestCompression(_ url: URL) -> Bool {
+        guard environment.launch.marksLaunchFinished, url.scheme == "zirmeto", url.host == "ui-test",
+              url.path == "/release-compression", let heldAudio = environment.heldAudio else { return false }
+        heldAudio.set(held: false)
+        return true
+    }
+
     /// Stops what the graph does on its own, so a graph replaced by a relaunch inside the app neither records, plays
     /// nor transcribes beside the new one.
     func quietForUITestRelaunch() {
