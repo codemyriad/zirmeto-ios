@@ -431,6 +431,14 @@ final class CohereRecordingWorker: Sendable {
         let snapshot: CohereRecordingSession.Snapshot?
     }
 
+    func prime(start: @escaping @Sendable () throws -> CohereRecordingSession) async throws {
+        try await InferenceThread.recording.run { [self] in
+            try session.withLock { state in
+                state = try start()
+            }
+        }
+    }
+
     func consume(_ frames: [Float],
                  captureSnapshot: Bool = false,
                  start: @escaping @Sendable () throws -> CohereRecordingSession,

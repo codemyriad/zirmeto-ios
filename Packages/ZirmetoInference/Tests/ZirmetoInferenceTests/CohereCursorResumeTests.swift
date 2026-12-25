@@ -642,4 +642,44 @@ import ZirmetoWhistle
         let updatedCursor = try #require(CohereCursorCheckpoint.load(from: cursorURL))
         #expect(updatedCursor.closedSpanCount == 2)
     }
+
+    @Test func pressureResumeWithIncompatibleVADRestartsFromZeroAndProducesLiveCaptions() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-live-vad-mismatch-\(UUID().uuidString)")
+        let modelsRoot = tmp.appendingPathComponent("models", isDirectory: true)
+        let noteID = UUID()
+        let noteDir = tmp.appendingPathComponent("notes/\(noteID.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let verifier = try Self.installModels(in: modelsRoot)
+        let checkpoints = CheckpointFiles(noteDirectory: { id in tmp.appendingPathComponent("notes/\(id.uuidString)", isDirectory: true) })
+        let captureURL = noteDir.appendingPathComponent("capture.caf")
+
+        let fullPCM = Self.synthPCM48k(seconds: 8, voicedRanges: [0.2..<1.4, 4.2..<5.6])
+        try Self.writeCAF(to: captureURL, pcm: Data(fullPCM.prefix(4 * 48_000 * 2)), finalized: false)
+
+        // 1. Initial recording pass persists cursor under "test-silero-v6.3" with span 1 cached.
+        let pass1Transcriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier, vadIdentity: "test-silero-v6.3")
+        await Self.makePrecomputer(checkpoints: checkpoints, transcriber: pass1Transcriber)
+            .runOnce(noteID: noteID, captureURL: captureURL)
+
+        // 2. Grow CAF with span 2 and resume live precomputation with an incompatible VAD identity.
+        // Live precomputation must validate restoration before accepting the cursor, restart cleanly from 0:00,
+        // and still produce live captions for all spans rather than terminating with unusableEngine.
+        try Self.writeCAF(to: captureURL, pcm: fullPCM, finalized: false)
+        let pass2Words = Mutex<[DraftWord]>([])
+        let pass2Transcriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier, vadIdentity: "different-silero-v7")
+        await Self.makePrecomputer(
+            checkpoints: checkpoints,
+            transcriber: pass2Transcriber,
+            onLiveWords: { _, words, _ in pass2Words.withLock { $0 = words } }
+        ).runOnce(noteID: noteID, captureURL: captureURL)
+
+        let resumedWords = pass2Words.withLock { $0 }
+        #expect(resumedWords.count == 4, "must restart from 0:00 on VAD mismatch and still emit live captions for all spans")
+        let cursorURL = try #require(checkpoints.cohereCursorURL(for: noteID))
+        let updatedCursor = try #require(CohereCursorCheckpoint.load(from: cursorURL))
+        #expect(updatedCursor.vadModelIdentity == "different-silero-v7")
+        #expect(updatedCursor.closedSpanCount == 2)
+    }
 }

@@ -647,7 +647,6 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         var lastSavedFrame: UInt64 = 0
         var lastSafeThrough: UInt64 = 0
         var prefixHasher = LiveCAFReader.IncrementalPrefixHasher()
-        var restoredCursor: CohereCursorCheckpoint?
         var attemptedRestore = false
         var lastConsistent: CohereRecordingSession.Snapshot?
         var words: [DraftWord] = []
@@ -731,11 +730,13 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                                     }
                                     return (true, replayed, replayedBytes)
                                 }()
-                                if replayOutcome.canResume {
+                                if replayOutcome.canResume,
+                                   (try? await worker.prime(start: {
+                                       try transcriber.recordingSession(url: captureURL, rate: rate, cancel: cancel, restored: existing)
+                                   })) != nil {
                                     prefixHasher = verifyHasher
                                     cursor = UInt64(existing.sourceFrame)
                                     lastSavedFrame = cursor
-                                    restoredCursor = existing
                                     spanLog = CohereClosedSpanLog(
                                         fileURL: spansURL,
                                         initialCount: existing.closedSpanCount,
@@ -766,9 +767,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                         let block = try reader.readFloats(fromFrame: cursor, frameCount: count)
                         let nextCursor = cursor + count
                         let atSecondBoundary = nextCursor.isMultiple(of: UInt64(rate))
-                        let restoreForStart = restoredCursor
                         let step = try await worker.consume(block, captureSnapshot: atSecondBoundary, start: {
-                            try transcriber.recordingSession(url: captureURL, rate: rate, cancel: cancel, restored: restoreForStart)
+                            try transcriber.recordingSession(url: captureURL, rate: rate, cancel: cancel, restored: nil)
                         }, check: check)
                         loaded = step.loaded
                         try check(loaded)

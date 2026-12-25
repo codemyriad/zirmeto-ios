@@ -233,6 +233,14 @@ extension TranscriptionCoordinator {
         }.value
     }
 
+    /// Verifies that an exported M4A did not silently truncate the source CAF beyond normal AAC framing tolerance.
+    /// Rejects non-finite/non-positive durations or any M4A shorter than the CAF by more than `min(0.5 s, max(0.05 s, 1%))`.
+    nonisolated static func isCompressedDurationAcceptable(source: TimeInterval, compressed: TimeInterval) -> Bool {
+        guard source.isFinite, source > 0, compressed.isFinite, compressed > 0 else { return false }
+        let tolerance = min(0.5, max(0.05, source * 0.01))
+        return compressed + tolerance >= source
+    }
+
     private func compressPreservedCAFIfNeeded(_ noteID: UUID, audio: any AudioProcessing) async {
         guard !trashed.contains(noteID), !trashing.contains(noteID),
               parts.audioLeases?.isLeased(noteID) != true,
@@ -245,12 +253,18 @@ extension TranscriptionCoordinator {
         let compressed = capture.deletingLastPathComponent()
             .appendingPathComponent(RecordingController.compressedFilename)
 
-        // All filesystem checks, M4A export, inspection, and failure cleanup run off `@MainActor`.
+        // All filesystem checks, M4A export, duration verification, and failure cleanup run off `@MainActor`.
         let stored: AudioSummary? = await Task.detached(priority: .utility) {
             guard FileManager.default.fileExists(atPath: capture.path) else { return nil }
             do {
+                let source = try await audio.inspect(capture)
                 try await audio.compress(capture, to: compressed)
-                return try await audio.inspect(compressed)
+                let candidate = try await audio.inspect(compressed)
+                guard Self.isCompressedDurationAcceptable(source: source.duration, compressed: candidate.duration) else {
+                    try? FileManager.default.removeItem(at: compressed)
+                    return nil
+                }
+                return candidate
             } catch {
                 try? FileManager.default.removeItem(at: compressed)
                 return nil

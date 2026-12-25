@@ -13,12 +13,16 @@ import ZirmetoNotebook
     private final class ScriptedAudio: AudioProcessing, @unchecked Sendable {
         var failCompress = false
         var failInspect = false
+        var sourceDuration: TimeInterval = 12.0
         var compressedDuration: TimeInterval = 12.5
         var onCompressStarted: (@Sendable () -> Void)?
 
         func inspect(_ url: URL) async throws -> AudioSummary {
             if failInspect { throw TestError() }
-            return AudioSummary(duration: compressedDuration, waveform: [0.5])
+            let duration = url.lastPathComponent == RecordingController.captureFilename
+                ? sourceDuration
+                : compressedDuration
+            return AudioSummary(duration: duration, waveform: [0.5])
         }
 
         func compress(_ source: URL, to destination: URL) async throws {
@@ -300,5 +304,31 @@ import ZirmetoNotebook
         #expect(FileManager.default.fileExists(atPath: m4aURL.path))
         #expect(!FileManager.default.fileExists(atPath: cafURL.path))
         #expect(!audioLeases.isLeased(id))
+    }
+
+    @Test func truncatedM4AIsRejectedAndPreservedCAFSurvives() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("post-compress-truncated-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audio = ScriptedAudio()
+        audio.sourceDuration = 12.0
+        audio.compressedDuration = 6.0 // Readable M4A, but truncated to half of the source CAF!
+        let (notes, runner, coordinator) = try makeCoordinator(root: root, audio: audio)
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (id, cafURL, m4aURL) = try await createPreservedCAFNote(in: notes, root: root)
+        #expect(await coordinator.transcribe(id) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        runner.runs[0].finish(.done)
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        let updated = try #require(await notes.note(id))
+        #expect(updated.audioFilename == RecordingController.captureFilename, "truncated M4A must never replace capture.caf")
+        #expect(updated.duration == 12.0)
+        #expect(FileManager.default.fileExists(atPath: cafURL.path), "original capture.caf must survive untouched")
+        #expect(!FileManager.default.fileExists(atPath: m4aURL.path), "truncated M4A must be deleted")
     }
 }
