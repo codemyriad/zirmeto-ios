@@ -336,6 +336,14 @@ public struct CohereTranscriber: Transcribing {
         "\(base);backend=\(decoder.selectedBackend)"
     }
 
+    /// True when `backend` names a Metal backend (`metal` or `mtl<digits>`).
+    static func isMetalBackend(_ backend: String) -> Bool {
+        let name = backend.lowercased()
+        let numberedMetal = name.hasPrefix("mtl") && name.count > 3
+            && name.dropFirst(3).allSatisfy { $0.isASCII && $0.isNumber }
+        return name == "metal" || numberedMetal
+    }
+
     /// A Metal decode can hit the token limit and lose all word timings for one span.
     /// Keep the main session for later spans. Open a short-lived CPU session only when
     /// the device reports enough spare memory for a second model and its workspace.
@@ -349,10 +357,7 @@ public struct CohereTranscriber: Transcribing {
         // a result that would otherwise fail the entire job with a timing error.
         if (try? CohereWords.decodedWords(original)) != nil { return original }
 
-        let name = backend.lowercased()
-        let numberedMetal = name.hasPrefix("mtl") && name.count > 3
-            && name.dropFirst(3).allSatisfy { $0.isASCII && $0.isNumber }
-        guard original.partial, name == "metal" || numberedMetal,
+        guard original.partial, isMetalBackend(backend),
               let free = availableMemory(), free >= CohereMemory.beforeLoadBytes else {
             throw JobFailure.timings
         }
@@ -669,8 +674,14 @@ extension CohereTranscriber {
                 output = try runPipeline(identity: CohereTranscriber.modelIdentity, verifyBackend: false)
             } else {
                 let prefix = "\(CohereTranscriber.modelIdentity);backend="
+                // Only skip loading when a unique cached backend is unambiguously eligible for `preferMetal`:
+                // a Metal-preferred run must not accept a stale CPU fallback cache without checking whether
+                // Metal is available again, and a CPU-forced run may only reuse CPU entries.
                 let candidates = rawCache.cachedIdentities(matchingPrefix: prefix).filter { candidate in
-                    preferMetal || candidate == "\(prefix)cpu"
+                    let backend = String(candidate.dropFirst(prefix.count))
+                    return preferMetal
+                        ? CohereTranscriber.isMetalBackend(backend)
+                        : backend.lowercased() == "cpu"
                 }
                 if candidates.count == 1, let candidate = candidates.first {
                     do {
