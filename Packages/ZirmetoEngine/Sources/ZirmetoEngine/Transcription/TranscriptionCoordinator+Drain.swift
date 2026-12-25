@@ -227,6 +227,12 @@ extension TranscriptionCoordinator {
         }
     }
 
+    private static func removeItemOffMain(_ url: URL) async {
+        await Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: url)
+        }.value
+    }
+
     private func compressPreservedCAFIfNeeded(_ noteID: UUID, audio: any AudioProcessing) async {
         guard !trashed.contains(noteID), !trashing.contains(noteID),
               parts.audioLeases?.isLeased(noteID) != true,
@@ -236,36 +242,39 @@ extension TranscriptionCoordinator {
               note.audio == .plain,
               note.trashedAt == nil else { return }
         let capture = parts.notes.audioURL(for: note)
-        guard FileManager.default.fileExists(atPath: capture.path) else { return }
         let compressed = capture.deletingLastPathComponent()
             .appendingPathComponent(RecordingController.compressedFilename)
 
-        let stored: AudioSummary
-        do {
-            stored = try await Task.detached(priority: .utility) {
+        // All filesystem checks, M4A export, inspection, and failure cleanup run off `@MainActor`.
+        let stored: AudioSummary? = await Task.detached(priority: .utility) {
+            guard FileManager.default.fileExists(atPath: capture.path) else { return nil }
+            do {
                 try await audio.compress(capture, to: compressed)
                 return try await audio.inspect(compressed)
-            }.value
-        } catch {
-            try? FileManager.default.removeItem(at: compressed)
-            return
+            } catch {
+                try? FileManager.default.removeItem(at: compressed)
+                return nil
+            }
+        }.value
+        guard let stored else { return }
+
+        enum PublicationCleanup {
+            case removeCapture(AudioSourceLeases.Token?)
+            case removeCompressed(AudioSourceLeases.Token?)
         }
 
-        // Serialize publication with queue transitions (claim, enqueue, trash) under `lock` and hold a
-        // mutually exclusive writer reservation in `audioLeases` across `jobs.job`, `notes.mutate`, and
-        // `capture.caf` removal so no export can resolve `capture.caf` mid-publication.
-        await lock.run {
+        // Serialize metadata publication with queue transitions under `lock`, while holding the exclusive
+        // `audioLeases` writer reservation across both publication AND the off-main deletion below.
+        let cleanup: PublicationCleanup = await lock.run {
             let writerLease: AudioSourceLeases.Token?
             if let leases = parts.audioLeases {
                 guard let token = leases.tryAcquireWriter(noteID) else {
-                    try? FileManager.default.removeItem(at: compressed)
-                    return
+                    return .removeCompressed(nil)
                 }
                 writerLease = token
             } else {
                 writerLease = nil
             }
-            defer { writerLease?.release() }
 
             guard !Task.isCancelled,
                   active?.noteID != noteID,
@@ -273,8 +282,7 @@ extension TranscriptionCoordinator {
                   !trashing.contains(noteID),
                   parts.isAudioInUse?(noteID) != true,
                   await parts.jobs.job(noteID) == nil else {
-                try? FileManager.default.removeItem(at: compressed)
-                return
+                return .removeCompressed(writerLease)
             }
 
             do {
@@ -288,13 +296,24 @@ extension TranscriptionCoordinator {
                     swapped.withLock { $0 = true }
                 }
                 if swapped.withLock({ $0 }) {
-                    try? FileManager.default.removeItem(at: capture)
+                    return .removeCapture(writerLease)
                 } else {
-                    try? FileManager.default.removeItem(at: compressed)
+                    return .removeCompressed(writerLease)
                 }
             } catch {
-                try? FileManager.default.removeItem(at: compressed)
+                return .removeCompressed(writerLease)
             }
+        }
+
+        // Perform potentially large file unlinks off `@MainActor` and outside the queue lock, while
+        // retaining `writerLease` until the unlink finishes so no reader can race with deletion.
+        switch cleanup {
+        case .removeCapture(let writerLease):
+            defer { writerLease?.release() }
+            await Self.removeItemOffMain(capture)
+        case .removeCompressed(let writerLease):
+            defer { writerLease?.release() }
+            await Self.removeItemOffMain(compressed)
         }
     }
 

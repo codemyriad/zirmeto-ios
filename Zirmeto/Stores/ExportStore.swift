@@ -58,8 +58,8 @@ import ZirmetoNotebook
         await ready()
         await library.commit(id) { $0.saveCurrentVersion(.editedTranscript) }
         return try await audioLeases.withLease(id) {
-            guard let service, let portable, let note = library.note(id), let original = library.originalAudioURL(note),
-                  let audio = library.audioURL(note) else {
+            guard let service, let portable, let note = library.note(id),
+                  let (original, audio) = await library.authoritativeAudioURLs(for: id) else {
                 throw CocoaError(.fileReadNoSuchFile)
             }
             let folder = try service.newFolder()
@@ -110,9 +110,9 @@ import ZirmetoNotebook
             try await CancellableWait.run { await audioReady() }
             try Task.checkCancellation()
             return try await audioLeases.withLease(selected.id) {
-                let (note, original, audio) = try await MainActor.run {
+                let (note, original, audio) = try await MainActor.run { () async throws -> (Note, URL, URL) in
                     guard let note = library.note(selected.id), ArchiveSelection.isExportable(note),
-                          let original = library.originalAudioURL(note), let audio = library.audioURL(note) else {
+                          let (original, audio) = await library.authoritativeAudioURLs(for: selected.id) else {
                         throw ExportError.noNote
                     }
                     return (note, original, audio)

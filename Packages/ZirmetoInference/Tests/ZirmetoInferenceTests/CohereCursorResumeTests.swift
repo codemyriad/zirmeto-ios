@@ -192,7 +192,7 @@ import ZirmetoWhistle
         // 7-second 48 kHz recording:
         // Span 1: 0.2s..1.4s voiced, then silence -> closes well before 3.0s
         // Tail (appended after precompute): 4.2s..5.6s voiced, then silence
-        let fullPCM = Self.synthPCM48k(seconds: 7, voicedRanges: [0.2..<1.4, 4.2..<5.6])
+        let fullPCM = Self.synthPCM48k(seconds: 8, voicedRanges: [0.2..<1.4, 4.2..<5.6])
         let prefixBytes = 4 * 48_000 * 2 // first 4 seconds present during recording
         try Self.writeCAF(to: captureURL, pcm: Data(fullPCM.prefix(prefixBytes)), finalized: false)
 
@@ -416,7 +416,7 @@ import ZirmetoWhistle
         let checkpoints = CheckpointFiles(noteDirectory: { id in tmp.appendingPathComponent("notes/\(id.uuidString)", isDirectory: true) })
         let captureURL = noteDir.appendingPathComponent("capture.caf")
 
-        let fullPCM = Self.synthPCM48k(seconds: 7, voicedRanges: [0.2..<1.4, 4.2..<5.6])
+        let fullPCM = Self.synthPCM48k(seconds: 8, voicedRanges: [0.2..<1.4, 4.2..<5.6])
         try Self.writeCAF(to: captureURL, pcm: Data(fullPCM.prefix(4 * 48_000 * 2)), finalized: false)
 
         // 1. Precompute under Metal so cache holds `backend=metal` for span 1 and cursor is at 3.0 s.
@@ -589,5 +589,57 @@ import ZirmetoWhistle
         )
         #expect(counters.earliestRead.withLock { $0 } == 0, "corrupt oversized closedSpanCount must fall back to 0:00 scan")
         #expect(result.segments.flatMap(\.words).count == 4)
+    }
+
+    @Test func pressureResumeWithMissingCachedSpanRestartsFromZeroAndPreservesLiveCaptions() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-live-replay-\(UUID().uuidString)")
+        let modelsRoot = tmp.appendingPathComponent("models", isDirectory: true)
+        let noteID = UUID()
+        let noteDir = tmp.appendingPathComponent("notes/\(noteID.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let verifier = try Self.installModels(in: modelsRoot)
+        let checkpoints = CheckpointFiles(noteDirectory: { id in tmp.appendingPathComponent("notes/\(id.uuidString)", isDirectory: true) })
+        let captureURL = noteDir.appendingPathComponent("capture.caf")
+
+        let fullPCM = Self.synthPCM48k(seconds: 8, voicedRanges: [0.2..<1.4, 4.2..<5.6])
+        try Self.writeCAF(to: captureURL, pcm: Data(fullPCM.prefix(4 * 48_000 * 2)), finalized: false)
+
+        // 1. Initial recording pass persists span 1 in cursor + span log + raw cache.
+        let pass1Words = Mutex<[DraftWord]>([])
+        let pass1Transcriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier)
+        await Self.makePrecomputer(
+            checkpoints: checkpoints,
+            transcriber: pass1Transcriber,
+            onLiveWords: { _, words, _ in pass1Words.withLock { $0 = words } }
+        ).runOnce(noteID: noteID, captureURL: captureURL)
+        let firstSpanWords = pass1Words.withLock { $0 }
+        #expect(firstSpanWords.count == 2)
+
+        // 2. Simulate a missing cached span (e.g. partial decode or evicted cache) while cursor stays on disk,
+        // then grow the CAF with span 2 and resume live precomputation (e.g. after thermal/pressure yield).
+        let cacheURL = try #require(checkpoints.cohereCacheURL(for: noteID))
+        try FileManager.default.removeItem(at: cacheURL)
+        try Self.writeCAF(to: captureURL, pcm: fullPCM, finalized: false)
+
+        let pass2Counters = Counters()
+        let pass2Words = Mutex<[DraftWord]>([])
+        let pass2Transcriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier, counters: pass2Counters)
+        await Self.makePrecomputer(
+            checkpoints: checkpoints,
+            transcriber: pass2Transcriber,
+            onLiveWords: { _, words, _ in pass2Words.withLock { $0 = words } }
+        ).runOnce(noteID: noteID, captureURL: captureURL)
+
+        // Pass 2 must reject the unreplayable live cursor, restart from 0:00, decode both spans,
+        // and publish all captions (preserving span 1's words plus span 2's words).
+        #expect(pass2Counters.decode.withLock { $0 } == 2, "must restart from 0:00 when prefix captions cannot be replayed")
+        let resumedWords = pass2Words.withLock { $0 }
+        #expect(resumedWords.count == 4)
+        #expect(Array(resumedWords.prefix(2).map(\.text)) == firstSpanWords.map(\.text))
+        let cursorURL = try #require(checkpoints.cohereCursorURL(for: noteID))
+        let updatedCursor = try #require(CohereCursorCheckpoint.load(from: cursorURL))
+        #expect(updatedCursor.closedSpanCount == 2)
     }
 }

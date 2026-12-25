@@ -701,49 +701,51 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                                    isCancelled: { cancel.isSet || self.coherePressure(loaded: false) != nil }
                                ),
                                verifiedSha == existing.prefixSha256 {
-                                prefixHasher = verifyHasher
-                                cursor = UInt64(existing.sourceFrame)
-                                lastSavedFrame = cursor
-                                restoredCursor = existing
-                                spanLog = CohereClosedSpanLog(
-                                    fileURL: spansURL,
-                                    initialCount: existing.closedSpanCount,
-                                    initialByteLength: existing.closedSpansByteLength
-                                )
-                                if !existingSpans.isEmpty, onLiveWords != nil {
+                                let replayOutcome: (canResume: Bool, words: [DraftWord], bytes: Int) = {
+                                    guard !existingSpans.isEmpty else { return (true, [], 0) }
                                     let cache = transcriber.rawCache(forAudioURL: captureURL)
                                     let prefix = "\(CohereTranscriber.modelIdentity);backend="
                                     let identities = cache.cachedIdentities(matchingPrefix: prefix)
-                                    if identities.count == 1, let identity = identities.first {
-                                        var replayed: [DraftWord] = []
-                                        var replayedBytes = 0
-                                        var allCached = true
-                                        for closed in existingSpans {
-                                            let key = CohereRawCacheKey(
-                                                modelIdentity: identity,
-                                                pcmSha256: closed.pcmSha256,
-                                                sampleCount: closed.endSample - closed.startSample
-                                            )
-                                            guard let raw = cache.get(key), CohereRawCache.isValid(raw, key: key) else {
-                                                allCached = false
-                                                break
-                                            }
-                                            let span = CohereFinal.Span(startSample: closed.startSample, endSample: closed.endSample, reason: closed.reason)
-                                            let placed = CohereFinal.placeWords(raw: raw, segment: span, sampleCount: closed.endSample - closed.startSample)
-                                            let draft = placed.map { DraftWord(speaker: "", startMs: $0.startMs, endMs: $0.endMs, text: $0.text) }
-                                            replayedBytes += draft.reduce(0) { $0 + 96 + $1.text.utf8.count }
-                                            guard replayedBytes <= CohereDiskRawCache.maximumBytes else {
-                                                allCached = false
-                                                break
-                                            }
-                                            replayed.append(contentsOf: draft)
+                                    guard identities.count == 1, let identity = identities.first else {
+                                        return (false, [], 0)
+                                    }
+                                    var replayed: [DraftWord] = []
+                                    var replayedBytes = 0
+                                    for closed in existingSpans {
+                                        let key = CohereRawCacheKey(
+                                            modelIdentity: identity,
+                                            pcmSha256: closed.pcmSha256,
+                                            sampleCount: closed.endSample - closed.startSample
+                                        )
+                                        guard let raw = cache.get(key), CohereRawCache.isValid(raw, key: key) else {
+                                            return (false, [], 0)
                                         }
-                                        if allCached, !replayed.isEmpty {
-                                            words = replayed
-                                            draftBytes = replayedBytes
-                                            onLiveWords?(noteID, words, .cohereNano)
-                                            publishedCount = words.count
+                                        let span = CohereFinal.Span(startSample: closed.startSample, endSample: closed.endSample, reason: closed.reason)
+                                        let placed = CohereFinal.placeWords(raw: raw, segment: span, sampleCount: closed.endSample - closed.startSample)
+                                        let draft = placed.map { DraftWord(speaker: "", startMs: $0.startMs, endMs: $0.endMs, text: $0.text) }
+                                        replayedBytes += draft.reduce(0) { $0 + 96 + $1.text.utf8.count }
+                                        guard replayedBytes <= CohereDiskRawCache.maximumBytes else {
+                                            return (false, [], 0)
                                         }
+                                        replayed.append(contentsOf: draft)
+                                    }
+                                    return (true, replayed, replayedBytes)
+                                }()
+                                if replayOutcome.canResume {
+                                    prefixHasher = verifyHasher
+                                    cursor = UInt64(existing.sourceFrame)
+                                    lastSavedFrame = cursor
+                                    restoredCursor = existing
+                                    spanLog = CohereClosedSpanLog(
+                                        fileURL: spansURL,
+                                        initialCount: existing.closedSpanCount,
+                                        initialByteLength: existing.closedSpansByteLength
+                                    )
+                                    if !replayOutcome.words.isEmpty, onLiveWords != nil {
+                                        words = replayOutcome.words
+                                        draftBytes = replayOutcome.bytes
+                                        onLiveWords?(noteID, words, .cohereNano)
+                                        publishedCount = words.count
                                     }
                                 }
                             }

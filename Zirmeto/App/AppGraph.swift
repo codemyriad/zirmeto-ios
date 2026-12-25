@@ -66,7 +66,8 @@ import ZirmetoWhistle
         backup = BackupModel(settings: settings, root: environment.root, library: library)
         voices = VoicesStore(library: library, settings: settings, clock: environment.clock)
         voices.printsReady = { [analyzer = environment.analyzer] in await analyzer.printsReady() }
-        playback = PlaybackStore(playback: environment.playback, library: library, preview: { note, position in
+        let audioLeases = AudioSourceLeases()
+        playback = PlaybackStore(playback: environment.playback, library: library, audioLeases: audioLeases, preview: { note, position in
             var note = note
             note.playbackPosition = position
             return note.transcriptPreview?.display
@@ -195,7 +196,6 @@ import ZirmetoWhistle
             )
         }
         self.precomputer = precomputer
-        let audioLeases = AudioSourceLeases()
         processing = Self.processing(environment: environment, library: library, voices: voices, settings: settings,
                                      notices: noticeCenter, drafts: drafts, precomputer: precomputer,
                                      audioLeases: audioLeases,
