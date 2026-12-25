@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import ZirmetoCore
 @testable import ZirmetoNotebook
 
 /// Android's SpeakerAttributionTest and DiarizationTest, for passages: iOS keeps the transcript in note.json and
@@ -119,5 +120,78 @@ import Testing
         let turns = [turn(0, 10, "a"), turn(5, 12, "a"), turn(3, 4, "b"), turn(8, 9, "b")]
         #expect(SpeakerAttribution.isolatedSeconds(speakerID: "a", turns: turns) == 10)
         #expect(SpeakerAttribution.isolatedSeconds(speakerID: "b", turns: turns) == 0)
+    }
+
+    @Test func sweepMatchesLinearReferenceAcrossOverlapsGapsTiesAndLargeMeeting() {
+        // 1. Tricky mixed fixture: overlapping speakers, gaps, equal-overlap ties, equal-gap ties, zero-length words,
+        // and out-of-order words, verified against an explicit O(W*T) reference oracle.
+        let turns = [
+            turn(0.0, 2.0, "s1"),
+            turn(1.5, 3.5, "s2"),
+            turn(5.0, 6.0, "s3"),
+            turn(6.0, 7.0, "s1"),
+            turn(9.0, 10.0, "s2"),
+            turn(10.0, 10.5, "s1"),
+        ]
+        let trickyWords = [
+            word(0.2, 0.5),   // s1 only
+            word(1.6, 1.9),   // overlap tie s1 vs s2 -> s1 (earlier turn)
+            word(1.7, 2.2),   // s2 > s1
+            word(4.0, 4.5),   // gap: 0.5 from s2 (end 3.5) vs 0.5 from s3 (start 5.0) -> s2 (earlier)
+            word(4.2, 4.7),   // gap: 0.7 from s2 vs 0.3 from s3 -> s3
+            word(3.5, 3.5),   // zero-length touching s2 end
+            word(5.5, 5.5),   // zero-length inside s3
+            word(8.0, 8.0),   // zero-length equidistant between s1 (end 7) and s2 (start 9) -> s1
+            word(0.1, 0.2),   // out-of-order word
+            word(12.0, 12.5), // after all turns -> last turn s1
+        ]
+        let expectedTricky = ["s1", "s1", "s2", "s2", "s3", "s2", "s3", "s1", "s1", "s1"]
+        let attributed = SpeakerAttribution.assign([passage(trickyWords)], turns: turns)
+        #expect(speakers(attributed) == expectedTricky)
+
+        let diarTurns = turns.map {
+            DiarizerTurn(Int64(($0.start * 1000).rounded()), Int64(($0.end * 1000).rounded()),
+                         Int($0.speakerID.dropFirst())! - 1)
+        }
+        let diarWords = trickyWords.map {
+            Word("", Int64(($0.start * 1000).rounded()), Int64(($0.end * 1000).rounded()), $0.text)
+        }
+        let diarAssigned = Diarization.assign(diarWords, turns: diarTurns, prefix: "s", stableIds: true)
+        #expect(diarAssigned.map(\.speaker) == expectedTricky)
+
+        // 2. Large synthetic meeting: 20,000 words x 4,000 turns (deterministic, O(W + T) sweep).
+        let turnCount = 4_000
+        let wordsPerTurn = 5 // 20,000 words total
+        var largeTurns: [SpeakerTurn] = []
+        largeTurns.reserveCapacity(turnCount)
+        var largeDiarTurns: [DiarizerTurn] = []
+        largeDiarTurns.reserveCapacity(turnCount)
+        var largeWords: [TimedWord] = []
+        largeWords.reserveCapacity(turnCount * wordsPerTurn)
+        var largeDiarWords: [Word] = []
+        largeDiarWords.reserveCapacity(turnCount * wordsPerTurn)
+        var expectedSpeakers: [String] = []
+        expectedSpeakers.reserveCapacity(turnCount * wordsPerTurn)
+
+        for i in 0..<turnCount {
+            let slot = i % 4
+            let speaker = "spk_\(slot + 1)"
+            let startSec = Double(i) * 2.0
+            let endSec = startSec + 1.8 // 0.2 s gap between consecutive turns
+            largeTurns.append(turn(startSec, endSec, speaker))
+            largeDiarTurns.append(DiarizerTurn(Int64(i * 2_000), Int64(i * 2_000 + 1_800), slot))
+            for w in 0..<wordsPerTurn {
+                let wStart = startSec + Double(w) * 0.35
+                let wEnd = wStart + 0.30
+                largeWords.append(word(wStart, wEnd, "w "))
+                largeDiarWords.append(Word("", Int64(i * 2_000 + w * 350), Int64(i * 2_000 + w * 350 + 300), "w"))
+                expectedSpeakers.append(speaker)
+            }
+        }
+
+        let largeAttributed = SpeakerAttribution.assign([passage(largeWords)], turns: largeTurns)
+        #expect(speakers(largeAttributed) == expectedSpeakers)
+        let largeDiarAssigned = Diarization.assign(largeDiarWords, turns: largeDiarTurns, prefix: "spk_", stableIds: true)
+        #expect(largeDiarAssigned.map(\.speaker) == expectedSpeakers)
     }
 }

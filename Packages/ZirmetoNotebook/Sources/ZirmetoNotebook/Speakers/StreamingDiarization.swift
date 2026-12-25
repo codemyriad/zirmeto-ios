@@ -86,30 +86,14 @@ public enum Diarization {
     public static func assign(_ words: [Word], turns: [DiarizerTurn], prefix: String = "spk_",
                               stableIds: Bool = false) -> [Word] {
         let union = unionTurns(turns)
-        guard !union.isEmpty else { return words }
+        guard !union.isEmpty, !words.isEmpty else { return words }
+        let speakers = resolveSpeakers(words, union: union)
         var ids: [Int: String] = [:]
-        return words.map { word in
-            var overlaps: [(speaker: Int, ms: Int64)] = []
-            for turn in union {
-                let overlap = min(word.endMs, turn.endMs) - max(word.startMs, turn.startMs)
-                guard overlap > 0 else { continue }
-                if let index = overlaps.firstIndex(where: { $0.speaker == turn.speaker }) {
-                    overlaps[index].ms += overlap
-                } else {
-                    overlaps.append((turn.speaker, overlap))
-                }
-            }
-            // Kotlin's maxByOrNull and minBy return the first of equal values.
-            var best = overlaps.first
-            for overlap in overlaps.dropFirst() where overlap.ms > best!.ms { best = overlap }
-            let speaker: Int
-            if let best {
-                speaker = best.speaker
-            } else {
-                var nearest = union[0]
-                for turn in union.dropFirst() where gap(word, turn) < gap(word, nearest) { nearest = turn }
-                speaker = nearest.speaker
-            }
+        var assigned: [Word] = []
+        assigned.reserveCapacity(words.count)
+        for index in 0..<words.count {
+            let word = words[index]
+            let speaker = speakers[index]
             let id: String
             if stableIds {
                 id = "\(prefix)\(speaker + 1)"
@@ -119,8 +103,151 @@ public enum Diarization {
                 id = "\(prefix)\(ids.count + 1)"
                 ids[speaker] = id
             }
-            return Word(id, word.startMs, word.endMs, word.text, lowConfidenceSpeaker: word.lowConfidenceSpeaker)
+            assigned.append(Word(id, word.startMs, word.endMs, word.text, lowConfidenceSpeaker: word.lowConfidenceSpeaker))
         }
+        return assigned
+    }
+
+    private static func resolveSpeakers(_ words: [Word], union: [DiarizerTurn]) -> [Int] {
+        var result = [Int](repeating: union[0].speaker, count: words.count)
+        var sortedAlready = true
+        var allNormal = true
+        for i in 0..<words.count {
+            let w = words[i]
+            if w.endMs < w.startMs {
+                allNormal = false
+                sortedAlready = false
+                break
+            }
+            if i > 0 && w.startMs < words[i - 1].startMs {
+                sortedAlready = false
+            }
+        }
+        let order: [Int]
+        if sortedAlready {
+            order = Array(0..<words.count)
+        } else if allNormal {
+            order = (0..<words.count).sorted { words[$0].startMs < words[$1].startMs }
+        } else {
+            var normal: [Int] = []
+            normal.reserveCapacity(words.count)
+            for i in 0..<words.count {
+                if words[i].endMs >= words[i].startMs {
+                    normal.append(i)
+                } else {
+                    result[i] = speakerLinear(words[i], union: union)
+                }
+            }
+            normal.sort { words[$0].startMs < words[$1].startMs }
+            order = normal
+        }
+
+        var tIdx = 0
+        var active: [Int] = []
+        var bestEndedIdx: Int?
+        func recordEnded(_ idx: Int) {
+            if let prev = bestEndedIdx {
+                if union[idx].endMs > union[prev].endMs || (union[idx].endMs == union[prev].endMs && idx < prev) {
+                    bestEndedIdx = idx
+                }
+            } else {
+                bestEndedIdx = idx
+            }
+        }
+
+        for qIdx in order {
+            let word = words[qIdx]
+            let wStart = word.startMs
+            let wEnd = word.endMs
+            if !active.isEmpty {
+                var write = 0
+                for read in 0..<active.count {
+                    let idx = active[read]
+                    if union[idx].endMs <= wStart {
+                        recordEnded(idx)
+                    } else {
+                        active[write] = idx
+                        write += 1
+                    }
+                }
+                if write < active.count { active.removeSubrange(write..<active.count) }
+            }
+            while tIdx < union.count && union[tIdx].startMs <= wStart {
+                if union[tIdx].endMs <= wStart {
+                    recordEnded(tIdx)
+                } else {
+                    active.append(tIdx)
+                }
+                tIdx += 1
+            }
+
+            if wEnd > wStart {
+                var overlaps: [(speaker: Int, ms: Int64)] = []
+                for idx in active {
+                    let turn = union[idx]
+                    let overlap = min(wEnd, turn.endMs) - max(wStart, turn.startMs)
+                    if overlap > 0 {
+                        if let index = overlaps.firstIndex(where: { $0.speaker == turn.speaker }) {
+                            overlaps[index].ms += overlap
+                        } else {
+                            overlaps.append((turn.speaker, overlap))
+                        }
+                    }
+                }
+                var j = tIdx
+                while j < union.count && union[j].startMs < wEnd {
+                    let turn = union[j]
+                    let overlap = min(wEnd, turn.endMs) - max(wStart, turn.startMs)
+                    if overlap > 0 {
+                        if let index = overlaps.firstIndex(where: { $0.speaker == turn.speaker }) {
+                            overlaps[index].ms += overlap
+                        } else {
+                            overlaps.append((turn.speaker, overlap))
+                        }
+                    }
+                    j += 1
+                }
+                if var best = overlaps.first {
+                    for overlap in overlaps.dropFirst() where overlap.ms > best.ms { best = overlap }
+                    result[qIdx] = best.speaker
+                    continue
+                }
+            }
+
+            var bestIdx: Int?
+            var bestGap = Int64.max
+            func consider(_ idx: Int) {
+                let g = gap(word, union[idx])
+                if bestIdx == nil || g < bestGap || (g == bestGap && idx < bestIdx!) {
+                    bestIdx = idx
+                    bestGap = g
+                }
+            }
+            if let ended = bestEndedIdx { consider(ended) }
+            if let firstActive = active.first { consider(firstActive) }
+            if tIdx < union.count { consider(tIdx) }
+            result[qIdx] = union[bestIdx ?? 0].speaker
+        }
+        return result
+    }
+
+    private static func speakerLinear(_ word: Word, union: [DiarizerTurn]) -> Int {
+        var overlaps: [(speaker: Int, ms: Int64)] = []
+        for turn in union {
+            let overlap = min(word.endMs, turn.endMs) - max(word.startMs, turn.startMs)
+            guard overlap > 0 else { continue }
+            if let index = overlaps.firstIndex(where: { $0.speaker == turn.speaker }) {
+                overlaps[index].ms += overlap
+            } else {
+                overlaps.append((turn.speaker, overlap))
+            }
+        }
+        var best = overlaps.first
+        for overlap in overlaps.dropFirst() where overlap.ms > best!.ms { best = overlap }
+        if let best { return best.speaker }
+        var nearest = union[0]
+        for turn in union.dropFirst() where gap(word, turn) < gap(word, nearest) { nearest = turn }
+        return nearest.speaker
     }
 
     /// The valid turns with each speaker's overlapping turns joined, sorted by start, end and slot.

@@ -19,6 +19,10 @@ public enum SettingsKeys {
     public static let notificationsAsked = "notifications.asked"
     /// Running estimate of the matching and saving time after the words, in milliseconds.
     public static let finalizationMs = "processing.finalizationMs"
+    /// Prefix for persisted per-model whole-job realtime speed (`processing.speed.<model>`).
+    public static let speedPrefix = "processing.speed."
+    /// Key for a speech model's persisted whole-job realtime speed (`audioMs / elapsedMs`).
+    public static func speed(for model: String) -> String { speedPrefix + model }
     public static let trashLastPurgeAt = "trash.lastPurgeAt"
     /// Bumped by Forget everyone, so an analysis that started before keeps no voiceprints.
     public static let voicesGeneration = "voices.generation"

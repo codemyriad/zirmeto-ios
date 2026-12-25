@@ -20,6 +20,8 @@ final class FileReader: @unchecked Sendable {
     private(set) var reachedEnd = false
     /// The first frame read, at the file's rate.
     let startFrame: AVAudioFramePosition
+    /// The output-rate sample index corresponding to `startFrame`.
+    let startOutputSample: Int64
     /// The file's own sample rate.
     var sourceRate: Double { file.processingFormat.sampleRate }
     /// Frames in the file at its own rate.
@@ -41,10 +43,45 @@ final class FileReader: @unchecked Sendable {
         startFrame = min(AppleSpeechWindows.frame(atMs: CheckpointState.ms(max(0, offset)), sampleRate: rate), file.length)
         file.framePosition = startFrame
         startTime = Double(startFrame) / rate
+        startOutputSample = rate == format.sampleRate
+            ? Int64(startFrame)
+            : Int64((Double(startFrame) * format.sampleRate / rate).rounded(.down))
         output = format
         converter = file.processingFormat == format ? nil : AVAudioConverter(from: file.processingFormat, to: format)
         converter?.downmix = downmix
         blockFrames = AVAudioFrameCount(AppleSpeechWindows.samples(AppleSpeechWindows.blockMs, sampleRate: Int(rate)))
+    }
+
+    /// Opens `url` at an output-rate sample index, optionally backing up by `warmupSamples` when resampling
+    /// (`sourceRate != format.sampleRate`) so the converter's filter is warm before `fromOutputSample`.
+    init(url: URL, fromOutputSample: Int64, warmupSamples: Int64 = 0, to format: AVAudioFormat, downmix: Bool = false,
+         checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws {
+        try NativeFLAC.validateIfPresent(url, checkCancellation: checkCancellation)
+        file = try AVAudioFile(forReading: url)
+        let rate = file.processingFormat.sampleRate
+        let outRate = format.sampleRate
+        duration = Double(file.length) / rate
+        blockFrames = AVAudioFrameCount(AppleSpeechWindows.samples(AppleSpeechWindows.blockMs, sampleRate: Int(rate)))
+        let needsResample = rate != outRate
+        let targetOutput = max(0, fromOutputSample - (needsResample ? max(0, warmupSamples) : 0))
+        let targetFrame: AVAudioFramePosition
+        if !needsResample {
+            targetFrame = AVAudioFramePosition(targetOutput)
+        } else {
+            targetFrame = AVAudioFramePosition((Double(targetOutput) * rate / outRate).rounded(.down))
+        }
+        // Align to blockFrames so every subsequent read lands on the exact same block boundaries as a 0:00 read.
+        let strideFrames = max(1, AVAudioFramePosition(blockFrames))
+        let alignedFrame = (targetFrame / strideFrames) * strideFrames
+        startFrame = min(alignedFrame, file.length)
+        file.framePosition = startFrame
+        startTime = Double(startFrame) / rate
+        startOutputSample = !needsResample
+            ? Int64(startFrame)
+            : Int64((Double(startFrame) * outRate / rate).rounded(.down))
+        output = format
+        converter = file.processingFormat == format ? nil : AVAudioConverter(from: file.processingFormat, to: format)
+        converter?.downmix = downmix
     }
 
     /// The next block in the output format and whether it is the first; nil at the end of the file or after a failure.

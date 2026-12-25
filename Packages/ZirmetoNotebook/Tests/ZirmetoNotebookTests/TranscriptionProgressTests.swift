@@ -82,4 +82,26 @@ import ZirmetoNotebook
         resumed.complete(done: 184_000, total: 400_000, words: 210, at: 254_000)
         #expect(resumed.snapshot(at: 254_000).remainingMs == 108_000)
     }
+
+    @Test func seededSpeedEmitsImmediateEtaAndTransitionsToLivePaceAfterThreeWindows() throws {
+        // Seeded with 2x realtime (rate = 0.5): 200 s audio -> 100 s initial ETA immediately at t = 0.
+        var state = TranscriptionProgress(totalMs: 200_000, initialSpeed: 2.0)
+        let initial = state.snapshot(at: 0)
+        #expect(initial.remainingMs == 100_000)
+        #expect(initial.remainingLowMs == 75_000)
+        #expect(initial.remainingHighMs == 125_000)
+
+        // Counts down smoothly before any window completes.
+        #expect(state.snapshot(at: 10_000).remainingMs == 90_000)
+
+        // Still uses seeded pace after 1 and 2 windows.
+        state.complete(done: 28_000, total: 200_000, words: 20, at: 20_000)
+        #expect(state.snapshot(at: 20_000).remainingMs == 86_000)
+        state.complete(done: 54_000, total: 200_000, words: 40, at: 26_500)
+        #expect(state.snapshot(at: 26_500).remainingMs == 73_000)
+
+        // After 3 windows, transitions to live measured pace (26 s audio in 6.5 s = 4x realtime -> rate 0.25).
+        state.complete(done: 80_000, total: 200_000, words: 60, at: 33_000)
+        #expect(state.snapshot(at: 33_000).remainingMs == 30_000)
+    }
 }

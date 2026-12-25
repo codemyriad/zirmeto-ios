@@ -92,19 +92,31 @@ public struct ParakeetTranscriber: Transcribing {
     private let runtime: SpeechRuntime
     private let availableMemory: @Sendable () -> Int64?
     private let thread: InferenceThread
+    private let finalThreads: @Sendable () async -> Int32
     private let nanoTime: @Sendable () -> UInt64
 
     public init(models: Models, runtime: SpeechRuntime,
+                isCharging: (@MainActor @Sendable () -> Bool)? = nil,
                 availableMemory: @escaping @Sendable () -> Int64? = TranscriptionJob.availableMemory,
                 nanoTime: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
-        self.init(models: models, runtime: runtime, availableMemory: availableMemory, thread: .speech, nanoTime: nanoTime)
+        self.init(models: models, runtime: runtime, availableMemory: availableMemory, thread: .speech,
+                  finalThreads: {
+                      guard let isCharging else { return 2 }
+                      let charging = await isCharging()
+                      let info = ProcessInfo.processInfo
+                      return ParakeetConfig.finalThreads(charging: charging, lowPower: info.isLowPowerModeEnabled,
+                                                         thermal: info.thermalState,
+                                                         activeProcessors: info.activeProcessorCount)
+                  },
+                  nanoTime: nanoTime)
     }
 
     init(models: Models, runtime: SpeechRuntime, availableMemory: @escaping @Sendable () -> Int64?,
          thread: InferenceThread,
+         finalThreads: @escaping @Sendable () async -> Int32 = { 2 },
          nanoTime: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
         self.models = models; self.runtime = runtime; self.availableMemory = availableMemory; self.thread = thread
-        self.nanoTime = nanoTime
+        self.finalThreads = finalThreads; self.nanoTime = nanoTime
     }
 
     public var recognizer: SpeechRecognizer { .parakeet }
@@ -142,12 +154,14 @@ public struct ParakeetTranscriber: Transcribing {
         let files = ParakeetFiles(root: models.root)
         guard models.speechReady, files.present() else { throw TranscriptionError.failed(.model) }
         let models = models, runtime = runtime, availableMemory = availableMemory, nanoTime = nanoTime
+        let numThreads = await finalThreads()
         if models.needsCheck { events(.preparingModel(.checking)) }
         let cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await thread.run {
                 let detector = try models.checked(cancel: cancel)
-                let run = Run(files: files, detector: detector, runtime: runtime, availableMemory: availableMemory, nanoTime: nanoTime)
+                let run = Run(files: files, detector: detector, runtime: runtime, numThreads: numThreads,
+                              availableMemory: availableMemory, nanoTime: nanoTime)
                 return try run.transcribe(request, cancel: cancel, events: events)
             }
         } onCancel: {
@@ -200,26 +214,40 @@ extension ParakeetTranscriber {
         let files: ParakeetFiles
         let detector: URL?
         let runtime: SpeechRuntime
+        let numThreads: Int32
         let availableMemory: @Sendable () -> Int64?
         let nanoTime: @Sendable () -> UInt64
+
+        /// 100 ms at 16 kHz: warms `AVAudioConverter`'s resampler filter before `recognition.start` when seeking
+        /// a non-16 kHz file on checkpoint resume.
+        static let resampleWarmupSamples: Int64 = 1_600
 
         static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Limits.asrRate), channels: 1,
                                           interleaved: false)!
 
         func transcribe(_ request: TranscriptionRequest, cancel: CancelFlag,
                         events: @Sendable (TranscriptionEvent) -> Void) throws -> TranscriptionResult {
-            let reader: FileReader
-            do { reader = try FileReader(url: request.url, from: 0, to: Self.format, downmix: true, checkCancellation: cancel.check) }
-            catch is CancellationError { throw CancellationError() } catch {
-                throw TranscriptionError.failed(.open)
-            }
-            let total = reader.duration
             let resume = request.resume
             // The diarizer lives on this thread with the recognizer and goes with it (Android releases both when the
             // decode ends); its turns and clips stay for the voiceprints.
             let speakers = request.speakers
             defer { speakers?.close() }
             if let resume, !resume.recognition.valid { throw TranscriptionError.failed(.checkpointMismatch) }
+            let reader: FileReader
+            do {
+                if let resume {
+                    reader = try FileReader(url: request.url, fromOutputSample: resume.recognition.start,
+                                            warmupSamples: Self.resampleWarmupSamples, to: Self.format, downmix: true,
+                                            checkCancellation: cancel.check)
+                } else {
+                    reader = try FileReader(url: request.url, from: 0, to: Self.format, downmix: true,
+                                            checkCancellation: cancel.check)
+                }
+            }
+            catch is CancellationError { throw CancellationError() } catch {
+                throw TranscriptionError.failed(.open)
+            }
+            let total = reader.duration
             events(.progress(done: TimeInterval(resume?.recognition.doneMs ?? 0) / 1000, total: total))
 
             // A detector that cannot be made leaves the run on quiet points.
@@ -237,7 +265,7 @@ extension ParakeetTranscriber {
                     throw JobFailure.memory
                 }
                 if decoder == nil {
-                    do { decoder = SpeechWordDecoder(try runtime.makeDecoder(ParakeetConfig(files)), cancelled: { cancel.isSet }) } catch {
+                    do { decoder = SpeechWordDecoder(try runtime.makeDecoder(ParakeetConfig(files, numThreads: numThreads)), cancelled: { cancel.isSet }) } catch {
                         throw JobFailure.model
                     }
                 }
@@ -259,8 +287,8 @@ extension ParakeetTranscriber {
             func decodeMs() -> Int64 { Int64(inferenceNanoseconds / 1_000_000) }
 
             var transcript: IncrementalTranscript?
-            // Samples read so far at 16 kHz, and the window of a resumed run, collected while its start is read again.
-            var position: Int64 = 0
+            // Samples read so far at 16 kHz, starting at the sought position on resume (no 0:00 re-read).
+            var position: Int64 = reader.startOutputSample
             var window: [Float] = []
             if speech != nil { input = SpeechInput(start: resume?.recognition.start ?? 0) }
             if resume == nil { transcript = try IncrementalTranscript(recognize: recognize) }
@@ -283,15 +311,21 @@ extension ParakeetTranscriber {
                 }
                 guard let transcript, offset < count else { continue }
                 let rest = offset == 0 ? samples : Array(samples[offset...])
-                input?.append(rest)
-                try transcript.accept(rest, count: rest.count)
-                position += Int64(rest.count)
-                if transcript.doneMs > reportedMs {
-                    reportedMs = transcript.doneMs
-                    let state = transcript.checkpoint()
-                    events(.window(TranscriptWindow(words: state.words, recognition: RecognitionCheckpoint(state),
-                                                    inferenceMs: decodeMs(), speakers: speakers?.checkpoint())))
-                    events(.progress(done: TimeInterval(reportedMs) / 1000, total: total))
+                var cursor = 0
+                while cursor < rest.count {
+                    let take = min(rest.count - cursor, transcript.remainingWindowSamples)
+                    let slice = cursor == 0 && take == rest.count ? rest : Array(rest[cursor..<(cursor + take)])
+                    input?.append(slice)
+                    try transcript.accept(slice, count: slice.count)
+                    position += Int64(slice.count)
+                    cursor += take
+                    if transcript.doneMs > reportedMs {
+                        reportedMs = transcript.doneMs
+                        let state = transcript.checkpoint()
+                        events(.window(TranscriptWindow(words: state.words, recognition: RecognitionCheckpoint(state),
+                                                        inferenceMs: decodeMs(), speakers: speakers?.checkpoint())))
+                        events(.progress(done: TimeInterval(reportedMs) / 1000, total: total))
+                    }
                 }
             }
             try cancel.check()

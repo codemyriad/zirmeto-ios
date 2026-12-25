@@ -92,6 +92,44 @@ import ZirmetoNotebook
         #expect(resumed?.inferenceMs == 300, "two windows before the stop, the last part after it")
     }
 
+    @Test func precomputeCheckpointWithZeroTotalUsesKnownDurationForImmediateEta() async throws {
+        let (h, _) = try await harness()
+        // Recording-time precompute writes `totalMs: 0` because the final duration is not known until Stop.
+        let precomputedWords = (0..<28).map { Word("", Int64($0) * 1_000, Int64($0) * 1_000 + 800, "w\($0)") }
+        let precomputeCheckpoint = CheckpointState(
+            source: "audio.m4a",
+            signature: CheckpointState.signature(of: h.audioURL),
+            model: ModelCatalog.parakeetRevision,
+            segments: TranscriptSegment.segments(of: precomputedWords),
+            doneMs: 28_000,
+            totalMs: 0,
+            elapsedMs: 7_000,
+            inferenceMs: 100,
+            recognition: RecognitionCheckpoint(start: 416_000, end: 448_000, position: 448_000),
+            origin: .precompute
+        )
+        try h.files.save(precomputeCheckpoint, for: h.noteID)
+
+        let (outcome, events) = await h.run()
+        #expect(outcome == .done)
+        let started = try #require(events.compactMap(\.started).first)
+        // Note's known duration is 70 s (from Harness), NOT the precompute checkpoint's 0.
+        #expect(started.totalMs == 70_000)
+        #expect(started.restored?.doneMs == 28_000)
+        #expect(started.restored?.totalMs == 70_000)
+
+        // Feed the exact `.started` event into ProgressTracker seeded with persisted speed (2x realtime):
+        // remaining audio = 70 s - 28 s = 42 s -> 21 s (+/-25%: 15.75 s..26.25 s) + 5 s finalization -> 25 s..35 s.
+        var tracker = ProgressTracker(finalizationMs: 5_000, initialSpeed: 2.0)
+        tracker.apply(.started(started), at: 1_000)
+        guard case .transcribing(let progress, _) = tracker.phase else {
+            Issue.record("expected transcribing phase")
+            return
+        }
+        #expect(progress.totalMs == 70_000)
+        #expect(progress.timeLeft == .range(lowMs: 25_000, highMs: 35_000))
+    }
+
     // ports: TranscriptionJobTest#aStopBeforeTheFirstWindowIsDoneLeavesNoCheckpoint
     @Test func aStopBeforeTheFirstWindowIsDoneLeavesNoCheckpoint() async throws {
         let (h, transcriber) = try await harness()

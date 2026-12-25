@@ -453,6 +453,12 @@ public struct CohereRawCacheKey: Codable, Hashable, Sendable {
 public protocol CohereRawCaching: Sendable {
     func get(_ key: CohereRawCacheKey) -> CohereRecognizedWords?
     func set(_ value: CohereRecognizedWords, for key: CohereRawCacheKey)
+    /// Distinct `modelIdentity` values currently cached with the given prefix, in sorted order.
+    func cachedIdentities(matchingPrefix prefix: String) -> [String]
+}
+
+public extension CohereRawCaching {
+    func cachedIdentities(matchingPrefix prefix: String) -> [String] { [] }
 }
 
 /// Validated thread-safe in-memory raw cache for Cohere segments. Rejects corrupt or invalid entries on read/write.
@@ -476,6 +482,16 @@ public final class CohereRawCache: CohereRawCaching, @unchecked Sendable {
     public func set(_ value: CohereRecognizedWords, for key: CohereRawCacheKey) {
         guard Self.isValid(value, key: key) else { return }
         entries.withLock { $0[key] = value }
+    }
+
+    public func cachedIdentities(matchingPrefix prefix: String) -> [String] {
+        entries.withLock { map in
+            var found: Set<String> = []
+            for (key, value) in map where key.modelIdentity.hasPrefix(prefix) && Self.isValid(value, key: key) {
+                found.insert(key.modelIdentity)
+            }
+            return found.sorted()
+        }
     }
 
     public static func isValid(_ value: CohereRecognizedWords, key: CohereRawCacheKey) -> Bool {
@@ -549,6 +565,10 @@ public final class CohereDiskRawCache: CohereRawCaching, @unchecked Sendable {
     public func set(_ value: CohereRecognizedWords, for key: CohereRawCacheKey) {
         guard CohereRawCache.isValid(value, key: key) else { return }
         append(key: key, value: value)
+    }
+
+    public func cachedIdentities(matchingPrefix prefix: String) -> [String] {
+        cache.cachedIdentities(matchingPrefix: prefix)
     }
 
     private func append(key: CohereRawCacheKey, value: CohereRecognizedWords) {

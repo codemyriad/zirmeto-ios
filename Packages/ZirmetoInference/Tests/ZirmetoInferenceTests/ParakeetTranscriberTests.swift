@@ -744,6 +744,115 @@ import ZirmetoEngineTesting
         #expect(engines.opened.count == 1)
         #expect(speakers.turns.map(\.speaker).uniqued() == [2, 5], "the turns stay once the diarizer is released")
     }
+
+    @Test func checkpointResumeSeeksDirectlyWithoutReadingFromZeroAndMatches48kCaf() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try install(ModelCatalog.parakeet)
+        try install(ModelCatalog.vad)
+        // 1. Write a 70 s 48 kHz PCM CAF (matches live iOS recordings) with per-second identifiable audio.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let cafURL = folder.appendingPathComponent("recording.caf")
+        let sourceRate = 48_000.0
+        let sourceFormat = try #require(AVAudioFormat(standardFormatWithSampleRate: sourceRate, channels: 1))
+        do {
+            let cafFile = try AVAudioFile(forWriting: cafURL, settings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sourceRate, AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+            ], commonFormat: .pcmFormatFloat32, interleaved: false)
+            let totalSeconds = 70
+            let framesPerSecond = Int(sourceRate)
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: AVAudioFrameCount(framesPerSecond)))
+            for second in 0..<totalSeconds {
+                buffer.frameLength = AVAudioFrameCount(framesPerSecond)
+                let channel = buffer.floatChannelData![0]
+                let amp = Float(second % 10 + 1) * 0.04
+                for i in 0..<framesPerSecond {
+                    channel[i] = sin(Float(i) * 0.03) * amp
+                }
+                try cafFile.write(from: buffer)
+            }
+        }
+
+        // 2. Verify FileReader seeks directly near recognition.start - warmup (not frame 0) on 48 kHz CAF.
+        let targetStart: Int64 = 416_000 // 26.0 s at 16 kHz
+        let reader = try FileReader(url: cafURL, fromOutputSample: targetStart,
+                                    warmupSamples: ParakeetTranscriber.Run.resampleWarmupSamples,
+                                    to: ParakeetTranscriber.Run.format, downmix: true)
+        let maxSeek16k = targetStart - ParakeetTranscriber.Run.resampleWarmupSamples
+        #expect(reader.startOutputSample > 380_000 && reader.startOutputSample <= maxSeek16k)
+        #expect(reader.startFrame == AVAudioFramePosition(reader.startOutputSample * 3))
+
+        // 3. Full uninterrupted run vs resumed run from first window checkpoint on 48 kHz CAF.
+        // Use a deterministic 1-word-per-second fake decoder that encodes each second's quantized RMS so we verify
+        // both audio content parity and exact window/resume boundaries across 48 kHz -> 16 kHz resampling.
+        final class QuantizedRmsDecoder: SpeechDecoding {
+            func decode(_ samples: [Float]) throws -> RecognizedTokens {
+                let rate = Limits.asrRate
+                var tokens: [String] = [], timestamps: [Float] = [], durations: [Float] = []
+                var sec = 0
+                while sec * rate < samples.count {
+                    let lo = sec * rate
+                    let hi = min(samples.count, lo + rate)
+                    var sumSq: Double = 0
+                    for i in lo..<hi { sumSq += Double(samples[i]) * Double(samples[i]) }
+                    let rms = sqrt(sumSq / Double(max(1, hi - lo)))
+                    let bucket = Int((rms * 20).rounded())
+                    tokens.append("▁b\(bucket)")
+                    timestamps.append(Float(sec) + 0.1)
+                    durations.append(0.4)
+                    sec += 1
+                }
+                return RecognizedTokens(text: tokens.joined(), tokens: tokens, timestamps: timestamps, durations: durations)
+            }
+        }
+        let cafRuntime = SpeechRuntime(
+            makeDecoder: { _ in QuantizedRmsDecoder() },
+            makeDetector: { cfg in try Native().runtime.makeDetector(cfg) }
+        )
+        let cafTranscriber = ParakeetTranscriber(models: .init(root: root, verifier: checked()),
+                                                 runtime: cafRuntime, availableMemory: { 2 << 30 },
+                                                 thread: .speech)
+        let (whole, events) = try await run(cafTranscriber, cafURL)
+        let first = try #require(events.windows.first)
+        let (resumed, resumedEvents) = try await run(cafTranscriber, cafURL,
+                                                     resume: TranscriptResume(recognition: first.recognition, words: first.words))
+        #expect(words(resumed) == words(whole))
+        #expect(resumed.segments.flatMap(\.draftWords) == whole.segments.flatMap(\.draftWords))
+        #expect(resumedEvents.windows.map(\.recognition) == Array(events.windows.dropFirst()).map(\.recognition))
+    }
+
+    @Test func parakeetFinalThreadsFollowsThermalChargingAndCorePolicy() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try install(ModelCatalog.parakeet)
+        // Policy matrix matching SpeakerAnalyzer.finalThreads:
+        #expect(ParakeetConfig.finalThreads(charging: true, lowPower: false, thermal: .nominal, activeProcessors: 6) == 4)
+        #expect(ParakeetConfig.finalThreads(charging: true, lowPower: false, thermal: .fair, activeProcessors: 4) == 4)
+        #expect(ParakeetConfig.finalThreads(charging: false, lowPower: false, thermal: .nominal, activeProcessors: 6) == 2)
+        #expect(ParakeetConfig.finalThreads(charging: true, lowPower: true, thermal: .nominal, activeProcessors: 6) == 2)
+        #expect(ParakeetConfig.finalThreads(charging: true, lowPower: false, thermal: .serious, activeProcessors: 6) == 2)
+        #expect(ParakeetConfig.finalThreads(charging: true, lowPower: false, thermal: .critical, activeProcessors: 6) == 2)
+        #expect(ParakeetConfig.finalThreads(charging: true, lowPower: false, thermal: .nominal, activeProcessors: 2) == 2)
+
+        // Default config (used by background recording precompute) stays at 2 threads.
+        #expect(ParakeetConfig(ParakeetFiles(root: root)).numThreads == 2)
+
+        // ParakeetTranscriber passes the resolved finalThreads count into SpeechRuntime.makeDecoder.
+        let seenThreads = Mutex<[Int32]>([])
+        let native = Native()
+        let capturingRuntime = SpeechRuntime(
+            makeDecoder: { config in
+                seenThreads.withLock { $0.append(config.numThreads) }
+                return try native.runtime.makeDecoder(config)
+            },
+            makeDetector: native.runtime.makeDetector
+        )
+        let scaled = ParakeetTranscriber(models: .init(root: root, verifier: checked()),
+                                         runtime: capturingRuntime, availableMemory: { 2 << 30 },
+                                         thread: .speech, finalThreads: { 4 })
+        let url = try audio(seconds: 3)
+        _ = try await run(scaled, url)
+        #expect(seenThreads.withLock { $0 } == [4])
+    }
 }
 
 /// Polls `condition` until it holds, for at most twenty seconds; then records `message` and throws.

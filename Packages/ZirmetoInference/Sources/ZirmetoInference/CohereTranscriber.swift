@@ -336,6 +336,14 @@ public struct CohereTranscriber: Transcribing {
         "\(base);backend=\(decoder.selectedBackend)"
     }
 
+    /// True when `backend` names a Metal backend (`metal` or `mtl<digits>`).
+    static func isMetalBackend(_ backend: String) -> Bool {
+        let name = backend.lowercased()
+        let numberedMetal = name.hasPrefix("mtl") && name.count > 3
+            && name.dropFirst(3).allSatisfy { $0.isASCII && $0.isNumber }
+        return name == "metal" || numberedMetal
+    }
+
     /// A Metal decode can hit the token limit and lose all word timings for one span.
     /// Keep the main session for later spans. Open a short-lived CPU session only when
     /// the device reports enough spare memory for a second model and its workspace.
@@ -349,10 +357,7 @@ public struct CohereTranscriber: Transcribing {
         // a result that would otherwise fail the entire job with a timing error.
         if (try? CohereWords.decodedWords(original)) != nil { return original }
 
-        let name = backend.lowercased()
-        let numberedMetal = name.hasPrefix("mtl") && name.count > 3
-            && name.dropFirst(3).allSatisfy { $0.isASCII && $0.isNumber }
-        guard original.partial, name == "metal" || numberedMetal,
+        guard original.partial, isMetalBackend(backend),
               let free = availableMemory(), free >= CohereMemory.beforeLoadBytes else {
             throw JobFailure.timings
         }
@@ -589,12 +594,13 @@ extension CohereTranscriber {
             )
             events(.progress(done: 0, total: duration))
 
-            let decoder: (any CohereDecoding)?
-            let identity: String
-            if spans.isEmpty {
-                decoder = nil
-                identity = CohereTranscriber.modelIdentity
-            } else {
+            var decoder: (any CohereDecoding)?
+            var inferenceNanoseconds: UInt64 = 0
+            func decodeMs() -> Int64 { Int64(inferenceNanoseconds / 1_000_000) }
+            struct BackendChanged: Error {}
+
+            let ensureDecoder: () throws -> any CohereDecoding = {
+                if let existing = decoder { return existing }
                 try cancel.check()
                 guard CohereMemory.allows(availableBytes: availableMemory(), loaded: false) else {
                     throw JobFailure.memory
@@ -602,27 +608,11 @@ extension CohereTranscriber {
                 let config = CohereConfig(files, physicalCores: physicalCores, language: nil, preferMetal: preferMetal)
                 do {
                     let loaded = try runtime.makeDecoder(config)
-                    identity = CohereTranscriber.cacheIdentity(decoder: loaded)
                     decoder = loaded
+                    return loaded
                 } catch {
                     throw JobFailure.model
                 }
-            }
-            var inferenceNanoseconds: UInt64 = 0
-            func decodeMs() -> Int64 { Int64(inferenceNanoseconds / 1_000_000) }
-
-            let decodeSlice: ([Float]) throws -> CohereRecognizedWords = { samples in
-                try cancel.check()
-                guard let decoder else { throw JobFailure.model }
-                guard CohereMemory.allows(availableBytes: availableMemory(), loaded: true) else {
-                    throw JobFailure.memory
-                }
-                let began = nanoTime()
-                let recognized = try decoder.decode(samples, language: nil)
-                inferenceNanoseconds += nanoTime() - began
-                // A partial result can have text but no timings. Validate it after recovery.
-                if !recognized.partial { _ = try CohereWords.decodedWords(recognized) }
-                return recognized
             }
 
             let reader = try SpoolPCMReader(url: spoolURL, totalSamples: totalSamples)
@@ -635,31 +625,78 @@ extension CohereTranscriber {
                 offsetMs: 0,
                 audioEndMs: Int64(totalSamples) * 1000 / Int64(CohereFinal.rate)
             )
-            let output = try CohereFinalPipeline.run(
-                tracks: [track],
-                modelIdentity: identity,
-                makeVAD: makeVAD,
-                decode: decodeSlice,
-                recoverPartial: { samples, original in
-                    guard let decoder else { throw JobFailure.model }
-                    let began = nanoTime()
-                    defer { inferenceNanoseconds += nanoTime() - began }
-                    return try CohereTranscriber.recoverPartial(
-                        original, samples: samples, backend: decoder.selectedBackend,
-                        config: CohereConfig(files, physicalCores: physicalCores),
-                        makeDecoder: runtime.makeDecoder, availableMemory: availableMemory,
-                        checkCancellation: cancel.check
-                    )
-                },
-                rawCache: rawCache,
-                languageClassifier: languageClassifier,
-                checkCancellation: cancel.check,
-                onProgress: { doneSamples, totalSamples in
-                    guard totalSamples > 0 else { return }
-                    let fraction = min(1.0, Double(doneSamples) / Double(totalSamples))
-                    events(.progress(done: duration * fraction, total: duration))
+
+            func runPipeline(identity: String, verifyBackend: Bool) throws -> CohereFinalPipeline.Output {
+                try CohereFinalPipeline.run(
+                    tracks: [track],
+                    modelIdentity: identity,
+                    makeVAD: makeVAD,
+                    decode: { samples in
+                        try cancel.check()
+                        let active = try ensureDecoder()
+                        if verifyBackend, CohereTranscriber.cacheIdentity(decoder: active) != identity {
+                            throw BackendChanged()
+                        }
+                        guard CohereMemory.allows(availableBytes: availableMemory(), loaded: true) else {
+                            throw JobFailure.memory
+                        }
+                        let began = nanoTime()
+                        let recognized = try active.decode(samples, language: nil)
+                        inferenceNanoseconds += nanoTime() - began
+                        // A partial result can have text but no timings. Validate it after recovery.
+                        if !recognized.partial { _ = try CohereWords.decodedWords(recognized) }
+                        return recognized
+                    },
+                    recoverPartial: { samples, original in
+                        let active = try ensureDecoder()
+                        let began = nanoTime()
+                        defer { inferenceNanoseconds += nanoTime() - began }
+                        return try CohereTranscriber.recoverPartial(
+                            original, samples: samples, backend: active.selectedBackend,
+                            config: CohereConfig(files, physicalCores: physicalCores),
+                            makeDecoder: runtime.makeDecoder, availableMemory: availableMemory,
+                            checkCancellation: cancel.check
+                        )
+                    },
+                    rawCache: rawCache,
+                    languageClassifier: languageClassifier,
+                    checkCancellation: cancel.check,
+                    onProgress: { doneSamples, totalSamples in
+                        guard totalSamples > 0 else { return }
+                        let fraction = min(1.0, Double(doneSamples) / Double(totalSamples))
+                        events(.progress(done: duration * fraction, total: duration))
+                    }
+                )
+            }
+
+            let output: CohereFinalPipeline.Output
+            if spans.isEmpty {
+                output = try runPipeline(identity: CohereTranscriber.modelIdentity, verifyBackend: false)
+            } else {
+                let prefix = "\(CohereTranscriber.modelIdentity);backend="
+                // Only skip loading when a unique cached backend is unambiguously eligible for `preferMetal`:
+                // a Metal-preferred run must not accept a stale CPU fallback cache without checking whether
+                // Metal is available again, and a CPU-forced run may only reuse CPU entries.
+                let candidates = rawCache.cachedIdentities(matchingPrefix: prefix).filter { candidate in
+                    let backend = String(candidate.dropFirst(prefix.count))
+                    return preferMetal
+                        ? CohereTranscriber.isMetalBackend(backend)
+                        : backend.lowercased() == "cpu"
                 }
-            )
+                if candidates.count == 1, let candidate = candidates.first {
+                    do {
+                        output = try runPipeline(identity: candidate, verifyBackend: true)
+                    } catch is BackendChanged {
+                        guard let loaded = decoder else { throw JobFailure.model }
+                        let actualIdentity = CohereTranscriber.cacheIdentity(decoder: loaded)
+                        output = try runPipeline(identity: actualIdentity, verifyBackend: false)
+                    }
+                } else {
+                    let loaded = try ensureDecoder()
+                    let actualIdentity = CohereTranscriber.cacheIdentity(decoder: loaded)
+                    output = try runPipeline(identity: actualIdentity, verifyBackend: false)
+                }
+            }
             try cancel.check()
             events(.progress(done: duration, total: duration))
             return TranscriptionResult(

@@ -111,9 +111,11 @@ import ZirmetoEngineTesting
                                   defaults: UserDefaults = .standard,
                                   platform: PlatformFacts) -> any Transcribing {
         if SherpaRuntime.isLinked && SpeechCapability.parakeetCapable(physicalMemory: physicalMemory) {
+            let battery = UIDeviceBattery()
             let parakeet = ParakeetTranscriber(models: .init(installer: models.installer, root: models.root,
                                                     online: { NetworkPath.shared.isOnline }),
-                                      runtime: SherpaRuntime.speech)
+                                      runtime: SherpaRuntime.speech,
+                                      isCharging: { battery.reading()?.charging == true })
             return parakeet
         }
         // This is a candidate adapter, not a claim of availability. Its public Speech checks select Apple only

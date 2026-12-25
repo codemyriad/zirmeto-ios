@@ -130,7 +130,10 @@ extension TranscriptionCoordinator {
         blockRecordingWork(.queue)
         active = current
         setRunning(RunningJob(noteID: current.noteID, title: current.title))
-        parts.progress?.begin(current.noteID, finalizationMs: settings.finalizationMs)
+        let speedModel = current.job.kind == .speakersOnly ? nil : (current.job.recognizer ?? parts.selectedRecognizer)
+        let initialSpeed = speedModel.flatMap { settings.processingSpeed(for: $0) }
+        parts.progress?.begin(current.noteID, finalizationMs: settings.finalizationMs,
+                              initialSpeed: initialSpeed, model: speedModel)
         if current.hasAcknowledgedStop { parts.progress?.apply(.stopping) }
         let (events, sink) = AsyncStream.makeStream(of: (JobEvent, Int64?).self)
         current.events = Task { [weak self] in

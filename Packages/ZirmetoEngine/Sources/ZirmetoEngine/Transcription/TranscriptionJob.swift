@@ -283,10 +283,11 @@ public struct TranscriptionJob: TranscriptionJobRunning {
         var released = !holdsBudget
         defer { if !released { budget.release() } }
 
+        let totalMs = (checkpoint?.totalMs ?? 0) > 0 ? checkpoint!.totalMs : knownMs
         let restored = checkpoint.map {
-            RestoredCheckpoint(doneMs: $0.doneMs, totalMs: $0.totalMs, words: $0.draftWords, elapsedMs: $0.elapsedMs)
+            RestoredCheckpoint(doneMs: $0.doneMs, totalMs: $0.totalMs > 0 ? $0.totalMs : totalMs,
+                               words: $0.draftWords, elapsedMs: $0.elapsedMs)
         }
-        let totalMs = checkpoint?.totalMs ?? knownMs
         events(.started(JobStart(totalMs: totalMs, restored: restored, speakers: plan.runs, prints: plan.printsReady,
                                  lowMemory: MemoryPreflight.lowMemory(durationMs: totalMs, availableBytes: availableMemory()),
                                  matching: plan.runs && plan.printsReady)))

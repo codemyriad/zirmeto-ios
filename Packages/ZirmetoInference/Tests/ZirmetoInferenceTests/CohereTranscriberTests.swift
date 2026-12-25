@@ -761,4 +761,212 @@ import ZirmetoWhistle
         }
         #expect(installCalls.withLock { $0 } == 0, "No transfer may occur before explicit user consent")
     }
+
+    @Test func fullDiskCacheHitSkipsMakeDecoderEntirely() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-lazy-load-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let modelsDir = dir.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+        let verifier = try installFakeCohereModel(in: modelsDir)
+
+        // Write a 4 s voiced WAV inside a note directory with a `work/` sibling for CohereDiskRawCache.
+        let noteDir = dir.appendingPathComponent("note", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        let audioURL = noteDir.appendingPathComponent("audio.wav")
+        try writeWav(to: audioURL, seconds: 4)
+
+        let makeDecoderCalls = Mutex(0)
+        func makeTranscriber() -> CohereTranscriber {
+            let runtime = CohereSpeechRuntime(
+                makeDecoder: { config in
+                    makeDecoderCalls.withLock { $0 += 1 }
+                    return FakeCohereDecoder(config: config, backend: "metal") { _ in
+                        CohereRecognizedWords(
+                            text: "Hello world.",
+                            words: [
+                                CohereRawWord(text: "Hello", startMs: 100, endMs: 400),
+                                CohereRawWord(text: "world.", startMs: 450, endMs: 900),
+                            ]
+                        )
+                    }
+                },
+                makeDetector: { _ in FakeDetector() }
+            )
+            return CohereTranscriber(
+                models: .init(root: modelsDir, verifier: verifier),
+                runtime: runtime,
+                vadFactory: { _ in { _ in 1.0 } },
+                availableMemory: { 2 << 30 },
+                physicalCores: { 4 },
+                preferMetal: true
+            )
+        }
+
+        // Cold run populates `work/cohere-raw-cache.jsonl` and loads the decoder once.
+        let cold = try await makeTranscriber().transcribe(
+            TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)
+        ) { _ in }
+        #expect(makeDecoderCalls.withLock { $0 } == 1)
+        #expect(cold.segments.flatMap(\.words).map(\.text) == ["Hello", "world."])
+
+        // Warm run: 100% cache hit in CohereDiskRawCache must NOT call makeDecoder at all.
+        let warm = try await makeTranscriber().transcribe(
+            TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)
+        ) { _ in }
+        #expect(makeDecoderCalls.withLock { $0 } == 1, "100% cache hit must skip GGUF load / makeDecoder")
+        #expect(warm.segments.flatMap(\.words).map(\.text) == cold.segments.flatMap(\.words).map(\.text))
+        #expect(warm.reportedLanguage == cold.reportedLanguage)
+        #expect(warm.recognitionProfile == cold.recognitionProfile)
+    }
+
+    @Test func fullCpuCacheDoesNotBypassMetalWhenMetalBecomesAvailable() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-backend-full-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let modelsDir = dir.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+        let verifier = try installFakeCohereModel(in: modelsDir)
+
+        let noteDir = dir.appendingPathComponent("note", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        let audioURL = noteDir.appendingPathComponent("audio.wav")
+        try writeWav(to: audioURL, seconds: 4)
+
+        func makeTranscriber(backend: String, text: String,
+                             onLoad: @escaping @Sendable () -> Void,
+                             onDecode: @escaping @Sendable () -> Void) -> CohereTranscriber {
+            let runtime = CohereSpeechRuntime(
+                makeDecoder: { config in
+                    onLoad()
+                    return FakeCohereDecoder(config: config, backend: backend) { _ in
+                        onDecode()
+                        return CohereRecognizedWords(
+                            text: text,
+                            words: [CohereRawWord(text: text, startMs: 100, endMs: 500)]
+                        )
+                    }
+                },
+                makeDetector: { _ in FakeDetector() }
+            )
+            return CohereTranscriber(
+                models: .init(root: modelsDir, verifier: verifier),
+                runtime: runtime,
+                vadFactory: { _ in { _ in 1.0 } },
+                availableMemory: { 2 << 30 },
+                physicalCores: { 4 },
+                preferMetal: true
+            )
+        }
+
+        // Run 1: earlier Metal fallback writes `backend=cpu` into CohereDiskRawCache.
+        let run1Loads = Mutex(0), run1Decodes = Mutex(0)
+        let cpuResult = try await makeTranscriber(
+            backend: "cpu", text: "CPU",
+            onLoad: { run1Loads.withLock { $0 += 1 } },
+            onDecode: { run1Decodes.withLock { $0 += 1 } }
+        ).transcribe(TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)) { _ in }
+        #expect(run1Loads.withLock { $0 } == 1)
+        #expect(run1Decodes.withLock { $0 } == 1)
+        #expect(cpuResult.segments.flatMap(\.words).map(\.text) == ["CPU"])
+
+        // Run 2: Metal is still unavailable (fallback returns `cpu`); loader verifies backend, then reuses CPU cache.
+        let run2Loads = Mutex(0), run2Decodes = Mutex(0)
+        let stillCpu = try await makeTranscriber(
+            backend: "cpu", text: "CPU-unused",
+            onLoad: { run2Loads.withLock { $0 += 1 } },
+            onDecode: { run2Decodes.withLock { $0 += 1 } }
+        ).transcribe(TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)) { _ in }
+        #expect(run2Loads.withLock { $0 } == 1, "must verify backend eligibility before reusing CPU fallback cache")
+        #expect(run2Decodes.withLock { $0 } == 0, "once CPU fallback is confirmed, CPU cache still avoids decode")
+        #expect(stillCpu.segments.flatMap(\.words).map(\.text) == ["CPU"])
+
+        // Run 3: Metal becomes available again (`metal`); must NOT return stale CPU words.
+        let run3Loads = Mutex(0), run3Decodes = Mutex(0)
+        let metalResult = try await makeTranscriber(
+            backend: "metal", text: "Metal",
+            onLoad: { run3Loads.withLock { $0 += 1 } },
+            onDecode: { run3Decodes.withLock { $0 += 1 } }
+        ).transcribe(TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)) { _ in }
+        #expect(run3Loads.withLock { $0 } == 1)
+        #expect(run3Decodes.withLock { $0 } == 1)
+        #expect(metalResult.segments.flatMap(\.words).map(\.text) == ["Metal"])
+    }
+
+    @Test func partialMetalCacheHitReRunsConsistentlyWhenLazyLoadFallsBackToCpu() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-backend-partial-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let modelsDir = dir.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+        let verifier = try installFakeCohereModel(in: modelsDir)
+
+        let noteDir = dir.appendingPathComponent("note", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        let audioURL = noteDir.appendingPathComponent("audio.wav")
+        // 20 s voiced WAV -> 2 spans under 15 s WhistleSpeechGate durationLimit.
+        try writeWav(to: audioURL, seconds: 20)
+
+        // Seed only span 1 in CohereDiskRawCache under `backend=metal` by cancelling after span 1.
+        let span1Done = Mutex(0)
+        let seedRuntime = CohereSpeechRuntime(
+            makeDecoder: { config in
+                FakeCohereDecoder(config: config, backend: "metal") { _ in
+                    let n = span1Done.withLock { $0 += 1; return $0 }
+                    if n == 2 { throw CancellationError() }
+                    return CohereRecognizedWords(
+                        text: "Metal1",
+                        words: [CohereRawWord(text: "Metal1", startMs: 100, endMs: 400)]
+                    )
+                }
+            },
+            makeDetector: { _ in FakeDetector() }
+        )
+        let seeder = CohereTranscriber(
+            models: .init(root: modelsDir, verifier: verifier),
+            runtime: seedRuntime,
+            vadFactory: { _ in { _ in 1.0 } },
+            availableMemory: { 2 << 30 },
+            physicalCores: { 4 },
+            preferMetal: true
+        )
+        await #expect(throws: CancellationError.self) {
+            _ = try await seeder.transcribe(TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)) { _ in }
+        }
+
+        // Run 2: span 1 hits Metal cache, span 2 misses -> lazy load falls back to `cpu`.
+        // Pipeline must re-run consistently on `cpu` for BOTH spans (no mixed Metal/CPU words), loading only once.
+        let run2Loads = Mutex(0)
+        let run2Decodes = Mutex(0)
+        let fallbackRuntime = CohereSpeechRuntime(
+            makeDecoder: { config in
+                run2Loads.withLock { $0 += 1 }
+                return FakeCohereDecoder(config: config, backend: "cpu") { _ in
+                    let idx = run2Decodes.withLock { $0 += 1; return $0 }
+                    return CohereRecognizedWords(
+                        text: "Cpu\(idx)",
+                        words: [CohereRawWord(text: "Cpu\(idx)", startMs: 100, endMs: 400)]
+                    )
+                }
+            },
+            makeDetector: { _ in FakeDetector() }
+        )
+        let transcriber = CohereTranscriber(
+            models: .init(root: modelsDir, verifier: verifier),
+            runtime: fallbackRuntime,
+            vadFactory: { _ in { _ in 1.0 } },
+            availableMemory: { 2 << 30 },
+            physicalCores: { 4 },
+            preferMetal: true
+        )
+        let result = try await transcriber.transcribe(
+            TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)
+        ) { _ in }
+        #expect(run2Loads.withLock { $0 } == 1, "decoder is loaded once on span 2 miss and reused for consistent re-run")
+        #expect(run2Decodes.withLock { $0 } == 2)
+        #expect(result.segments.flatMap(\.words).map(\.text) == ["Cpu1", "Cpu2"])
+    }
 }

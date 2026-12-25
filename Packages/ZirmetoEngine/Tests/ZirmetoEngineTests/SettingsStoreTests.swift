@@ -156,6 +156,22 @@ import ZirmetoNotebook
         #expect(settings.finalizationMs == 7_000)
     }
 
+    @Test func perModelProcessingSpeedPersistsAndUpdatesWithEma() {
+        defer { cleanUp() }
+        let settings = store()
+        #expect(settings.processingSpeed(for: "parakeet") == nil)
+        #expect(settings.recordProcessingSpeed(for: "parakeet", audioMs: 120_000, elapsedMs: 30_000) == 4.0)
+        #expect(settings.recordProcessingSpeed(for: "parakeet", audioMs: 120_000, elapsedMs: 15_000) == 5.0)
+        #expect(settings.recordProcessingSpeed(for: "cohere", audioMs: 60_000, elapsedMs: 30_000) == 2.0)
+
+        let reopened = store()
+        #expect(reopened.processingSpeed(for: "parakeet") == 5.0)
+        #expect(reopened.processingSpeed(for: "cohere") == 2.0)
+        let stored = defaults().dictionaryRepresentation()
+        #expect((stored["processing.speed.parakeet"] as? NSNumber)?.doubleValue == 5.0)
+        #expect((stored["processing.speed.cohere"] as? NSNumber)?.doubleValue == 2.0)
+    }
+
     // ports: SettingsRepositoryTest#holdsClearAndRecoveredAckNeverGoesBack
     @Test func holdsClearAndRecoveredAckNeverGoesBack() {
         defer { cleanUp() }
