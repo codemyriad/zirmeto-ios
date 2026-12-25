@@ -110,12 +110,14 @@ import ZirmetoNotebook
             try await CancellableWait.run { await audioReady() }
             try Task.checkCancellation()
             return try await audioLeases.withLease(selected.id) {
-                let (note, original, audio) = try await MainActor.run { () async throws -> (Note, URL, URL) in
-                    guard let note = library.note(selected.id), ArchiveSelection.isExportable(note),
-                          let (original, audio) = await library.authoritativeAudioURLs(for: selected.id) else {
+                let note = try await MainActor.run {
+                    guard let note = library.note(selected.id), ArchiveSelection.isExportable(note) else {
                         throw ExportError.noNote
                     }
-                    return (note, original, audio)
+                    return note
+                }
+                guard let (original, audio) = await library.authoritativeAudioURLs(for: selected.id) else {
+                    throw ExportError.noNote
                 }
                 return try await portable.archiveSnapshot(note, original: original, playable: audio, into: folder)
             }
