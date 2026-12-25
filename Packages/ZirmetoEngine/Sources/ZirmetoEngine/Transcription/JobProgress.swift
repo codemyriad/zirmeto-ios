@@ -25,17 +25,25 @@ import ZirmetoNotebook
     @ObservationIgnored private let latestReading = BatteryBox()
     @ObservationIgnored private let uptimeMs: @Sendable () -> Int64
     @ObservationIgnored private var finalizingSince: Int64?
+    @ObservationIgnored private var currentModel: String?
+    @ObservationIgnored private var startedAt: Int64?
+    @ObservationIgnored private var startedDoneMs: Int64 = 0
+    @ObservationIgnored private var latestTotalMs: Int64 = 0
     @ObservationIgnored private let onFinalization: (Int64) -> Void
+    @ObservationIgnored private let onProcessingSpeed: (String, Int64, Int64) -> Void
 
     static let tickInterval = Duration.seconds(1)
 
     /// `onFinalization` gets the time from the end of the speaker analysis to the saved note, for the next estimate.
+    /// `onProcessingSpeed` gets `(model, audioMs, elapsedMs)` on job completion for `processing.speed.<model>`.
     public init(battery: (any BatteryMonitoring)? = nil,
                 uptimeMs: @escaping @Sendable () -> Int64 = TranscriptionJob.uptimeMs,
-                onFinalization: @escaping (Int64) -> Void = { _ in }) {
+                onFinalization: @escaping (Int64) -> Void = { _ in },
+                onProcessingSpeed: @escaping (String, Int64, Int64) -> Void = { _, _, _ in }) {
         self.battery = battery
         self.uptimeMs = uptimeMs
         self.onFinalization = onFinalization
+        self.onProcessingSpeed = onProcessingSpeed
     }
 
     /// The progress of `id`'s job while it runs.
@@ -47,11 +55,12 @@ import ZirmetoNotebook
     /// The bar of `id`'s library row, 0 to 1; nil while unknown or when it does not run.
     public func fraction(for id: UUID) -> Double? { noteID == id ? fraction : nil }
 
-    public func begin(_ id: UUID, finalizationMs: Int64?) {
+    public func begin(_ id: UUID, finalizationMs: Int64?, initialSpeed: Double? = nil, model: String? = nil) {
         end()
         noteID = id
+        currentModel = model
         let box = latestReading
-        tracker = ProgressTracker(finalizationMs: finalizationMs ?? 0) { elapsed in
+        tracker = ProgressTracker(finalizationMs: finalizationMs ?? 0, initialSpeed: initialSpeed) { elapsed in
             box.value.map { BatteryProjection.Reading(elapsedMs: elapsed, percent: $0.percent, charging: $0.charging) }
         }
         publish()
@@ -62,12 +71,25 @@ import ZirmetoNotebook
         guard noteID != nil else { return }
         let now = receivedAt ?? uptimeMs()
         switch event {
+        case .started(let start):
+            startedAt = now
+            startedDoneMs = start.restored?.doneMs ?? 0
+            latestTotalMs = start.totalMs
+        case .reading(_, let totalMs):
+            if let totalMs, totalMs > 0 { latestTotalMs = totalMs }
+        case .windowDone(_, let totalMs, _):
+            if totalMs > 0 { latestTotalMs = totalMs }
         case .stopping:
             stopping = true
         case .stageChanged(.matching, _, _), .stageChanged(.saving, _, _):
             if finalizingSince == nil { finalizingSince = now }
         case .ended(.done):
             if let since = finalizingSince { onFinalization(now - since) }
+            if let model = currentModel, let since = startedAt {
+                let audioMs = max(0, latestTotalMs - startedDoneMs)
+                let elapsedMs = now - since
+                if audioMs > 0, elapsedMs > 0 { onProcessingSpeed(model, audioMs, elapsedMs) }
+            }
         default:
             break
         }
@@ -89,6 +111,10 @@ import ZirmetoNotebook
         stopTicking()
         noteID = nil
         finalizingSince = nil
+        currentModel = nil
+        startedAt = nil
+        startedDoneMs = 0
+        latestTotalMs = 0
         stopping = false
         publishPhase(.starting)
     }

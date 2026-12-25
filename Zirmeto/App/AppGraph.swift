@@ -373,7 +373,11 @@ import ZirmetoWhistle
                                    precomputer: (any RecordingPrecomputing)? = nil,
                                    beginAudioWork: @escaping @Sendable () async -> Void,
                                    endAudioWork: @escaping @Sendable () async -> Void) -> ProcessingStore {
-        let progress = JobProgress(battery: UIDeviceBattery(), uptimeMs: environment.transcriptionUptimeMs, onFinalization: { [settings] in settings.recordFinalization($0) })
+        let progress = JobProgress(battery: UIDeviceBattery(), uptimeMs: environment.transcriptionUptimeMs,
+                                   onFinalization: { [settings] in settings.recordFinalization($0) },
+                                   onProcessingSpeed: { [settings] model, audioMs, elapsedMs in
+                                       settings.recordProcessingSpeed(for: model, audioMs: audioMs, elapsedMs: elapsedMs)
+                                   })
         let checkpoints: any CheckpointStoring = library.noteStore.map { CheckpointFiles(notes: $0) } ?? NoLibraryWork()
         voices.drafts = drafts
         settings.bindDraftNames(drafts)

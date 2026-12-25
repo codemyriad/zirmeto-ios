@@ -58,4 +58,19 @@ import ZirmetoNotebook
         if case .range = running.timeLeft {} else { Issue.record("queued virtual reports lost their distinct pace samples: \(running.timeLeft)") }
     }
 
+    @Test func initialSpeedSeedsEtaAndCompletionReportsWholeJobSpeed() {
+        let uptime = Uptime()
+        var recorded: (String, Int64, Int64)?
+        let progress = JobProgress(uptimeMs: { uptime.value }, onProcessingSpeed: { recorded = ($0, $1, $2) })
+        let id = UUID()
+        progress.begin(id, finalizationMs: nil, initialSpeed: 4.0, model: "parakeet")
+        progress.apply(.started(JobStart(totalMs: 120_000, speakers: false, prints: false)), receivedAt: 1_000)
+        guard case .transcribing(let initial, _) = progress.phase else { Issue.record("Not running"); return }
+        if case .range = initial.timeLeft {} else { Issue.record("expected seeded ETA range, got \(initial.timeLeft)") }
+        progress.apply(.ended(.done), receivedAt: 31_000)
+        #expect(recorded?.0 == "parakeet")
+        #expect(recorded?.1 == 120_000)
+        #expect(recorded?.2 == 30_000)
+    }
+
 }

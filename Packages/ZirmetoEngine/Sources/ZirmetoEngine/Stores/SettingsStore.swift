@@ -184,6 +184,25 @@ public final class SettingsStore {
         return estimate
     }
 
+    /// Persisted per-model whole-job realtime speed (`audioMs / elapsedMs`), or nil before any completed run.
+    public func processingSpeed(for model: String) -> Double? {
+        guard !model.isEmpty else { return nil }
+        let value = (defaults.object(forKey: SettingsKeys.speed(for: model)) as? NSNumber)?.doubleValue
+        return ProcessingSpeed.rate(fromRealtime: value) != nil ? value : nil
+    }
+
+    /// Folds a completed job's whole-job realtime speed into `processing.speed.<model>` via EMA (`old * 0.75 + new * 0.25`).
+    @discardableResult
+    public func recordProcessingSpeed(for model: String, audioMs: Int64, elapsedMs: Int64) -> Double? {
+        guard !model.isEmpty,
+              let measured = ProcessingSpeed.realtime(audioMs: audioMs, elapsedMs: elapsedMs),
+              let updated = ProcessingSpeed.update(previous: processingSpeed(for: model), measured: measured) else {
+            return processingSpeed(for: model)
+        }
+        defaults.set(NSNumber(value: updated), forKey: SettingsKeys.speed(for: model))
+        return updated
+    }
+
     /// Forget everyone: analyses that started under an older generation keep no voiceprints.
     @discardableResult public func advanceVoicesGeneration() -> Int {
         voicesGeneration += 1

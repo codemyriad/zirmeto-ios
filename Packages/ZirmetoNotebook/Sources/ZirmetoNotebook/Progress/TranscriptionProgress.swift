@@ -22,8 +22,11 @@ public struct TranscriptionProgress: Sendable {
     static let stageDebounceMs: Int64 = 400
     /// The shortest time left an estimate gives before every bit of audio is done.
     static let minimumRemainingMs: Int64 = 5_000
+    /// Uncertainty spread for an initial ETA seeded from persisted per-model speed before 3 windows complete.
+    static let seededUncertainty: Double = 0.25
 
     private var totalMs: Int64
+    private let seededRate: Double?
     private var doneMs: Int64 = 0
     private var words = 0
     private var percent = 0
@@ -39,7 +42,10 @@ public struct TranscriptionProgress: Sendable {
     private var shownStartMs: Int64 = 0
     private var shownEndMs: Int64 = 0
 
-    public init(totalMs: Int64) { self.totalMs = max(0, totalMs) }
+    public init(totalMs: Int64, initialSpeed: Double? = nil) {
+        self.totalMs = max(0, totalMs)
+        self.seededRate = ProcessingSpeed.rate(fromRealtime: initialSpeed)
+    }
 
     /// Starts from a checkpoint. Loading the model again is another cold start, so its first result does not count
     /// towards the pace.
@@ -79,14 +85,21 @@ public struct TranscriptionProgress: Sendable {
         }
         let fraction = totalMs > 0 ? Int(min(max(doneMs * 100 / totalMs, 0), 100)) : nil
         if let fraction { percent = max(percent, fraction) }
-        let remaining: Int64? = if totalMs > 0, doneMs >= totalMs {
-            0
+        let remaining: Int64?
+        let spread: Double
+        if totalMs > 0, doneMs >= totalMs {
+            remaining = 0
+            spread = uncertainty
         } else if completions >= 3, totalMs > doneMs, let rate {
-            max(Int64(Double(totalMs - doneMs) * rate - Double(elapsedMs - completedAtMs)), Self.minimumRemainingMs)
+            remaining = max(Int64(Double(totalMs - doneMs) * rate - Double(elapsedMs - completedAtMs)), Self.minimumRemainingMs)
+            spread = uncertainty
+        } else if totalMs > doneMs, let seededRate {
+            remaining = max(Int64(Double(totalMs - doneMs) * seededRate - Double(elapsedMs - completedAtMs)), Self.minimumRemainingMs)
+            spread = Self.seededUncertainty
         } else {
-            nil
+            remaining = nil
+            spread = uncertainty
         }
-        let spread = uncertainty
         let open = remaining.flatMap { $0 > 0 ? $0 : nil }
         return Snapshot(
             doneMs: doneMs, totalMs: totalMs, percent: fraction.map { _ in percent }, words: words, stage: shownStage,

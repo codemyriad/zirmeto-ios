@@ -39,12 +39,15 @@ public struct ProgressTracker: Sendable {
     public private(set) var outcome: JobOutcome?
 
     private let finalizationMs: Int64
+    private let initialSpeed: Double?
     private let battery: BatterySource
     private var run: Run?
     private var stopping = false
 
-    public init(finalizationMs: Int64 = 0, battery: @escaping BatterySource = { _ in nil }) {
+    public init(finalizationMs: Int64 = 0, initialSpeed: Double? = nil,
+                battery: @escaping BatterySource = { _ in nil }) {
         self.finalizationMs = max(0, finalizationMs)
+        self.initialSpeed = initialSpeed
         self.battery = battery
     }
 
@@ -97,7 +100,7 @@ public struct ProgressTracker: Sendable {
     // MARK: - Events
 
     private mutating func begin(_ start: JobStart, at nowMs: Int64) {
-        var progress = TranscriptionProgress(totalMs: start.totalMs)
+        var progress = TranscriptionProgress(totalMs: start.totalMs, initialSpeed: initialSpeed)
         if let restored = start.restored {
             progress.restore(doneMs: restored.doneMs, totalMs: restored.totalMs, words: restored.words.count,
                              elapsedMs: restored.elapsedMs)

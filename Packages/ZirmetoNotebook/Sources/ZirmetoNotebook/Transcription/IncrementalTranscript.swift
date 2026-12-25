@@ -43,6 +43,8 @@ public final class IncrementalTranscript {
     private var finished = false
     private var words: [Word] = []
     public var positionSamples: Int64 { start + Int64(size) }
+    /// Samples remaining until the current window fills and decodes.
+    public var remainingWindowSamples: Int { max(1, window.count - size) }
     public var doneMs: Int64 { decodedEnd * 1000 / Int64(rate) }
 
     /// `recognize` gets each window and its start on the recording clock, and returns its words on the window's clock.

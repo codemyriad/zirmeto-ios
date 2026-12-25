@@ -572,9 +572,11 @@ private struct Tracked {
     private(set) var now: Int64 = 0
     private var startedAt: Int64?
 
-    init(finalizationMs: Int64 = 0, battery: Battery = Battery { .init(elapsedMs: $0, percent: 50, charging: false) }) {
+    init(finalizationMs: Int64 = 0, initialSpeed: Double? = nil,
+         battery: Battery = Battery { .init(elapsedMs: $0, percent: 50, charging: false) }) {
         self.battery = battery
-        tracker = ProgressTracker(finalizationMs: finalizationMs, battery: { battery.read($0) })
+        tracker = ProgressTracker(finalizationMs: finalizationMs, initialSpeed: initialSpeed,
+                                  battery: { battery.read($0) })
     }
 
     var phase: JobPhase { tracker.phase }
@@ -617,6 +619,19 @@ private struct Tracked {
 
 private extension TimeLeft {
     var isRange: Bool { if case .range = self { true } else { false } }
+}
+
+@Suite struct ProgressTrackerInitialSpeedTests {
+    @Test func seededSpeedShowsImmediateEtaOnStartInsteadOfCalculating() throws {
+        var tracker = ProgressTracker(finalizationMs: 5_000, initialSpeed: 2.0)
+        tracker.apply(.started(JobStart(totalMs: 120_000, speakers: false, prints: false)), at: 1_000)
+        guard case .transcribing(let progress, _) = tracker.phase else {
+            Issue.record("expected transcribing phase")
+            return
+        }
+        // 120 s at 2x realtime = 60 s (+/-25%: 45 s..75 s) + 5 s finalization -> rounded range (50 s..80 s).
+        #expect(progress.timeLeft == .range(lowMs: 50_000, highMs: 80_000))
+    }
 }
 
 extension ProgressTrackerTests {

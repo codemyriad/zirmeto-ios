@@ -44,8 +44,18 @@ public struct ParakeetConfig: Hashable, Sendable {
     public var numThreads: Int32 = 2
     public var decodingMethod = "greedy_search"
 
-    public init(_ files: ParakeetFiles) {
+    public init(_ files: ParakeetFiles, numThreads: Int32 = 2) {
         encoder = files.encoder.path; decoder = files.decoder.path; joiner = files.joiner.path; tokens = files.tokens.path
+        self.numThreads = max(1, numThreads)
+    }
+
+    /// Dynamic CPU thread count for final transcription jobs, matching `SpeakerAnalyzer.finalThreads`:
+    /// 4 threads when charging, not in Low Power Mode, with at least 4 active cores, and nominal/fair thermal state;
+    /// otherwise 2 threads. Background recording precompute always stays at 2 threads.
+    public static func finalThreads(charging: Bool, lowPower: Bool, thermal: ProcessInfo.ThermalState,
+                                    activeProcessors: Int) -> Int32 {
+        guard charging, !lowPower, activeProcessors >= 4 else { return 2 }
+        return thermal == .nominal || thermal == .fair ? 4 : 2
     }
 }
 

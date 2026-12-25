@@ -761,4 +761,63 @@ import ZirmetoWhistle
         }
         #expect(installCalls.withLock { $0 } == 0, "No transfer may occur before explicit user consent")
     }
+
+    @Test func fullDiskCacheHitSkipsMakeDecoderEntirely() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-lazy-load-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let modelsDir = dir.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+        let verifier = try installFakeCohereModel(in: modelsDir)
+
+        // Write a 4 s voiced WAV inside a note directory with a `work/` sibling for CohereDiskRawCache.
+        let noteDir = dir.appendingPathComponent("note", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        let audioURL = noteDir.appendingPathComponent("audio.wav")
+        try writeWav(to: audioURL, seconds: 4)
+
+        let makeDecoderCalls = Mutex(0)
+        func makeTranscriber() -> CohereTranscriber {
+            let runtime = CohereSpeechRuntime(
+                makeDecoder: { config in
+                    makeDecoderCalls.withLock { $0 += 1 }
+                    return FakeCohereDecoder(config: config, backend: "metal") { _ in
+                        CohereRecognizedWords(
+                            text: "Hello world.",
+                            words: [
+                                CohereRawWord(text: "Hello", startMs: 100, endMs: 400),
+                                CohereRawWord(text: "world.", startMs: 450, endMs: 900),
+                            ]
+                        )
+                    }
+                },
+                makeDetector: { _ in FakeDetector() }
+            )
+            return CohereTranscriber(
+                models: .init(root: modelsDir, verifier: verifier),
+                runtime: runtime,
+                vadFactory: { _ in { _ in 1.0 } },
+                availableMemory: { 2 << 30 },
+                physicalCores: { 4 },
+                preferMetal: true
+            )
+        }
+
+        // Cold run populates `work/cohere-raw-cache.jsonl` and loads the decoder once.
+        let cold = try await makeTranscriber().transcribe(
+            TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)
+        ) { _ in }
+        #expect(makeDecoderCalls.withLock { $0 } == 1)
+        #expect(cold.segments.flatMap(\.words).map(\.text) == ["Hello", "world."])
+
+        // Warm run: 100% cache hit in CohereDiskRawCache must NOT call makeDecoder at all.
+        let warm = try await makeTranscriber().transcribe(
+            TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)
+        ) { _ in }
+        #expect(makeDecoderCalls.withLock { $0 } == 1, "100% cache hit must skip GGUF load / makeDecoder")
+        #expect(warm.segments.flatMap(\.words).map(\.text) == cold.segments.flatMap(\.words).map(\.text))
+        #expect(warm.reportedLanguage == cold.reportedLanguage)
+        #expect(warm.recognitionProfile == cold.recognitionProfile)
+    }
 }
