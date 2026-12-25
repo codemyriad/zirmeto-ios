@@ -56,6 +56,8 @@ public final class TranscriptionCoordinator {
         public var onEndAudioWork: (@Sendable () async -> Void)?
         /// Optional audio compressor used to convert a preserved `capture.caf` to `audio.m4a` once transcription ends.
         public var audio: (any AudioProcessing)?
+        /// Optional per-note read/write lease coordinating audio exports against post-transcription M4A publication.
+        public var audioLeases: AudioSourceLeases?
         /// Returns true when the note's audio file is actively held (e.g. by playback) and must not be swapped.
         public var isAudioInUse: (@MainActor @Sendable (UUID) -> Bool)?
 
@@ -74,6 +76,7 @@ public final class TranscriptionCoordinator {
                     onBeginAudioWork: (@Sendable () async -> Void)? = nil,
                     onEndAudioWork: (@Sendable () async -> Void)? = nil,
                     audio: (any AudioProcessing)? = nil,
+                    audioLeases: AudioSourceLeases? = nil,
                     isAudioInUse: (@MainActor @Sendable (UUID) -> Bool)? = nil) {
             self.jobs = jobs; self.notes = notes; self.runner = runner; self.checkpoints = checkpoints
             self.consent = consent; self.notifier = notifier; self.background = background; self.clock = clock
@@ -85,6 +88,7 @@ public final class TranscriptionCoordinator {
             self.onBeginAudioWork = onBeginAudioWork
             self.onEndAudioWork = onEndAudioWork
             self.audio = audio
+            self.audioLeases = audioLeases
             self.isAudioInUse = isAudioInUse
         }
     }

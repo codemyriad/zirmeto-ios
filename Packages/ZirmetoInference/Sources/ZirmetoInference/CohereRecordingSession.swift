@@ -117,6 +117,9 @@ final class CohereClosedSpanLog: @unchecked Sendable {
             return byteLength == 0 ? [] : nil
         }
         guard count > 0, byteLength > 0, byteLength <= Self.maximumBytes else { return nil }
+        // Each encoded JSONL `ClosedSpan` line includes a 64-byte hex SHA-256 plus JSON framing (> 64 bytes).
+        // Reject impossible counts before reading or allocating so a corrupt cursor can never OOM.
+        guard UInt64(count) <= byteLength / 64 else { return nil }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: Int(byteLength)),
@@ -126,7 +129,6 @@ final class CohereClosedSpanLog: @unchecked Sendable {
         let decoder = JSONDecoder()
         let newline = UInt8(ascii: "\n")
         var spans: [CohereCursorCheckpoint.ClosedSpan] = []
-        spans.reserveCapacity(count)
         var start = data.startIndex
         while start < data.endIndex {
             let end = data[start...].firstIndex(of: newline) ?? data.endIndex

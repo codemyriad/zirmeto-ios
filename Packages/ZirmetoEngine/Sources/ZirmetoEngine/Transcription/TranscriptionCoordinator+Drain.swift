@@ -229,6 +229,7 @@ extension TranscriptionCoordinator {
 
     private func compressPreservedCAFIfNeeded(_ noteID: UUID, audio: any AudioProcessing) async {
         guard !trashed.contains(noteID), !trashing.contains(noteID),
+              parts.audioLeases?.isLeased(noteID) != true,
               parts.isAudioInUse?(noteID) != true,
               let note = await parts.notes.note(noteID),
               note.audioFilename == RecordingController.captureFilename,
@@ -250,9 +251,22 @@ extension TranscriptionCoordinator {
             return
         }
 
-        // Serialize publication with queue transitions (claim, enqueue, trash) under `lock` and re-verify
-        // that no reader lease (playback or export) holds the source CAF before swapping and removing it.
+        // Serialize publication with queue transitions (claim, enqueue, trash) under `lock` and hold a
+        // mutually exclusive writer reservation in `audioLeases` across `jobs.job`, `notes.mutate`, and
+        // `capture.caf` removal so no export can resolve `capture.caf` mid-publication.
         await lock.run {
+            let writerLease: AudioSourceLeases.Token?
+            if let leases = parts.audioLeases {
+                guard let token = leases.tryAcquireWriter(noteID) else {
+                    try? FileManager.default.removeItem(at: compressed)
+                    return
+                }
+                writerLease = token
+            } else {
+                writerLease = nil
+            }
+            defer { writerLease?.release() }
+
             guard !Task.isCancelled,
                   active?.noteID != noteID,
                   !trashed.contains(noteID),

@@ -198,8 +198,9 @@ import ZirmetoWhistle
         let audioLeases = AudioSourceLeases()
         processing = Self.processing(environment: environment, library: library, voices: voices, settings: settings,
                                      notices: noticeCenter, drafts: drafts, precomputer: precomputer,
-                                     isAudioInUse: { [weak playback, audioLeases] id in
-                                         audioLeases.isLeased(id) || playback?.controls.noteID == id
+                                     audioLeases: audioLeases,
+                                     isAudioInUse: { [weak playback] id in
+                                         playback?.controls.noteID == id
                                      },
                                      beginAudioWork: beginAudioWork, endAudioWork: endAudioWork)
         recording = RecordingStore(.init(environment: environment, library: library, processing: processing,
@@ -376,6 +377,7 @@ import ZirmetoWhistle
                                    settings: SettingsStore, notices: NoticeCenter,
                                    drafts: DraftNamesStore?,
                                    precomputer: (any RecordingPrecomputing)? = nil,
+                                   audioLeases: AudioSourceLeases? = nil,
                                    isAudioInUse: (@MainActor @Sendable (UUID) -> Bool)? = nil,
                                    beginAudioWork: @escaping @Sendable () async -> Void,
                                    endAudioWork: @escaping @Sendable () async -> Void) -> ProcessingStore {
@@ -424,6 +426,7 @@ import ZirmetoWhistle
                 onBeginAudioWork: beginAudioWork,
                 onEndAudioWork: endAudioWork,
                 audio: environment.audio,
+                audioLeases: audioLeases,
                 isAudioInUse: isAudioInUse)
             return TranscriptionCoordinator(parts, settings: settings)
         }

@@ -33,16 +33,44 @@ import ZirmetoNotebook
         func encodeOpus(_ source: URL, to destination: URL) async throws {}
     }
 
+    private final class GatedNotePersisting: NotePersisting, @unchecked Sendable {
+        private let base: NoteRepository
+        private let onSwapSave: @Sendable () -> Void
+        private let allowSwapSave: DispatchSemaphore
+
+        var root: URL { base.root }
+
+        init(base: NoteRepository, onSwapSave: @escaping @Sendable () -> Void, allowSwapSave: DispatchSemaphore) {
+            self.base = base
+            self.onSwapSave = onSwapSave
+            self.allowSwapSave = allowSwapSave
+        }
+
+        func load() throws -> LoadReport { try base.load() }
+
+        func save(_ note: Note) throws {
+            if note.audioFilename == RecordingController.compressedFilename {
+                onSwapSave()
+                allowSwapSave.wait()
+            }
+            try base.save(note)
+        }
+
+        func delete(_ id: UUID) throws { try base.delete(id) }
+    }
+
     private func makeCoordinator(
         root: URL,
         audio: any AudioProcessing,
+        persistence: (any NotePersisting)? = nil,
+        audioLeases: AudioSourceLeases? = nil,
         isAudioInUse: @escaping @MainActor @Sendable (UUID) -> Bool = { _ in false }
     ) throws -> (
         notes: NoteStore,
         runner: FakeJobRunner,
         coordinator: TranscriptionCoordinator
     ) {
-        let notes = NoteStore(persistence: try NoteRepository(root: root))
+        let notes = NoteStore(persistence: try persistence ?? NoteRepository(root: root))
         let jobs = JobStore(repository: JobRepository(root: root))
         let runner = FakeJobRunner()
         let clock = FakeClock()
@@ -59,6 +87,7 @@ import ZirmetoNotebook
             background: FakeBackgroundRunner(),
             clock: clock,
             audio: audio,
+            audioLeases: audioLeases,
             isAudioInUse: isAudioInUse
         )
         let coordinator = TranscriptionCoordinator(parts, settings: settings)
@@ -163,7 +192,7 @@ import ZirmetoNotebook
         let (notes, runner, coordinator) = try makeCoordinator(
             root: root,
             audio: audio,
-            isAudioInUse: { id in audioLeases.isLeased(id) }
+            audioLeases: audioLeases
         )
         _ = try await notes.load()
         try await coordinator.reconcileOnStart()
@@ -208,5 +237,67 @@ import ZirmetoNotebook
         let exportedBytes = try await exportTask.value
         #expect(exportedBytes == Data("caf-pcm".utf8))
         #expect(!audioLeases.isLeased(id), "lease is released once export finishes")
+    }
+
+    /// Event-gated regression test: an export starts while compression holds the exclusive writer reservation
+    /// during `notes.mutate` publication. The export must wait until publication and `capture.caf` deletion finish,
+    /// then resolve and read the newly published `audio.m4a` cleanly.
+    @Test func exportStartedDuringPublicationWaitsAndResolvesCompressedM4A() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("post-compress-pub-race-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (enteredPublishStream, enteredPublishCont) = AsyncStream<Void>.makeStream()
+        let allowSwapSave = DispatchSemaphore(value: 0)
+        let gatedPersistence = GatedNotePersisting(
+            base: try NoteRepository(root: root),
+            onSwapSave: {
+                enteredPublishCont.yield()
+                enteredPublishCont.finish()
+            },
+            allowSwapSave: allowSwapSave
+        )
+        let audioLeases = AudioSourceLeases()
+        let audio = ScriptedAudio()
+        let (notes, runner, coordinator) = try makeCoordinator(
+            root: root,
+            audio: audio,
+            persistence: gatedPersistence,
+            audioLeases: audioLeases
+        )
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (id, cafURL, m4aURL) = try await createPreservedCAFNote(in: notes, root: root)
+        #expect(await coordinator.transcribe(id) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        runner.runs[0].finish(.done)
+
+        // Wait until compression holds the exclusive writer reservation and is paused inside `notes.mutate`.
+        for await _ in enteredPublishStream { break }
+        #expect(audioLeases.isLeased(id), "writer reservation must be active during publication")
+
+        // Start an export during publication: it must wait on `audioLeases.withLease(id)` before resolving any URL.
+        let exportTask = Task<(filename: String, bytes: Data), Error> {
+            try await audioLeases.withLease(id) {
+                let note = try #require(await notes.note(id))
+                let sourceURL = notes.audioURL(for: note)
+                return (note.audioFilename, try Data(contentsOf: sourceURL))
+            }
+        }
+        while audioLeases.waitingReaderCount(for: id) == 0 { await Task.yield() }
+
+        // Release publication: compression finishes saving `audio.m4a`, deletes `capture.caf`, and releases writer lease.
+        allowSwapSave.signal()
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        // The waiting export must wake up, resolve `audio.m4a`, and read its bytes cleanly.
+        let exported = try await exportTask.value
+        #expect(exported.filename == RecordingController.compressedFilename)
+        #expect(exported.bytes == Data("m4a-bytes".utf8))
+        #expect(FileManager.default.fileExists(atPath: m4aURL.path))
+        #expect(!FileManager.default.fileExists(atPath: cafURL.path))
+        #expect(!audioLeases.isLeased(id))
     }
 }

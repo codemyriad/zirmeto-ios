@@ -527,4 +527,67 @@ import ZirmetoWhistle
         #expect(abs(large.cursorPlistBytes - small.cursorPlistBytes) <= 16)
         #expect(large.loadedCount == 10_000)
     }
+
+    @Test func malformedOversizedClosedSpanCountFallsBackSafelyToZeroScan() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-bad-count-\(UUID().uuidString)")
+        let modelsRoot = tmp.appendingPathComponent("models", isDirectory: true)
+        let noteID = UUID()
+        let noteDir = tmp.appendingPathComponent("notes/\(noteID.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let verifier = try Self.installModels(in: modelsRoot)
+        let checkpoints = CheckpointFiles(noteDirectory: { id in tmp.appendingPathComponent("notes/\(id.uuidString)", isDirectory: true) })
+        let captureURL = noteDir.appendingPathComponent("capture.caf")
+
+        let fullPCM = Self.synthPCM48k(seconds: 6, voicedRanges: [0.2..<1.4, 3.8..<4.8])
+        try Self.writeCAF(to: captureURL, pcm: Data(fullPCM.prefix(4 * 48_000 * 2)), finalized: false)
+
+        let liveTranscriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier)
+        await Self.makePrecomputer(checkpoints: checkpoints, transcriber: liveTranscriber)
+            .runOnce(noteID: noteID, captureURL: captureURL)
+
+        let cursorURL = try #require(checkpoints.cohereCursorURL(for: noteID))
+        let spansURL = try #require(checkpoints.cohereSpansURL(for: noteID))
+        let validCursor = try #require(CohereCursorCheckpoint.load(from: cursorURL))
+
+        // Direct unit check: oversized count against tiny valid sidecar must return nil without crashing/OOMing.
+        #expect(CohereClosedSpanLog.readPrefix(
+            from: spansURL, count: Int.max, byteLength: validCursor.closedSpansByteLength
+        ) == nil)
+        #expect(CohereClosedSpanLog.readPrefix(
+            from: spansURL, count: 1_000_000_000, byteLength: validCursor.closedSpansByteLength
+        ) == nil)
+
+        // Overwrite cohere-cursor.plist with a corrupt oversized closedSpanCount while keeping a tiny valid sidecar.
+        let corruptCursor = CohereCursorCheckpoint(
+            version: validCursor.version,
+            source: validCursor.source,
+            sourceSampleRateHz: validCursor.sourceSampleRateHz,
+            sourceFrame: validCursor.sourceFrame,
+            committedFrames: validCursor.committedFrames,
+            prefixSha256: validCursor.prefixSha256,
+            vadModelIdentity: validCursor.vadModelIdentity,
+            processedSamples: validCursor.processedSamples,
+            gate: validCursor.gate,
+            fir: validCursor.fir,
+            vad: validCursor.vad,
+            retainedBase: validCursor.retainedBase,
+            retainedPCM: validCursor.retainedPCM,
+            closedSpanCount: Int.max,
+            closedSpansByteLength: validCursor.closedSpansByteLength
+        )
+        try corruptCursor.save(to: cursorURL)
+
+        try Self.writeCAF(to: captureURL, pcm: fullPCM, finalized: true)
+
+        let counters = Counters()
+        let transcriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier, counters: counters)
+        let result = try await transcriber.transcribe(
+            TranscriptionRequest(url: captureURL, language: "", allowDownload: false),
+            events: { _ in }
+        )
+        #expect(counters.earliestRead.withLock { $0 } == 0, "corrupt oversized closedSpanCount must fall back to 0:00 scan")
+        #expect(result.segments.flatMap(\.words).count == 4)
+    }
 }
