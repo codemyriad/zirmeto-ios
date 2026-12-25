@@ -17,12 +17,17 @@ public protocol CheckpointStoring: Sendable {
     func clipsURL(for noteID: UUID) -> URL?
     /// Optional raw closed-span results alongside the note's checkpoint.
     func cohereCacheURL(for noteID: UUID) -> URL?
+    /// Optional persisted Cohere VAD/resampler cursor checkpoint alongside the raw span cache.
+    func cohereCursorURL(for noteID: UUID) -> URL?
 }
 
 extension CheckpointStoring {
     public func discardPrecomputeCursor(_ noteID: UUID) throws { try discard(noteID) }
     public func clipsURL(for noteID: UUID) -> URL? { nil }
     public func cohereCacheURL(for noteID: UUID) -> URL? { nil }
+    public func cohereCursorURL(for noteID: UUID) -> URL? {
+        cohereCacheURL(for: noteID)?.deletingLastPathComponent().appendingPathComponent("cohere-cursor.plist")
+    }
 }
 
 /// A checkpoint could not be written because the volume is (nearly) full: the job fails with `SPACE`, not `SAVE`.
@@ -138,7 +143,7 @@ public struct CheckpointFiles: CheckpointStoring {
 
     public func discardPrecomputeCursor(_ noteID: UUID) throws {
         let folder = directory(for: noteID)
-        for name in [Self.backupFilename, Self.filename, Self.clipsFilename] {
+        for name in [Self.backupFilename, Self.filename, Self.clipsFilename, "cohere-cursor.plist"] {
             let url = folder.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         }

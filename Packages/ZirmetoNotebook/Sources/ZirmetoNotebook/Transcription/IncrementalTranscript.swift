@@ -23,13 +23,15 @@ public struct IncrementalState: Hashable, Sendable {
     }
 }
 
-/// Consumes the reader's borrowed buffers synchronously. Recognition starts after 28 s of audio,
+/// Consumes the reader's borrowed buffers synchronously. Recognition starts after 27 s of audio,
 /// before the file has been read to its end. Two seconds of recorded overlap protect words at
 /// boundaries; the seam reconciliation keeps each word once on the recording clock.
+/// Capped at 27 s (`432_000 <= SpeakerBudget.fileWindowSamples`) so live Sortformer diarization
+/// runs in a single model call per window instead of two.
 /// Only a window is copied here.
 public final class IncrementalTranscript {
-    /// The longest window a checkpoint can hold: 28 s at the recognition rate.
-    public static let windowSamples = 28 * Limits.asrRate
+    /// The longest window a checkpoint can hold: 27 s at the recognition rate (`<= SpeakerBudget.fileWindowSamples`).
+    public static let windowSamples = 27 * Limits.asrRate
     /// Recorded audio carried into the next window.
     public static let overlapSamples = 2 * Limits.asrRate
 

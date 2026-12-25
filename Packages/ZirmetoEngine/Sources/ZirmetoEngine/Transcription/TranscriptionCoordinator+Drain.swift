@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import ZirmetoNotebook
 
 /// The drain loop: one job at a time in queue order, in the background time it holds, and the system's Stop.
@@ -29,6 +30,11 @@ extension TranscriptionCoordinator {
     /// Waits until no drain loop runs.
     public func awaitIdle() async {
         while let task = drainTask { await task.value }
+    }
+
+    /// Waits until any scheduled post-transcription `capture.caf` -> `audio.m4a` compressions finish.
+    public func awaitPostTranscriptionCompressions() async {
+        while let task = postTranscriptionCompressions.values.first { await task.value }
     }
 
     /// Runs `work` exclusively against queue claims and enqueue transitions when no job is active (`active == nil`),
@@ -209,6 +215,72 @@ extension TranscriptionCoordinator {
         }
     }
 
+    /// Schedules background M4A compression for a note whose uncompressed `capture.caf` was preserved
+    /// for Stop-time checkpoint reuse. Atomic swap updates `note.audioFilename` only after verified M4A export;
+    /// leaves `capture.caf` untouched if compression fails, a new job starts, the note is trashed, or audio is in use.
+    func schedulePostTranscriptionCompression(_ noteID: UUID) {
+        guard let audio = parts.audio, postTranscriptionCompressions[noteID] == nil else { return }
+        postTranscriptionCompressions[noteID] = Task { [weak self] in
+            guard let self else { return }
+            defer { postTranscriptionCompressions[noteID] = nil }
+            await compressPreservedCAFIfNeeded(noteID, audio: audio)
+        }
+    }
+
+    private func compressPreservedCAFIfNeeded(_ noteID: UUID, audio: any AudioProcessing) async {
+        guard !trashed.contains(noteID), !trashing.contains(noteID),
+              parts.isAudioInUse?(noteID) != true,
+              let note = await parts.notes.note(noteID),
+              note.audioFilename == RecordingController.captureFilename,
+              note.audio == .plain,
+              note.trashedAt == nil else { return }
+        let capture = parts.notes.audioURL(for: note)
+        guard FileManager.default.fileExists(atPath: capture.path) else { return }
+        let compressed = capture.deletingLastPathComponent()
+            .appendingPathComponent(RecordingController.compressedFilename)
+
+        let stored: AudioSummary
+        do {
+            stored = try await Task.detached(priority: .utility) {
+                try await audio.compress(capture, to: compressed)
+                return try await audio.inspect(compressed)
+            }.value
+        } catch {
+            try? FileManager.default.removeItem(at: compressed)
+            return
+        }
+
+        // Re-verify all safety invariants on the main actor before atomically publishing the M4A swap.
+        guard !Task.isCancelled,
+              active?.noteID != noteID,
+              !trashed.contains(noteID),
+              !trashing.contains(noteID),
+              parts.isAudioInUse?(noteID) != true,
+              await parts.jobs.job(noteID) == nil else {
+            try? FileManager.default.removeItem(at: compressed)
+            return
+        }
+
+        do {
+            let swapped = Mutex(false)
+            try await parts.notes.mutate(noteID) { note in
+                guard note.audioFilename == RecordingController.captureFilename,
+                      note.audio == .plain,
+                      note.trashedAt == nil else { return }
+                note.audioFilename = RecordingController.compressedFilename
+                note.duration = stored.duration
+                swapped.withLock { $0 = true }
+            }
+            if swapped.withLock({ $0 }) {
+                try? FileManager.default.removeItem(at: capture)
+            } else {
+                try? FileManager.default.removeItem(at: compressed)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: compressed)
+        }
+    }
+
     /// A job queued again for another recognizer instead of failing: the job and the failure it would have had.
     struct HandOver {
         let job: Job
@@ -241,6 +313,9 @@ extension TranscriptionCoordinator {
         case .done, .adoptPending:
             await write { try await $0.remove(id) }
             await mirror(id, clearingFailure: true)
+            if current.job.kind != .speakersOnly {
+                schedulePostTranscriptionCompression(id)
+            }
             return nil
         case .paused(let reason):
             await markPaused(id, reason)

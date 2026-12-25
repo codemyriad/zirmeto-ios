@@ -87,7 +87,7 @@ import ZirmetoNotebook
         let recognition = try #require(state.recognition)
         #expect(recognition.valid)
         #expect(recognition.doneMs == state.doneMs, "the first window decoded 28 s")
-        #expect(recognition.start == Int64(IncrementalTranscript.windowSamples - IncrementalTranscript.overlapSamples),
+        #expect(recognition.start == recognition.end - Int64(IncrementalTranscript.overlapSamples),
                 "the window carries the last 2 s")
         // The window read again from the audio, with the words, restores the incremental transcript.
         let window = [Float](repeating: 0, count: Int(recognition.position - recognition.start))

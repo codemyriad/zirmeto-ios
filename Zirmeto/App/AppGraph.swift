@@ -197,6 +197,7 @@ import ZirmetoWhistle
         self.precomputer = precomputer
         processing = Self.processing(environment: environment, library: library, voices: voices, settings: settings,
                                      notices: noticeCenter, drafts: drafts, precomputer: precomputer,
+                                     isAudioInUse: { [weak playback] id in playback?.controls.noteID == id },
                                      beginAudioWork: beginAudioWork, endAudioWork: endAudioWork)
         recording = RecordingStore(.init(environment: environment, library: library, processing: processing,
                                          playback: playback, settings: settings, notices: noticeCenter, router: router,
@@ -371,6 +372,7 @@ import ZirmetoWhistle
                                    settings: SettingsStore, notices: NoticeCenter,
                                    drafts: DraftNamesStore?,
                                    precomputer: (any RecordingPrecomputing)? = nil,
+                                   isAudioInUse: (@MainActor @Sendable (UUID) -> Bool)? = nil,
                                    beginAudioWork: @escaping @Sendable () async -> Void,
                                    endAudioWork: @escaping @Sendable () async -> Void) -> ProcessingStore {
         let progress = JobProgress(battery: UIDeviceBattery(), uptimeMs: environment.transcriptionUptimeMs,
@@ -416,7 +418,9 @@ import ZirmetoWhistle
                 eventUptimeMs: environment.launch.marksLaunchFinished ? environment.transcriptionUptimeMs : nil,
                 onPreemptPrecompute: preemptPrecompute,
                 onBeginAudioWork: beginAudioWork,
-                onEndAudioWork: endAudioWork)
+                onEndAudioWork: endAudioWork,
+                audio: environment.audio,
+                isAudioInUse: isAudioInUse)
             return TranscriptionCoordinator(parts, settings: settings)
         }
         let models = ModelInstalls(transcriber: environment.downloadTranscriber ?? environment.transcriber, analyzer: environment.analyzer,

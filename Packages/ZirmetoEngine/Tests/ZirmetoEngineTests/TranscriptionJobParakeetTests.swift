@@ -21,14 +21,14 @@ import ZirmetoNotebook
         let (h, transcriber) = try await harness()
         let (outcome, events) = await h.run()
         #expect(outcome == .done)
-        // Windows end at 28 s and 54 s; the rest is decoded at the end.
-        #expect(h.checkpoints.saved.map(\.doneMs) == [28_000, 54_000, 70_000])
-        #expect(events.compactMap(\.checkpointed) == [28_000, 54_000, 70_000])
+        // Windows end at 27 s and 52 s; the rest is decoded at the end.
+        #expect(h.checkpoints.saved.map(\.doneMs) == [27_000, 52_000, 70_000])
+        #expect(events.compactMap(\.checkpointed) == [27_000, 52_000, 70_000])
         #expect(h.checkpoints.saved.map(\.wordsComplete) == [false, false, true])
         let first = try #require(h.checkpoints.saved.first)
         #expect(first.model == ModelCatalog.parakeetRevision)
-        #expect(first.recognition == RecognitionCheckpoint(start: 416_000, end: 448_000, position: 448_000))
-        #expect(first.draftWords.map(\.text) == (0..<28).map { "w\($0)" })
+        #expect(first.recognition == RecognitionCheckpoint(start: 400_000, end: 432_000, position: 432_000))
+        #expect(first.draftWords.map(\.text) == (0..<27).map { "w\($0)" })
         #expect(h.checkpoints.saved.last?.recognition == nil)
         // Parakeet takes no language.
         #expect(transcriber.requests.map(\.language) == [""])
@@ -68,8 +68,8 @@ import ZirmetoNotebook
         #expect(events.contains(.stopping))
         // The checkpoint holds the windows decoded before the stop.
         let checkpoint = try #require(stopped.checkpoints.saved.last)
-        #expect(checkpoint.doneMs == 54_000)
-        #expect(checkpoint.recognition == RecognitionCheckpoint(start: 832_000, end: 864_000, position: 864_000))
+        #expect(checkpoint.doneMs == 52_000)
+        #expect(checkpoint.recognition == RecognitionCheckpoint(start: 800_000, end: 832_000, position: 832_000))
         #expect(await stopped.note()?.transcript.isEmpty == true)
 
         transcriber.afterWindow = { _ in }
@@ -77,9 +77,9 @@ import ZirmetoNotebook
         #expect(resumedOutcome == .done)
         let restored = try #require(resumedEvents.compactMap(\.started).first?.restored)
         #expect(restored.words == checkpoint.draftWords)
-        #expect(restored.doneMs == 54_000)
+        #expect(restored.doneMs == 52_000)
         #expect(transcriber.requests.map(\.resume?.recognition) == [nil, checkpoint.recognition])
-        #expect(transcriber.requests.last?.resume?.words.map(\.text) == (0..<54).map { "w\($0)" })
+        #expect(transcriber.requests.last?.resume?.words.map(\.text) == (0..<52).map { "w\($0)" })
 
         let expected = try #require(await whole.note()), actual = try #require(await stopped.note())
         // The same words; each run's one voice is its own (D59).
@@ -88,7 +88,7 @@ import ZirmetoNotebook
         #expect(actual.transcript.map(\.start) == expected.transcript.map(\.start))
         #expect(Set(actual.transcript.map(\.speakerID)).count == 1)
         let resumed = stopped.provenance(of: actual)
-        #expect(resumed?.resumedFromMs == 54_000)
+        #expect(resumed?.resumedFromMs == 52_000)
         #expect(resumed?.inferenceMs == 300, "two windows before the stop, the last part after it")
     }
 
@@ -164,18 +164,18 @@ import ZirmetoNotebook
 
     // ports: TranscriptionJobTest#wordsThatOutgrowTheWordBodyFailAtTheWindowThatPassesTheLimit
     @Test func wordsThatOutgrowTheWordBodyFailAtTheWindowThatPassesTheLimit() async throws {
-        let firstWindow = TranscriptSegment.segments(of: (0..<28).map { Word("", Int64($0) * 1000, Int64($0) * 1000 + 800, "w\($0)") })
+        let firstWindow = TranscriptSegment.segments(of: (0..<27).map { Word("", Int64($0) * 1000, Int64($0) * 1000 + 800, "w\($0)") })
         // The body is counted with the language it is written with: `und` for Parakeet (D53.2).
         let limit = TranscriptBudget.bytes(firstWindow, language: TranscriptLanguage.undetermined) + 10
         let (h, _) = try await harness(limits: .init(maxBodyBytes: limit))
         #expect(await h.run().outcome == .failed(.long))
-        #expect(h.checkpoints.saved.map(\.doneMs) == [28_000], "the window before the limit stays")
+        #expect(h.checkpoints.saved.map(\.doneMs) == [27_000], "the window before the limit stays")
     }
 
     /// The word body is counted with `und`, the language it is written with: a limit one byte under the first window's
     /// `und` body fails at that window, which counting with `""` (17 bytes fewer) would let through.
     @Test func aParakeetBodyIsCountedWithTheUndItIsWrittenWith() async throws {
-        let firstWindow = TranscriptSegment.segments(of: (0..<28).map { Word("", Int64($0) * 1000, Int64($0) * 1000 + 800, "w\($0)") })
+        let firstWindow = TranscriptSegment.segments(of: (0..<27).map { Word("", Int64($0) * 1000, Int64($0) * 1000 + 800, "w\($0)") })
         let limit = TranscriptBudget.bytes(firstWindow, language: TranscriptLanguage.undetermined) - 1
         #expect(TranscriptBudget.bytes(firstWindow) <= limit, "without the language the window would fit")
         let (h, _) = try await harness(limits: .init(maxBodyBytes: limit))
@@ -215,7 +215,7 @@ import ZirmetoNotebook
             let (h, transcriber) = try await harness()
             transcriber.failure = (window: 1, error: thrown)
             #expect(await h.run().outcome == outcome, "\(thrown)")
-            #expect(try h.files.load(h.noteID)?.doneMs == 28_000, "the checkpoint before it stays")
+            #expect(try h.files.load(h.noteID)?.doneMs == 27_000, "the checkpoint before it stays")
         }
     }
 

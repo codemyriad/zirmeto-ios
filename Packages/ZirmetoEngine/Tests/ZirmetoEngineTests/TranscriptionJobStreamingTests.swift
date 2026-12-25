@@ -79,7 +79,7 @@ import ZirmetoNotebook
         #expect(await h.run(stop: stop).outcome == .paused(.user))
         let checkpoint = try #require(h.checkpoints.saved.last)
         let speakers = try #require(checkpoint.speakers)
-        #expect(checkpoint.doneMs == 54_000)
+        #expect(checkpoint.doneMs == 52_000)
         #expect(speakers.diarizer?.cache == [2], "the diarizer saw two windows")
         #expect(speakers.diarizer?.turns.map(\.speaker).uniqued() == [0, 1], "A, then B from 35 s")
         #expect(Set(speakers.voiceClips.keys) == ["\(speakers.prefix)1", "\(speakers.prefix)2"])
@@ -140,7 +140,7 @@ import ZirmetoNotebook
 
     // ports: TranscriptionJobTest#aDiarizerFailureDegradesToOneVoice
     @Test func aDiarizerFailureDegradesToOneVoice() async throws {
-        let (h, _) = try await harness(engines: FakeSpeakerEngines(failAt: 26_000, turns: Self.twoSpeakers))
+        let (h, _) = try await harness(engines: FakeSpeakerEngines(failAt: 25_000, turns: Self.twoSpeakers))
         let (outcome, events) = await h.run()
         #expect(outcome == .done)
         #expect(events.filter { $0 == .speakersUnavailable }.count == 1)
@@ -151,7 +151,7 @@ import ZirmetoNotebook
         let first = try #require(words.first)
         let prefix = String(first.speaker.dropLast())
         #expect(Set(words.map(\.speaker)) == ["\(prefix)1"])
-        #expect(analysis.turns.allSatisfy { $0.end <= 28 }, "the turns of the window before the failure")
+        #expect(analysis.turns.allSatisfy { $0.end <= 27 }, "the turns of the window before the failure")
         #expect(h.provenance(of: await h.note())?.speakerDiarization != nil, "the earlier windows were told apart")
     }
 

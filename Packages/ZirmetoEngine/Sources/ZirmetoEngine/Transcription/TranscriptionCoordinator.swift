@@ -54,6 +54,10 @@ public final class TranscriptionCoordinator {
         /// embedding inference cannot reload while audio inference runs.
         public var onBeginAudioWork: (@Sendable () async -> Void)?
         public var onEndAudioWork: (@Sendable () async -> Void)?
+        /// Optional audio compressor used to convert a preserved `capture.caf` to `audio.m4a` once transcription ends.
+        public var audio: (any AudioProcessing)?
+        /// Returns true when the note's audio file is actively held (e.g. by playback) and must not be swapped.
+        public var isAudioInUse: (@MainActor @Sendable (UUID) -> Bool)?
 
         public init(jobs: JobStore, notes: NoteStore, runner: any TranscriptionJobRunning,
                     checkpoints: any JobCheckpoints, consent: ModelConsent, notifier: any Notifier,
@@ -68,7 +72,9 @@ public final class TranscriptionCoordinator {
                     eventUptimeMs: (@Sendable () -> Int64)? = nil,
                     onPreemptPrecompute: (@MainActor @Sendable () async -> Void)? = nil,
                     onBeginAudioWork: (@Sendable () async -> Void)? = nil,
-                    onEndAudioWork: (@Sendable () async -> Void)? = nil) {
+                    onEndAudioWork: (@Sendable () async -> Void)? = nil,
+                    audio: (any AudioProcessing)? = nil,
+                    isAudioInUse: (@MainActor @Sendable (UUID) -> Bool)? = nil) {
             self.jobs = jobs; self.notes = notes; self.runner = runner; self.checkpoints = checkpoints
             self.consent = consent; self.notifier = notifier; self.background = background; self.clock = clock
             self.backgroundTitle = backgroundTitle; self.backgroundSubtitle = backgroundSubtitle
@@ -78,6 +84,8 @@ public final class TranscriptionCoordinator {
             self.onPreemptPrecompute = onPreemptPrecompute
             self.onBeginAudioWork = onBeginAudioWork
             self.onEndAudioWork = onEndAudioWork
+            self.audio = audio
+            self.isAudioInUse = isAudioInUse
         }
     }
 
@@ -131,6 +139,8 @@ public final class TranscriptionCoordinator {
     /// stored as running until its run's own outcome is stored. Meanwhile an activation keeps the system hold, which
     /// is what makes a later one resume the job.
     @ObservationIgnored var unresolvedSystemStops: Set<UUID> = []
+    /// Background post-transcription M4A compressions for notes whose `capture.caf` was preserved for resume.
+    @ObservationIgnored var postTranscriptionCompressions: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored let log = Logger(subsystem: "io.codemyriad.zirmeto", category: "queue")
 
     /// How an interrupted job ends: `discard` (Start over) drops its work, `keep` pauses it with its progress, and
