@@ -103,12 +103,16 @@ import ZirmetoWhistle
         vadIdentity: String = "test-silero-v6.3",
         counters: Counters = Counters(),
         backend: String = "metal",
-        preferMetal: Bool = true
+        preferMetal: Bool = true,
+        availableMemory: @escaping @Sendable () -> Int64? = { 2 << 30 },
+        onMakeDecoder: @escaping @Sendable () -> Void = {},
+        onVADFrame: @escaping @Sendable (Int) -> Void = { _ in }
     ) -> CohereTranscriber {
         let zeroState = makeZeroVADState()
         let runtime = CohereSpeechRuntime(
             makeDecoder: { _ in
-                DeterministicDecoder(backend: backend) { _ in
+                onMakeDecoder()
+                return DeterministicDecoder(backend: backend) { _ in
                     counters.decode.withLock { $0 += 1 }
                 }
             },
@@ -122,7 +126,11 @@ import ZirmetoWhistle
                 CohereVADHandle(
                     identity: vadIdentity,
                     probability: { frame in
-                        counters.vad.withLock { $0 += 1 }
+                        let count = counters.vad.withLock { c -> Int in
+                            c += 1
+                            return c
+                        }
+                        onVADFrame(count)
                         let peak = frame.map(abs).max() ?? 0
                         return peak >= 0.02 ? 0.95 : 0.05
                     },
@@ -136,7 +144,7 @@ import ZirmetoWhistle
                 }
             },
             languageClassifier: { nil },
-            availableMemory: { 2 << 30 },
+            availableMemory: availableMemory,
             physicalCores: { 4 },
             preferMetal: preferMetal,
             thread: .speech
@@ -145,7 +153,8 @@ import ZirmetoWhistle
 
     private static func makePrecomputer(
         checkpoints: CheckpointFiles,
-        transcriber: CohereTranscriber
+        transcriber: CohereTranscriber,
+        onLiveWords: (@Sendable (UUID, [DraftWord], SpeechRecognizer) -> Void)? = nil
     ) -> CAFPrefixPrecomputer {
         CAFPrefixPrecomputer(
             checkpoints: checkpoints,
@@ -163,7 +172,8 @@ import ZirmetoWhistle
             ),
             safetyMarginFrames: 4_800,
             pollInterval: .milliseconds(50),
-            whistleCheckpointIntervalSeconds: 1
+            whistleCheckpointIntervalSeconds: 1,
+            onLiveWords: onLiveWords
         )
     }
 
@@ -197,7 +207,12 @@ import ZirmetoWhistle
         #expect(CohereCursorCheckpoint.hasData(at: cursorURL), "cursor checkpoint persisted alongside raw cache")
         let savedCursor = try #require(CohereCursorCheckpoint.load(from: cursorURL))
         #expect(savedCursor.sourceFrame == 3 * 48_000, "cursor landed on exact 3.0 s whole-second boundary")
-        #expect(savedCursor.closedSpans.count == 1)
+        #expect(savedCursor.closedSpanCount == 1)
+        let spansURL = try #require(checkpoints.cohereSpansURL(for: noteID))
+        let persistedSpans = try #require(CohereClosedSpanLog.readPrefix(
+            from: spansURL, count: savedCursor.closedSpanCount, byteLength: savedCursor.closedSpansByteLength
+        ))
+        #expect(persistedSpans.count == 1)
         #expect(precomputer.hasPrecomputeCheckpoint(for: noteID))
 
         // 2. Finalize capture.caf with the full 7 seconds (prefix untouched + 3 seconds of new tail).
@@ -310,5 +325,206 @@ import ZirmetoWhistle
             events: { _ in }
         )
         #expect(tamperCounters.earliestRead.withLock { $0 } == 0, "tampered CAF prefix must fall back to 0:00")
+    }
+
+    @Test func growingCAFCrossesWholeSecondBoundaryFrom095SecondsWithoutStalling() async throws {
+        // Pure boundary math: at cursor = 0.95 s (45_600), only 0.05 s (2_400) remains to the 1.0 s boundary.
+        #expect(CAFPrefixPrecomputer.cohereReadCount(cursor: 45_600, safe: 50_000, rate: 48_000) == 2_400)
+        #expect(CAFPrefixPrecomputer.cohereReadCount(cursor: 45_600, safe: 47_999, rate: 48_000) == 0)
+        #expect(CAFPrefixPrecomputer.cohereReadCount(cursor: 45_600, safe: 48_000, rate: 48_000) == 2_400)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-095-stall-\(UUID().uuidString)")
+        let modelsRoot = tmp.appendingPathComponent("models", isDirectory: true)
+        let noteID = UUID()
+        let noteDir = tmp.appendingPathComponent("notes/\(noteID.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let verifier = try Self.installModels(in: modelsRoot)
+        let checkpoints = CheckpointFiles(noteDirectory: { id in tmp.appendingPathComponent("notes/\(id.uuidString)", isDirectory: true) })
+        let captureURL = noteDir.appendingPathComponent("capture.caf")
+
+        // 5 s recording with a voiced phrase 0.2s..1.4s followed by silence so it closes after crossing 1.0 s.
+        let fullPCM = Self.synthPCM48k(seconds: 5, voicedRanges: [0.2..<1.4])
+        // Initial CAF has 0.95 s + 0.10 s safetyMargin = 1.05 s of PCM -> safe = 45_600 (0.95 s).
+        let initialFrames = 45_600 + 4_800
+        try Self.writeCAF(to: captureURL, pcm: Data(fullPCM.prefix(initialFrames * 2)), finalized: false)
+
+        let (initialReadStream, initialReadCont) = AsyncStream<Void>.makeStream()
+        let signaledInitial = Mutex(false)
+        let (liveWordsStream, liveWordsCont) = AsyncStream<[DraftWord]>.makeStream()
+
+        // 0.95 s at 48 kHz -> ~15_184 samples at 16 kHz -> 29 VAD frames of 512 samples.
+        let transcriber = Self.makeTranscriber(
+            root: modelsRoot, verifier: verifier,
+            onVADFrame: { count in
+                if count >= 29 {
+                    let shouldSignal = signaledInitial.withLock { done -> Bool in
+                        if done { return false }
+                        done = true
+                        return true
+                    }
+                    if shouldSignal { initialReadCont.yield(); initialReadCont.finish() }
+                }
+            }
+        )
+        let precomputer = Self.makePrecomputer(
+            checkpoints: checkpoints,
+            transcriber: transcriber,
+            onLiveWords: { _, words, _ in
+                if !words.isEmpty {
+                    liveWordsCont.yield(words)
+                    liveWordsCont.finish()
+                }
+            }
+        )
+
+        precomputer.start(noteID: noteID, captureURL: captureURL)
+        // Wait until followCohere has consumed the initial 0.95 s (cursor == 45_600).
+        for await _ in initialReadStream { break }
+
+        // Append the rest of the 5 s recording (crossing 1.0 s from 0.95 s!) and wake the precomputer.
+        let handle = try FileHandle(forUpdating: captureURL)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: fullPCM.dropFirst(initialFrames * 2))
+        try handle.close()
+        precomputer.wake()
+
+        var receivedWords: [DraftWord] = []
+        for await words in liveWordsStream {
+            receivedWords = words
+            break
+        }
+        await precomputer.stop(noteID: noteID)
+
+        #expect(!receivedWords.isEmpty, "live Cohere must cross the 1.0 s boundary from 0.95 s without stalling")
+        let cursorURL = try #require(checkpoints.cohereCursorURL(for: noteID))
+        let saved = try #require(CohereCursorCheckpoint.load(from: cursorURL))
+        #expect(saved.sourceFrame >= 48_000, "cursor must advance past 1.0 s")
+        #expect(saved.closedSpanCount == 1)
+    }
+
+    @Test func backendChangeFallbackUsesLoadedDecoderMemoryThreshold() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-backend-mem-\(UUID().uuidString)")
+        let modelsRoot = tmp.appendingPathComponent("models", isDirectory: true)
+        let noteID = UUID()
+        let noteDir = tmp.appendingPathComponent("notes/\(noteID.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let verifier = try Self.installModels(in: modelsRoot)
+        let checkpoints = CheckpointFiles(noteDirectory: { id in tmp.appendingPathComponent("notes/\(id.uuidString)", isDirectory: true) })
+        let captureURL = noteDir.appendingPathComponent("capture.caf")
+
+        let fullPCM = Self.synthPCM48k(seconds: 7, voicedRanges: [0.2..<1.4, 4.2..<5.6])
+        try Self.writeCAF(to: captureURL, pcm: Data(fullPCM.prefix(4 * 48_000 * 2)), finalized: false)
+
+        // 1. Precompute under Metal so cache holds `backend=metal` for span 1 and cursor is at 3.0 s.
+        let liveTranscriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier, backend: "metal", preferMetal: true)
+        await Self.makePrecomputer(checkpoints: checkpoints, transcriber: liveTranscriber)
+            .runOnce(noteID: noteID, captureURL: captureURL)
+
+        try Self.writeCAF(to: captureURL, pcm: fullPCM, finalized: true)
+
+        // 2. Stop with preferMetal=true, but native loader falls back to CPU (triggering BackendChanged)
+        // AND available memory drops to 400 MiB (between 256 MiB loaded floor and 750 MiB unloaded floor).
+        let decoderLoaded = Mutex(false)
+        let stopCounters = Counters()
+        let stopTranscriber = Self.makeTranscriber(
+            root: modelsRoot, verifier: verifier,
+            counters: stopCounters,
+            backend: "cpu",
+            preferMetal: true,
+            availableMemory: {
+                decoderLoaded.withLock { $0 } ? (400 << 20) : (1024 << 20)
+            },
+            onMakeDecoder: {
+                decoderLoaded.withLock { $0 = true }
+            }
+        )
+        let stopResult = try await stopTranscriber.transcribe(
+            TranscriptionRequest(url: captureURL, language: "", allowDownload: false),
+            events: { _ in }
+        )
+
+        // 3. Cold reference run under CPU must match identically.
+        let coldDir = tmp.appendingPathComponent("cold", isDirectory: true)
+        try FileManager.default.createDirectory(at: coldDir, withIntermediateDirectories: true)
+        let coldURL = coldDir.appendingPathComponent("capture.caf")
+        try Self.writeCAF(to: coldURL, pcm: fullPCM, finalized: true)
+        let coldTranscriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier, backend: "cpu", preferMetal: false)
+        let coldResult = try await coldTranscriber.transcribe(
+            TranscriptionRequest(url: coldURL, language: "", allowDownload: false),
+            events: { _ in }
+        )
+
+        #expect(decoderLoaded.withLock { $0 } == true)
+        #expect(stopCounters.earliestRead.withLock { $0 } == 0, "BackendChanged must fall back to 0:00 scan")
+        #expect(stopResult.segments.map(\.text) == coldResult.segments.map(\.text))
+        #expect(stopResult.segments.flatMap(\.words).map(\.text) == coldResult.segments.flatMap(\.words).map(\.text))
+    }
+
+    @Test func closedSpanPersistenceScalesLinearlyAndNeverHitsCursorSizeLimit() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-span-scale-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let zeroVAD = Self.makeZeroVADState()
+        let resampler = try WhistleResampler(rate: 48_000)
+        let hash = String(repeating: "a", count: 64)
+
+        func runScale(count: Int, name: String) throws -> (spanLogBytes: UInt64, cursorPlistBytes: Int, loadedCount: Int) {
+            let dir = tmp.appendingPathComponent(name, isDirectory: true)
+            let work = dir.appendingPathComponent("work", isDirectory: true)
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            let spansURL = work.appendingPathComponent(CohereClosedSpanLog.filename)
+            let cursorURL = work.appendingPathComponent(CohereCursorCheckpoint.filename)
+            let log = CohereClosedSpanLog(fileURL: spansURL)
+
+            for i in 0..<count {
+                let start = i * 32_000
+                let span = CohereCursorCheckpoint.ClosedSpan(
+                    startSample: start,
+                    endSample: start + 16_000,
+                    reason: "silence",
+                    pcmSha256: hash
+                )
+                #expect(log.append([span]))
+            }
+            let committedBytes = try #require(log.byteLength(forCount: count))
+            let cp = CohereCursorCheckpoint(
+                version: CohereCursorCheckpoint.currentVersion,
+                source: "capture.caf",
+                sourceSampleRateHz: 48_000,
+                sourceFrame: 48_000,
+                committedFrames: 48_000,
+                prefixSha256: hash,
+                vadModelIdentity: "test",
+                processedSamples: count * 32_000,
+                gate: WhistleSpeechGate(),
+                fir: resampler.state,
+                vad: zeroVAD,
+                retainedBase: count * 32_000,
+                retainedPCM: Data(),
+                closedSpanCount: count,
+                closedSpansByteLength: committedBytes
+            )
+            let plistBytes = try cp.save(to: cursorURL)
+            let loaded = try #require(CohereClosedSpanLog.readPrefix(from: spansURL, count: count, byteLength: committedBytes))
+            return (log.totalBytesWritten, plistBytes, loaded.count)
+        }
+
+        let small = try runScale(count: 500, name: "n500")
+        let double = try runScale(count: 1_000, name: "n1000")
+        let large = try runScale(count: 10_000, name: "n10000")
+
+        // Cumulative span serialization scales linearly (2N vs N <= 2.2x), never quadratically.
+        let ratio = Double(double.spanLogBytes) / Double(small.spanLogBytes)
+        #expect(ratio < 2.2, "span log writes must scale linearly (ratio=\(ratio))")
+
+        // Cursor plist stays strictly O(1) bounded regardless of span count (even at 10,000 spans!).
+        #expect(large.cursorPlistBytes < 16_384)
+        #expect(abs(large.cursorPlistBytes - small.cursorPlistBytes) <= 16)
+        #expect(large.loadedCount == 10_000)
     }
 }

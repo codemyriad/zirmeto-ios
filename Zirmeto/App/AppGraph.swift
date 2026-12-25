@@ -195,9 +195,12 @@ import ZirmetoWhistle
             )
         }
         self.precomputer = precomputer
+        let audioLeases = AudioSourceLeases()
         processing = Self.processing(environment: environment, library: library, voices: voices, settings: settings,
                                      notices: noticeCenter, drafts: drafts, precomputer: precomputer,
-                                     isAudioInUse: { [weak playback] id in playback?.controls.noteID == id },
+                                     isAudioInUse: { [weak playback, audioLeases] id in
+                                         audioLeases.isLeased(id) || playback?.controls.noteID == id
+                                     },
                                      beginAudioWork: beginAudioWork, endAudioWork: endAudioWork)
         recording = RecordingStore(.init(environment: environment, library: library, processing: processing,
                                          playback: playback, settings: settings, notices: noticeCenter, router: router,
@@ -244,6 +247,7 @@ import ZirmetoWhistle
         exports = ExportStore(library: library, audio: environment.audio,
                               folder: environment.exports,
                               texts: ExportCopy.texts(locale: environment.locale, timeZone: environment.timeZone),
+                              audioLeases: audioLeases,
                               audioReady: { [recording] in await recording.controller.settle() }) { [startup] in
             _ = await startup.ready()
         }

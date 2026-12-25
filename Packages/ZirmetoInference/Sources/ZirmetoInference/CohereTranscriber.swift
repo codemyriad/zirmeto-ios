@@ -412,6 +412,7 @@ public struct CohereTranscriber: Transcribing {
     private let rawCacheFactory: RawCacheFactory
     private let vadHandleFactory: VADHandleFactory
     private let cursorURLFactory: @Sendable (URL) -> URL
+    private let spansURLFactory: @Sendable (URL) -> URL
     private let onAudioRead: (@Sendable (Range<Int64>) -> Void)?
     private let languageClassifier: @Sendable () -> CohereLanguage.Classifier?
     private let availableMemory: @Sendable () -> Int64?
@@ -471,6 +472,7 @@ public struct CohereTranscriber: Transcribing {
          rawCacheFactory: @escaping RawCacheFactory = CohereTranscriber.defaultRawCache(forAudioURL:),
          vadHandleFactory: @escaping VADHandleFactory = CohereTranscriber.defaultVADHandleFactory,
          cursorURLFactory: @escaping @Sendable (URL) -> URL = CohereCursorCheckpoint.defaultURL(forAudioURL:),
+         spansURLFactory: @escaping @Sendable (URL) -> URL = CohereClosedSpanLog.defaultURL(forAudioURL:),
          onAudioRead: (@Sendable (Range<Int64>) -> Void)? = nil,
          languageClassifier: @escaping @Sendable () -> CohereLanguage.Classifier? = CohereLanguage.defaultClassifier,
          availableMemory: @escaping @Sendable () -> Int64?,
@@ -483,6 +485,7 @@ public struct CohereTranscriber: Transcribing {
         self.rawCacheFactory = rawCacheFactory
         self.vadHandleFactory = vadHandleFactory
         self.cursorURLFactory = cursorURLFactory
+        self.spansURLFactory = spansURLFactory
         self.onAudioRead = onAudioRead
         self.languageClassifier = languageClassifier
         self.availableMemory = availableMemory
@@ -550,6 +553,7 @@ public struct CohereTranscriber: Transcribing {
         let cores = physicalCores(), nanoTime = nanoTime
         let rawCache = rawCacheFactory(request.url)
         let cursorURL = cursorURLFactory(request.url)
+        let spansURL = spansURLFactory(request.url)
         let vadHandleFactory = vadHandleFactory, onAudioRead = onAudioRead
         let languageClassifier = languageClassifier
         let preferMetal = preferMetal
@@ -564,6 +568,7 @@ public struct CohereTranscriber: Transcribing {
                     runtime: runtime,
                     rawCache: rawCache,
                     cursorURL: cursorURL,
+                    spansURL: spansURL,
                     vadHandleFactory: vadHandleFactory,
                     onAudioRead: onAudioRead,
                     languageClassifier: languageClassifier,
@@ -619,6 +624,7 @@ extension CohereTranscriber {
         let runtime: CohereSpeechRuntime
         let rawCache: any CohereRawCaching
         let cursorURL: URL
+        let spansURL: URL
         let vadHandleFactory: CohereTranscriber.VADHandleFactory
         let onAudioRead: (@Sendable (Range<Int64>) -> Void)?
         let languageClassifier: @Sendable () -> CohereLanguage.Classifier?
@@ -782,11 +788,13 @@ extension CohereTranscriber {
                         guard let loaded = decoder else { throw JobFailure.model }
                         let actualIdentity = CohereTranscriber.cacheIdentity(decoder: loaded)
                         if usedCursorResume {
-                            // Closed spans were not spooled on the fast path; fall back cleanly to a 0:00 scan.
+                            // Closed spans were not spooled on the fast path; fall back cleanly to a 0:00 scan
+                            // using the loaded-decoder memory threshold since `decoder` is already resident.
                             let coldScan = try streamSpoolAndScan(
                                 audioURL: request.url,
                                 spoolURL: spoolURL,
                                 makeVAD: makeVAD,
+                                decoderLoaded: true,
                                 cancel: cancel
                             )
                             output = try executePipeline(scan: coldScan, identity: actualIdentity, verifyBackend: false)
@@ -833,20 +841,25 @@ extension CohereTranscriber {
                   cursor.sourceFrame.isMultiple(of: Int64(cursor.sourceSampleRateHz)),
                   cursor.gate.valid(at: cursor.processedSamples),
                   cursor.retainedBase == cursor.gate.retainedStart,
-                  cursor.hasValidSpans(),
-                  cursor.decodedRetainedPCM() != nil else {
+                  cursor.decodedRetainedPCM() != nil,
+                  let closedSpans = CohereClosedSpanLog.readPrefix(
+                      from: spansURL,
+                      count: cursor.closedSpanCount,
+                      byteLength: cursor.closedSpansByteLength
+                  ),
+                  CohereCursorCheckpoint.hasValidSpans(closedSpans, processedSamples: cursor.processedSamples) else {
                 return nil
             }
 
             // If closed spans exist, every single one must already be valid in `rawCache` under a unique
             // eligible backend identity; otherwise fall back to 0:00 so cold decode stays authoritative.
             let verifiedIdentity: String?
-            if cursor.closedSpans.isEmpty {
+            if closedSpans.isEmpty {
                 verifiedIdentity = nil
             } else {
                 let candidates = eligibleCachedIdentities()
                 guard candidates.count == 1, let candidate = candidates.first else { return nil }
-                for span in cursor.closedSpans {
+                for span in closedSpans {
                     let key = CohereRawCacheKey(
                         modelIdentity: candidate,
                         pcmSha256: span.pcmSha256,
@@ -937,10 +950,10 @@ extension CohereTranscriber {
             tailSegments.append(contentsOf: gate.flush())
 
             var spans: [CohereFinal.Span] = []
-            spans.reserveCapacity(cursor.closedSpans.count + tailSegments.count)
+            spans.reserveCapacity(closedSpans.count + tailSegments.count)
             var spanHashes: [String?] = []
-            spanHashes.reserveCapacity(cursor.closedSpans.count + tailSegments.count)
-            for closed in cursor.closedSpans {
+            spanHashes.reserveCapacity(closedSpans.count + tailSegments.count)
+            for closed in closedSpans {
                 spans.append(CohereFinal.Span(startSample: closed.startSample, endSample: closed.endSample, reason: closed.reason))
                 spanHashes.append(closed.pcmSha256)
             }
@@ -966,6 +979,7 @@ extension CohereTranscriber {
             audioURL: URL,
             spoolURL: URL,
             makeVAD: () throws -> ([Float]) throws -> Float,
+            decoderLoaded: Bool = false,
             cancel: CancelFlag
         ) throws -> ScanResult {
             let reader: WhistleAudioReader
@@ -1004,7 +1018,7 @@ extension CohereTranscriber {
 
             while let block = try reader.next() {
                 try cancel.check()
-                guard CohereMemory.allows(availableBytes: availableMemory(), loaded: false) else {
+                guard CohereMemory.allows(availableBytes: availableMemory(), loaded: decoderLoaded) else {
                     throw JobFailure.memory
                 }
                 let resampled = resampler.feed(block, final: false)

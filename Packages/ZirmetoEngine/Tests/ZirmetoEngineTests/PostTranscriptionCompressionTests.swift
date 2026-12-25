@@ -149,4 +149,64 @@ import ZirmetoNotebook
         #expect(FileManager.default.fileExists(atPath: cafURL.path))
         #expect(!FileManager.default.fileExists(atPath: m4aURL.path))
     }
+
+    /// Event-gated regression test: an export acquires an `AudioSourceLeases` reader lease and resolves `capture.caf`,
+    /// pauses before opening/encoding the file while post-transcription compression runs to completion, and then
+    /// resumes encoding. Compression must not delete `capture.caf` or swap `note.audioFilename` while leased.
+    @Test func activeExportLeasePreventsCompressionSwapUntilExportFinishes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("post-compress-export-lease-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audioLeases = AudioSourceLeases()
+        let audio = ScriptedAudio()
+        let (notes, runner, coordinator) = try makeCoordinator(
+            root: root,
+            audio: audio,
+            isAudioInUse: { id in audioLeases.isLeased(id) }
+        )
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (id, cafURL, m4aURL) = try await createPreservedCAFNote(in: notes, root: root)
+
+        let (resolvedStream, resolvedCont) = AsyncStream<Void>.makeStream()
+        let (proceedStream, proceedCont) = AsyncStream<Void>.makeStream()
+
+        // Start a simulated export that acquires the per-note lease before resolving `capture.caf`,
+        // pauses after URL resolution, and only reads `capture.caf` once `proceedStream` fires.
+        let exportTask = Task<Data, Error> {
+            try await audioLeases.withLease(id) {
+                let note = try #require(await notes.note(id))
+                let sourceURL = notes.audioURL(for: note)
+                resolvedCont.yield()
+                resolvedCont.finish()
+                for await _ in proceedStream { break }
+                return try Data(contentsOf: sourceURL)
+            }
+        }
+
+        // Wait until the export has acquired its lease and resolved `capture.caf`.
+        for await _ in resolvedStream { break }
+
+        // Complete transcription and run post-transcription compression to completion while export is paused.
+        #expect(await coordinator.transcribe(id) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        runner.runs[0].finish(.done)
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        // Compression must have skipped swapping/deleting `capture.caf` and cleaned up any temp `audio.m4a`.
+        let duringExport = try #require(await notes.note(id))
+        #expect(duringExport.audioFilename == RecordingController.captureFilename)
+        #expect(FileManager.default.fileExists(atPath: cafURL.path))
+        #expect(!FileManager.default.fileExists(atPath: m4aURL.path))
+
+        // Release the export gate: export must read `capture.caf` cleanly and succeed.
+        proceedCont.yield()
+        proceedCont.finish()
+        let exportedBytes = try await exportTask.value
+        #expect(exportedBytes == Data("caf-pcm".utf8))
+        #expect(!audioLeases.isLeased(id), "lease is released once export finishes")
+    }
 }

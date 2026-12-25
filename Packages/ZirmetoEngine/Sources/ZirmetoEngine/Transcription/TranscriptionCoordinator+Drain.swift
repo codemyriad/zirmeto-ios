@@ -250,34 +250,37 @@ extension TranscriptionCoordinator {
             return
         }
 
-        // Re-verify all safety invariants on the main actor before atomically publishing the M4A swap.
-        guard !Task.isCancelled,
-              active?.noteID != noteID,
-              !trashed.contains(noteID),
-              !trashing.contains(noteID),
-              parts.isAudioInUse?(noteID) != true,
-              await parts.jobs.job(noteID) == nil else {
-            try? FileManager.default.removeItem(at: compressed)
-            return
-        }
-
-        do {
-            let swapped = Mutex(false)
-            try await parts.notes.mutate(noteID) { note in
-                guard note.audioFilename == RecordingController.captureFilename,
-                      note.audio == .plain,
-                      note.trashedAt == nil else { return }
-                note.audioFilename = RecordingController.compressedFilename
-                note.duration = stored.duration
-                swapped.withLock { $0 = true }
+        // Serialize publication with queue transitions (claim, enqueue, trash) under `lock` and re-verify
+        // that no reader lease (playback or export) holds the source CAF before swapping and removing it.
+        await lock.run {
+            guard !Task.isCancelled,
+                  active?.noteID != noteID,
+                  !trashed.contains(noteID),
+                  !trashing.contains(noteID),
+                  parts.isAudioInUse?(noteID) != true,
+                  await parts.jobs.job(noteID) == nil else {
+                try? FileManager.default.removeItem(at: compressed)
+                return
             }
-            if swapped.withLock({ $0 }) {
-                try? FileManager.default.removeItem(at: capture)
-            } else {
+
+            do {
+                let swapped = Mutex(false)
+                try await parts.notes.mutate(noteID) { note in
+                    guard note.audioFilename == RecordingController.captureFilename,
+                          note.audio == .plain,
+                          note.trashedAt == nil else { return }
+                    note.audioFilename = RecordingController.compressedFilename
+                    note.duration = stored.duration
+                    swapped.withLock { $0 = true }
+                }
+                if swapped.withLock({ $0 }) {
+                    try? FileManager.default.removeItem(at: capture)
+                } else {
+                    try? FileManager.default.removeItem(at: compressed)
+                }
+            } catch {
                 try? FileManager.default.removeItem(at: compressed)
             }
-        } catch {
-            try? FileManager.default.removeItem(at: compressed)
         }
     }
 
