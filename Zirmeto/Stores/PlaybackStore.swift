@@ -8,22 +8,28 @@ import ZirmetoNotebook
 @MainActor @Observable final class PlaybackStore {
     @ObservationIgnored let controller: PlaybackController
     @ObservationIgnored private let library: LibraryStore
+    @ObservationIgnored private let audioLeases: AudioSourceLeases
+    @ObservationIgnored private var activeLease: AudioSourceLeases.Token?
     @ObservationIgnored let seekProbe: PlaybackSeekProbe?
     @ObservationIgnored private var preparation = 0
     @ObservationIgnored private var preparing: Task<Void, Never>?
     @ObservationIgnored private var preparingOwner: PlaybackOwner?
     @ObservationIgnored private let fileSignature: @MainActor (URL) async -> String?
 
-    init(controller: PlaybackController, library: LibraryStore, seekProbe: PlaybackSeekProbe? = nil,
+    init(controller: PlaybackController, library: LibraryStore,
+         audioLeases: AudioSourceLeases = AudioSourceLeases(),
+         seekProbe: PlaybackSeekProbe? = nil,
          fileSignature: @escaping @MainActor (URL) async -> String? = { await PlaybackStore.signature(of: $0) }) {
-        self.controller = controller; self.library = library; self.seekProbe = seekProbe
+        self.controller = controller; self.library = library; self.audioLeases = audioLeases; self.seekProbe = seekProbe
         self.fileSignature = fileSignature
     }
 
-    convenience init(playback: any AudioPlayback, library: LibraryStore, preview: NotePreview? = nil) {
+    convenience init(playback: any AudioPlayback, library: LibraryStore,
+                     audioLeases: AudioSourceLeases = AudioSourceLeases(),
+                     preview: NotePreview? = nil) {
         let positions = LibraryPlaybackPositions(library: library, preview: preview)
         self.init(controller: PlaybackController(parts: .init(player: playback, positions: positions)), library: library,
-                  seekProbe: (playback as? AVPlaybackAdapter)?.seekProbe)
+                  audioLeases: audioLeases, seekProbe: (playback as? AVPlaybackAdapter)?.seekProbe)
     }
 
     var state: PlaybackState { controller.state }
@@ -58,7 +64,13 @@ import ZirmetoNotebook
     func showImmediately(_ source: PlaybackSource, at position: TimeInterval, owner: PlaybackOwner) {
         preparation &+= 1
         preparingOwner = nil
+        releaseActiveLease()
         controller.show(source, at: position, owner: owner)
+    }
+
+    private func releaseActiveLease() {
+        activeLease?.release()
+        activeLease = nil
     }
 
     private func beginPreparation(_ owner: PlaybackOwner) -> Int {
@@ -69,13 +81,42 @@ import ZirmetoNotebook
 
     private func prepare(_ note: Note, owner: PlaybackOwner, request: Int) async {
         guard preparation == request else { return }
-        guard note.audio.isPlayable, let url = library.audioURL(note) else {
+        guard note.audio.isPlayable else {
             controller.leave(owner)
+            if controls.noteID == nil { releaseActiveLease() }
+            return
+        }
+        // Acquire the per-note reader lease before resolving the audio URL so background M4A publication
+        // completes first (or defers) and never deletes `capture.caf` while playback is opening it.
+        let lease = await audioLeases.acquireReader(note.id)
+        guard !Task.isCancelled, preparation == request else {
+            lease.release()
+            return
+        }
+        let resolvedURL: URL?
+        if let authoritative = await library.authoritativeAudioURLs(for: note.id) {
+            resolvedURL = authoritative.playable
+        } else {
+            resolvedURL = library.audioURL(note)
+        }
+        guard !Task.isCancelled, preparation == request else {
+            lease.release()
+            return
+        }
+        guard let url = resolvedURL else {
+            lease.release()
+            controller.leave(owner)
+            if controls.noteID == nil { releaseActiveLease() }
             return
         }
         let signature = await fileSignature(url)
-        guard !Task.isCancelled, preparation == request else { return }
+        guard !Task.isCancelled, preparation == request else {
+            lease.release()
+            return
+        }
         preparingOwner = nil
+        activeLease?.release()
+        activeLease = lease
         let source = PlaybackSource(noteID: note.id, url: url, title: note.title, signature: signature)
         controller.show(source, at: note.playbackPosition, owner: owner)
     }
@@ -84,6 +125,7 @@ import ZirmetoNotebook
     func leave(_ owner: PlaybackOwner) {
         if preparingOwner == owner { preparation &+= 1; preparingOwner = nil }
         controller.leave(owner)
+        if controls.noteID == nil { releaseActiveLease() }
     }
 
     func togglePlayback() { controller.toggle() }
@@ -111,11 +153,11 @@ import ZirmetoNotebook
     }
 
     /// Closes the player (its note is moving to Recently Deleted), saving the position first.
-    func stop() { preparation &+= 1; preparingOwner = nil; controller.leave() }
+    func stop() { preparation &+= 1; preparingOwner = nil; controller.leave(); releaseActiveLease() }
 
     /// Closes the player while a recording runs, and keeps it closed until it ends.
     func setBlocked(_ blocked: Bool) {
-        if blocked { preparation &+= 1; preparingOwner = nil }
+        if blocked { preparation &+= 1; preparingOwner = nil; releaseActiveLease() }
         controller.setBlocked(blocked)
     }
 

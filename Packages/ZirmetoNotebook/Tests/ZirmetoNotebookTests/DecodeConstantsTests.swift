@@ -35,7 +35,8 @@ import Testing
 
         #expect(Limits.asrRate == 16_000)
         #expect(Limits.maxSamples == (36 * 3_600_000 + 1000) * 16)
-        #expect(IncrementalTranscript.windowSamples == 448_000)
+        #expect(IncrementalTranscript.windowSamples == 432_000)
+        #expect(IncrementalTranscript.windowSamples <= SpeakerBudget.fileWindowSamples)
         #expect(IncrementalTranscript.overlapSamples == 32_000)
 
         #expect(SpeechFeed.sampleRate == 16_000)
@@ -63,7 +64,7 @@ import Testing
         #expect(DecodeCutting.cutting(detectorReady: true) == .speech)
         #expect(DecodeCutting.cutting(detectorReady: false) == .quiet)
         #expect(DecodeCutting.incrementalProvenance(detectorReady: false) ==
-                "Incremental container decoding: 28 s PCM windows, 2 s recorded overlap, seams aligned by word; " +
+                "Incremental container decoding: 27 s PCM windows, 2 s recorded overlap, seams aligned by word; " +
                 "pieces of 20 to 28 s cut at the quietest point with 1 s of recorded context, 0.5 s synthetic tail")
     }
 
@@ -75,7 +76,7 @@ import Testing
         for bad in [IncrementalState(start: -1, end: 0, window: window, words: []),
                     IncrementalState(start: 0, end: 32_001, window: window, words: []),
                     IncrementalState(start: 10, end: 5, window: window, words: []),
-                    IncrementalState(start: 0, end: 0, window: [Float](repeating: 0, count: 448_001), words: [])] {
+                    IncrementalState(start: 0, end: 0, window: [Float](repeating: 0, count: 432_001), words: [])] {
             #expect(throws: IncrementalState.Invalid.self) { try IncrementalTranscript(restored: bad, recognize: recognize) }
         }
     }

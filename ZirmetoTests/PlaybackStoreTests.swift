@@ -216,6 +216,67 @@ import ZirmetoEngineTesting
         XCTAssertEqual(test.graph.library.note(note.id)?.playbackPosition, 0.5)
     }
 
+    /// Event-gated regression test exercising `PlaybackStore`: starting playback while an exclusive writer lease
+    /// is publishing `audio.m4a` and deleting `capture.caf` waits on `AudioSourceLeases`, opens the authoritative
+    /// `audio.m4a` from `NoteStore` even when the caller holds a stale `capture.caf` snapshot, retains its reader
+    /// lease while owning the player, and releases it on `leave`.
+    func testPlaybackWaitsForWriterPublicationOpensAuthoritativeM4AAndRetainsLeaseUntilLeaving() async throws {
+        let test = TestGraph(); defer { test.tearDown() }
+        let noteStore = try NoteStore(root: test.root)
+        let library = LibraryStore(noteStore: noteStore) { _ in }
+        var initial = Note(title: "Preserved", audioFilename: RecordingController.captureFilename)
+        initial.duration = 2
+        try await noteStore.create(initial)
+        let noteDir = noteStore.directory(for: initial.id)
+        let cafURL = noteDir.appendingPathComponent(RecordingController.captureFilename)
+        let m4aURL = noteDir.appendingPathComponent(RecordingController.compressedFilename)
+        try Data("caf-pcm".utf8).write(to: cafURL)
+        library.adopt(initial)
+        XCTAssertEqual(library.note(initial.id)?.audioFilename, RecordingController.captureFilename)
+
+        let audioLeases = AudioSourceLeases()
+        let playback = PlaybackStore(playback: test.playback, library: library, audioLeases: audioLeases)
+        let owner = PlaybackOwner()
+
+        // Hold an exclusive writer reservation simulating in-flight post-transcription M4A publication.
+        let writerLease = try XCTUnwrap(audioLeases.tryAcquireWriter(initial.id))
+
+        // Start playback with the stale `capture.caf` note snapshot while publication is in flight.
+        playback.requestShow(initial, owner: owner)
+        while audioLeases.waitingReaderCount(for: initial.id) == 0 {
+            await Task.yield()
+        }
+        XCTAssertNil(test.playback.loadedURL, "playback must wait for writer publication before opening audio")
+
+        // Complete publication in `NoteStore` and remove `capture.caf` while `library`'s mirror stays stale.
+        try await noteStore.mutate(initial.id) { stored in
+            stored.audioFilename = RecordingController.compressedFilename
+            stored.duration = 2.5
+        }
+        try Data("m4a-bytes".utf8).write(to: m4aURL)
+        try FileManager.default.removeItem(at: cafURL)
+        XCTAssertEqual(library.note(initial.id)?.audioFilename, RecordingController.captureFilename,
+                       "mirror remains stale")
+
+        writerLease.release()
+        await playback.settle()
+
+        XCTAssertEqual(test.playback.loadedURL, m4aURL,
+                       "playback must open authoritative audio.m4a after writer publication")
+        XCTAssertTrue(playback.owns(initial.id))
+        XCTAssertTrue(audioLeases.isLeased(initial.id),
+                      "playback must retain its reader lease while owning the player")
+        XCTAssertNil(audioLeases.tryAcquireWriter(initial.id),
+                     "writer reservation must be rejected while playback holds its reader lease")
+
+        playback.leave(owner)
+        XCTAssertFalse(audioLeases.isLeased(initial.id),
+                       "playback must release its reader lease once it leaves")
+        let afterLeaveWriter = audioLeases.tryAcquireWriter(initial.id)
+        XCTAssertNotNil(afterLeaveWriter)
+        afterLeaveWriter?.release()
+    }
+
     /// A two-second note with an audio file, then the launch that loads it.
     private func seedNote(in test: TestGraph) async throws -> Note {
         var note = Note(title: "Plain", audioFilename: "audio.caf")

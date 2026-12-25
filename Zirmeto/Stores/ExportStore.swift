@@ -16,16 +16,19 @@ import ZirmetoNotebook
     @ObservationIgnored private var discardTask: Task<Void, Never>?
     @ObservationIgnored private let ready: @MainActor () async -> Void
     @ObservationIgnored private let audioReady: @MainActor () async -> Void
+    @ObservationIgnored private let audioLeases: AudioSourceLeases
 
     /// `texts` are the localized lines of every export (`ExportCopy.texts`); the sealed document labels passages without
     /// a speaker with `texts.unassignedLabel`, as the transcript exports do. `ready` returns once the launch work has
     /// run, so the launch sweep never removes an export being shared. `audioReady` waits for pending recording
     /// finalization before a bulk member resolves its current source path.
     init(library: LibraryStore, audio: any AudioProcessing, folder: URL, texts: ExportTexts,
+         audioLeases: AudioSourceLeases = AudioSourceLeases(),
          audioReady: @escaping @MainActor () async -> Void = {}, ready: @escaping @MainActor () async -> Void) {
         self.library = library
         self.ready = ready
         self.audioReady = audioReady
+        self.audioLeases = audioLeases
         self.texts = texts
         service = library.noteStore.map { ExportService(notes: $0, folder: folder) }
         portable = library.noteStore.map {
@@ -45,24 +48,28 @@ import ZirmetoNotebook
     func copyAudio(_ id: UUID) async throws(ExportError) -> URL {
         guard let service else { throw .cannotSave }
         await ready()
-        return try await service.copyAudio(id)
+        return try await audioLeases.withLease(id) { () async throws(ExportError) -> URL in
+            try await service.copyAudio(id)
+        }
     }
 
     /// A Zirmeto document of the note's audio with every local transcript version added to it.
     func exportPortable(_ id: UUID) async throws -> URL {
         await ready()
         await library.commit(id) { $0.saveCurrentVersion(.editedTranscript) }
-        guard let service, let portable, let note = library.note(id), let original = library.originalAudioURL(note),
-              let audio = library.audioURL(note) else {
-            throw CocoaError(.fileReadNoSuchFile)
-        }
-        let folder = try service.newFolder()
-        do {
-            return try await portable.export(ExportSheetState.portableSnapshot(note), original: original, playable: audio, into: folder,
-                                             filename: ExportNames.stem(note.title))
-        } catch {
-            await service.discardFolder(folder).value
-            throw error
+        return try await audioLeases.withLease(id) {
+            guard let service, let portable, let note = library.note(id),
+                  let (original, audio) = await library.authoritativeAudioURLs(for: id) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            let folder = try service.newFolder()
+            do {
+                return try await portable.export(ExportSheetState.portableSnapshot(note), original: original, playable: audio, into: folder,
+                                                 filename: ExportNames.stem(note.title))
+            } catch {
+                await service.discardFolder(folder).value
+                throw error
+            }
         }
     }
 
@@ -99,17 +106,21 @@ import ZirmetoNotebook
         guard let service, let portable else { throw ExportError.cannotSave }
         let notes = ids.compactMap { library.note($0) }.filter(ArchiveSelection.isExportable)
         guard notes.count == ids.count else { throw ExportError.noNote }
-        let batch = BulkExportService(folder: service.folder) { [library, portable, audioReady] selected, folder in
+        let batch = BulkExportService(folder: service.folder) { [library, portable, audioReady, audioLeases] selected, folder in
             try await CancellableWait.run { await audioReady() }
             try Task.checkCancellation()
-            let (note, original, audio) = try await MainActor.run {
-                guard let note = library.note(selected.id), ArchiveSelection.isExportable(note),
-                      let original = library.originalAudioURL(note), let audio = library.audioURL(note) else {
+            return try await audioLeases.withLease(selected.id) {
+                let note = try await MainActor.run {
+                    guard let note = library.note(selected.id), ArchiveSelection.isExportable(note) else {
+                        throw ExportError.noNote
+                    }
+                    return note
+                }
+                guard let (original, audio) = await library.authoritativeAudioURLs(for: selected.id) else {
                     throw ExportError.noNote
                 }
-                return (note, original, audio)
+                return try await portable.archiveSnapshot(note, original: original, playable: audio, into: folder)
             }
-            return try await portable.archiveSnapshot(note, original: original, playable: audio, into: folder)
         }
         return try await batch.export(notes, progress: progress)
     }

@@ -29,12 +29,14 @@ import Testing
     }
 
     /// The native code counts whole 10 ms frames, makes `count / 8 + 1` encoder frames of them and gives the model at
-    /// most 340 in one call. One more 10 ms frame needs a second call, and so does the 28 s window of the words.
+    /// most 340 in one call. One more 10 ms frame needs a second call. Live `IncrementalTranscript` windows stay within
+    /// this cap so live diarization runs in one model call per window.
     @Test func aFileWindowIsTheLongestThatNeedsOneModelCall() {
         func calls(_ samples: Int) -> Int { (samples / 160 / 8 + 1 + 339) / 340 }
         #expect(calls(SpeakerBudget.fileWindowSamples) == 1)
         #expect(calls(SpeakerBudget.fileWindowSamples + 160) == 2)
-        #expect(calls(IncrementalTranscript.windowSamples) == 2)
+        #expect(IncrementalTranscript.windowSamples <= SpeakerBudget.fileWindowSamples)
+        #expect(calls(IncrementalTranscript.windowSamples) == 1)
         #expect(SpeakerBudget.fileWindowSamples % 16 == 0, "the windows start on whole milliseconds")
     }
 

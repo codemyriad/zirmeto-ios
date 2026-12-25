@@ -66,7 +66,8 @@ import ZirmetoWhistle
         backup = BackupModel(settings: settings, root: environment.root, library: library)
         voices = VoicesStore(library: library, settings: settings, clock: environment.clock)
         voices.printsReady = { [analyzer = environment.analyzer] in await analyzer.printsReady() }
-        playback = PlaybackStore(playback: environment.playback, library: library, preview: { note, position in
+        let audioLeases = AudioSourceLeases()
+        playback = PlaybackStore(playback: environment.playback, library: library, audioLeases: audioLeases, preview: { note, position in
             var note = note
             note.playbackPosition = position
             return note.transcriptPreview?.display
@@ -197,6 +198,10 @@ import ZirmetoWhistle
         self.precomputer = precomputer
         processing = Self.processing(environment: environment, library: library, voices: voices, settings: settings,
                                      notices: noticeCenter, drafts: drafts, precomputer: precomputer,
+                                     audioLeases: audioLeases,
+                                     isAudioInUse: { [weak playback] id in
+                                         playback?.controls.noteID == id
+                                     },
                                      beginAudioWork: beginAudioWork, endAudioWork: endAudioWork)
         recording = RecordingStore(.init(environment: environment, library: library, processing: processing,
                                          playback: playback, settings: settings, notices: noticeCenter, router: router,
@@ -243,6 +248,7 @@ import ZirmetoWhistle
         exports = ExportStore(library: library, audio: environment.audio,
                               folder: environment.exports,
                               texts: ExportCopy.texts(locale: environment.locale, timeZone: environment.timeZone),
+                              audioLeases: audioLeases,
                               audioReady: { [recording] in await recording.controller.settle() }) { [startup] in
             _ = await startup.ready()
         }
@@ -371,6 +377,8 @@ import ZirmetoWhistle
                                    settings: SettingsStore, notices: NoticeCenter,
                                    drafts: DraftNamesStore?,
                                    precomputer: (any RecordingPrecomputing)? = nil,
+                                   audioLeases: AudioSourceLeases? = nil,
+                                   isAudioInUse: (@MainActor @Sendable (UUID) -> Bool)? = nil,
                                    beginAudioWork: @escaping @Sendable () async -> Void,
                                    endAudioWork: @escaping @Sendable () async -> Void) -> ProcessingStore {
         let progress = JobProgress(battery: UIDeviceBattery(), uptimeMs: environment.transcriptionUptimeMs,
@@ -416,7 +424,10 @@ import ZirmetoWhistle
                 eventUptimeMs: environment.launch.marksLaunchFinished ? environment.transcriptionUptimeMs : nil,
                 onPreemptPrecompute: preemptPrecompute,
                 onBeginAudioWork: beginAudioWork,
-                onEndAudioWork: endAudioWork)
+                onEndAudioWork: endAudioWork,
+                audio: environment.audio,
+                audioLeases: audioLeases,
+                isAudioInUse: isAudioInUse)
             return TranscriptionCoordinator(parts, settings: settings)
         }
         let models = ModelInstalls(transcriber: environment.downloadTranscriber ?? environment.transcriber, analyzer: environment.analyzer,

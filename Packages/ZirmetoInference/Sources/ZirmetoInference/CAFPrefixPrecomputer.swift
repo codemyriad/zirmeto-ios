@@ -400,8 +400,9 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         switch engine() {
         case .none: return false
         case .cohere:
-            guard let url = checkpoints.cohereCacheURL(for: noteID) else { return false }
-            return CohereDiskRawCache.hasData(at: url)
+            let hasCache = checkpoints.cohereCacheURL(for: noteID).map(CohereDiskRawCache.hasData(at:)) ?? false
+            let hasCursor = checkpoints.cohereCursorURL(for: noteID).map(CohereCursorCheckpoint.hasData(at:)) ?? false
+            return hasCache || hasCursor
         case .parakeet: recognizer = .parakeet
         case .whistle: recognizer = .whistle
         }
@@ -412,6 +413,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
 
     public func discardPrecomputedSpans(for noteID: UUID) {
         if let url = checkpoints.cohereCacheURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
+        if let url = checkpoints.cohereCursorURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
+        if let url = checkpoints.cohereSpansURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
     }
 
     /// Runs a single synchronous-to-current-disk pass over committed frames in `captureURL`, writing
@@ -619,16 +622,40 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         let reason: PrecomputePressure.YieldReason
     }
 
+    /// Computes the next Cohere read frame count from `cursor` up to `safe` at sample rate `rate`.
+    /// Always accepts any positive read that completes a whole-second boundary (even when `< 0.1 s` remains
+    /// before that boundary), and otherwise waits for at least 0.1 s of new audio to avoid tiny polls.
+    static func cohereReadCount(cursor: UInt64, safe: UInt64, rate: Int) -> UInt64 {
+        guard safe > cursor, rate > 0 else { return 0 }
+        let stride = UInt64(rate)
+        let minimum = stride / 10
+        let remainder = cursor % stride
+        let toBoundary = remainder == 0 ? stride : (stride - remainder)
+        let available = safe - cursor
+        if available >= toBoundary {
+            return toBoundary
+        }
+        return available >= minimum ? available : 0
+    }
+
     private func followCohere(noteID: UUID, captureURL: URL, transcriber: CohereTranscriber,
                               cancel: CancelFlag, continuous: Bool) async -> PassOutcome {
         let worker = CohereRecordingWorker()
         var source: LiveCAFReader?
         defer { source?.close() }
         var cursor: UInt64 = 0
+        var lastSavedFrame: UInt64 = 0
+        var lastSafeThrough: UInt64 = 0
+        var prefixHasher = LiveCAFReader.IncrementalPrefixHasher()
+        var attemptedRestore = false
+        var lastConsistent: CohereRecordingSession.Snapshot?
         var words: [DraftWord] = []
         var draftBytes = 0
         var publishedCount = 0
         var loaded = false
+        let cursorURL = checkpoints.cohereCursorURL(for: noteID) ?? CohereCursorCheckpoint.defaultURL(forAudioURL: captureURL)
+        let spansURL = checkpoints.cohereSpansURL(for: noteID) ?? CohereClosedSpanLog.defaultURL(forAudioURL: captureURL)
+        var spanLog: CohereClosedSpanLog?
         let check: @Sendable (Bool) throws -> Void = { [self] loaded in
             guard !cancel.isSet, mode().allowsPrecomputeDuringRecording else { throw CancellationError() }
             if let reason = coherePressure(loaded: loaded) { throw CohereYield(reason: reason) }
@@ -642,21 +669,133 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                 if let reader = source {
                     let rate = reader.sampleRate
                     guard rate == 48_000 || rate == 16_000 else { throw TranscriptionError.failed(.audio) }
+                    if !attemptedRestore {
+                        attemptedRestore = true
+                        if let existing = CohereCursorCheckpoint.load(from: cursorURL),
+                           existing.version == CohereCursorCheckpoint.currentVersion,
+                           existing.source == captureURL.lastPathComponent,
+                           existing.sourceSampleRateHz == rate,
+                           existing.sourceFrame > 0,
+                           existing.sourceFrame.isMultiple(of: Int64(rate)),
+                           existing.gate.valid(at: existing.processedSamples),
+                           existing.retainedBase == existing.gate.retainedStart,
+                           existing.decodedRetainedPCM() != nil,
+                           let existingSpans = CohereClosedSpanLog.readPrefix(
+                               from: spansURL,
+                               count: existing.closedSpanCount,
+                               byteLength: existing.closedSpansByteLength
+                           ),
+                           CohereCursorCheckpoint.hasValidSpans(existingSpans, processedSamples: existing.processedSamples) {
+                            let lookahead = rate == 48_000 ? Int(LiveCAFReader.firLookaheadFrames) : 0
+                            let minRequired = CommittedPrefix.minRequiredCafSourceFrames(
+                                consumed16kSamples: UInt64(existing.processedSamples),
+                                sourceSampleRateHz: rate,
+                                resamplerLookaheadFrames: lookahead
+                            )
+                            var verifyHasher = LiveCAFReader.IncrementalPrefixHasher()
+                            if existing.committedFrames >= max(UInt64(existing.sourceFrame), minRequired),
+                               let verifiedSha = try? verifyHasher.advance(
+                                   to: existing.committedFrames,
+                                   using: reader,
+                                   isCancelled: { cancel.isSet || self.coherePressure(loaded: false) != nil }
+                               ),
+                               verifiedSha == existing.prefixSha256 {
+                                let replayOutcome: (canResume: Bool, words: [DraftWord], bytes: Int) = {
+                                    guard !existingSpans.isEmpty else { return (true, [], 0) }
+                                    let cache = transcriber.rawCache(forAudioURL: captureURL)
+                                    let prefix = "\(CohereTranscriber.modelIdentity);backend="
+                                    let identities = cache.cachedIdentities(matchingPrefix: prefix)
+                                    guard identities.count == 1, let identity = identities.first else {
+                                        return (false, [], 0)
+                                    }
+                                    var replayed: [DraftWord] = []
+                                    var replayedBytes = 0
+                                    for closed in existingSpans {
+                                        let key = CohereRawCacheKey(
+                                            modelIdentity: identity,
+                                            pcmSha256: closed.pcmSha256,
+                                            sampleCount: closed.endSample - closed.startSample
+                                        )
+                                        guard let raw = cache.get(key), CohereRawCache.isValid(raw, key: key) else {
+                                            return (false, [], 0)
+                                        }
+                                        let span = CohereFinal.Span(startSample: closed.startSample, endSample: closed.endSample, reason: closed.reason)
+                                        let placed = CohereFinal.placeWords(raw: raw, segment: span, sampleCount: closed.endSample - closed.startSample)
+                                        let draft = placed.map { DraftWord(speaker: "", startMs: $0.startMs, endMs: $0.endMs, text: $0.text) }
+                                        replayedBytes += draft.reduce(0) { $0 + 96 + $1.text.utf8.count }
+                                        guard replayedBytes <= CohereDiskRawCache.maximumBytes else {
+                                            return (false, [], 0)
+                                        }
+                                        replayed.append(contentsOf: draft)
+                                    }
+                                    return (true, replayed, replayedBytes)
+                                }()
+                                if replayOutcome.canResume,
+                                   (try? await worker.prime(start: {
+                                       try transcriber.recordingSession(url: captureURL, rate: rate, cancel: cancel, restored: existing)
+                                   })) != nil {
+                                    prefixHasher = verifyHasher
+                                    cursor = UInt64(existing.sourceFrame)
+                                    lastSavedFrame = cursor
+                                    spanLog = CohereClosedSpanLog(
+                                        fileURL: spansURL,
+                                        initialCount: existing.closedSpanCount,
+                                        initialByteLength: existing.closedSpansByteLength
+                                    )
+                                    if !replayOutcome.words.isEmpty, onLiveWords != nil {
+                                        words = replayOutcome.words
+                                        draftBytes = replayOutcome.bytes
+                                        onLiveWords?(noteID, words, .cohereNano)
+                                        publishedCount = words.count
+                                    }
+                                }
+                            }
+                        }
+                        if spanLog == nil {
+                            spanLog = CohereClosedSpanLog(fileURL: spansURL)
+                        }
+                    }
                     let safe = try reader.safeThroughFrame(safetyMarginFrames: safetyMarginFrames)
+                    lastSafeThrough = max(lastSafeThrough, safe)
                     guard safe >= cursor else { throw LiveCAFReader.Error.shortRead }
-                    // A phrase can close between whole seconds. At the existing poll cadence take
-                    // up to a second, ignoring tiny writes while catching up. The streaming FIR
-                    // retains its own 48 frames of lookahead beyond the margin behind the writer.
+                    // A phrase can close between whole seconds. Align reads to whole-second boundaries whenever
+                    // `safe` crosses one (accepting any positive read that completes the boundary so partial
+                    // tails like 0.95 s never stall), while taking >= 0.1 s partial tails for low live-caption latency.
                     let minimum = UInt64(rate) / 10
-                    let count = min(safe - cursor, UInt64(rate))
-                    if count >= minimum {
+                    let count = Self.cohereReadCount(cursor: cursor, safe: safe, rate: rate)
+                    if count > 0 {
                         let block = try reader.readFloats(fromFrame: cursor, frameCount: count)
-                        let step = try await worker.consume(block, start: {
-                            try transcriber.recordingSession(url: captureURL, rate: rate, cancel: cancel)
+                        let nextCursor = cursor + count
+                        let atSecondBoundary = nextCursor.isMultiple(of: UInt64(rate))
+                        let step = try await worker.consume(block, captureSnapshot: atSecondBoundary, start: {
+                            try transcriber.recordingSession(url: captureURL, rate: rate, cancel: cancel, restored: nil)
                         }, check: check)
                         loaded = step.loaded
                         try check(loaded)
-                        cursor += count
+                        cursor = nextCursor
+                        if !step.closedSpans.isEmpty {
+                            _ = spanLog?.append(step.closedSpans)
+                        }
+                        if let snap = step.snapshot, atSecondBoundary {
+                            lastConsistent = snap
+                            let checkpointIntervalFrames = UInt64(rate) * whistleCheckpointIntervalSeconds
+                            if cursor - lastSavedFrame >= checkpointIntervalFrames, let spanLog {
+                                if persistCohereCursor(
+                                    snapshot: snap,
+                                    spanLog: spanLog,
+                                    captureURL: captureURL,
+                                    cursorURL: cursorURL,
+                                    reader: reader,
+                                    sourceRate: rate,
+                                    safeThrough: safe,
+                                    prefixHasher: &prefixHasher,
+                                    cancel: cancel,
+                                    allowWhenCancelled: false
+                                ) {
+                                    lastSavedFrame = UInt64(snap.inputFrames)
+                                }
+                            }
+                        }
                         if !step.words.isEmpty, onLiveWords != nil {
                             draftBytes += step.words.reduce(0) { $0 + 96 + $1.text.utf8.count }
                             guard draftBytes <= CohereDiskRawCache.maximumBytes else { throw CancellationError() }
@@ -680,8 +819,80 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
             // A broken read, model or decode ends optional work. Stop re-plans every span from the saved audio.
             result = .unusableEngine
         }
+        if let reader = source, let snap = lastConsistent, let spanLog,
+           UInt64(snap.inputFrames) > lastSavedFrame, lastSafeThrough > 0 {
+            let flushSafe = (try? reader.safeThroughFrame(safetyMarginFrames: safetyMarginFrames)) ?? lastSafeThrough
+            _ = persistCohereCursor(
+                snapshot: snap,
+                spanLog: spanLog,
+                captureURL: captureURL,
+                cursorURL: cursorURL,
+                reader: reader,
+                sourceRate: reader.sampleRate,
+                safeThrough: max(lastSafeThrough, flushSafe),
+                prefixHasher: &prefixHasher,
+                cancel: cancel,
+                allowWhenCancelled: true
+            )
+        }
         await worker.close()
         return result
+    }
+
+    @discardableResult
+    private func persistCohereCursor(
+        snapshot: CohereRecordingSession.Snapshot,
+        spanLog: CohereClosedSpanLog,
+        captureURL: URL,
+        cursorURL: URL,
+        reader: LiveCAFReader,
+        sourceRate: Int,
+        safeThrough: UInt64,
+        prefixHasher: inout LiveCAFReader.IncrementalPrefixHasher,
+        cancel: CancelFlag,
+        allowWhenCancelled: Bool
+    ) -> Bool {
+        let framesRead = UInt64(snapshot.inputFrames)
+        guard framesRead > 0, framesRead.isMultiple(of: UInt64(sourceRate)),
+              let spansByteLength = spanLog.byteLength(forCount: snapshot.closedSpanCount) else { return false }
+        let lookahead = sourceRate == 48_000 ? Int(LiveCAFReader.firLookaheadFrames) : 0
+        let minRequired = CommittedPrefix.minRequiredCafSourceFrames(
+            consumed16kSamples: UInt64(max(0, snapshot.processedSamples)),
+            sourceSampleRateHz: sourceRate,
+            resamplerLookaheadFrames: lookahead
+        )
+        let committedFrames = max(framesRead, minRequired)
+        guard committedFrames <= safeThrough else { return false }
+        let sha: String
+        do {
+            sha = try prefixHasher.advance(
+                to: committedFrames,
+                using: reader,
+                checkTaskCancellation: !allowWhenCancelled
+            ) {
+                allowWhenCancelled ? false : (cancel.isSet || self.coherePressure(loaded: true) != nil)
+            }
+        } catch {
+            return false
+        }
+        let checkpoint = CohereCursorCheckpoint(
+            version: CohereCursorCheckpoint.currentVersion,
+            source: captureURL.lastPathComponent,
+            sourceSampleRateHz: sourceRate,
+            sourceFrame: Int64(framesRead),
+            committedFrames: committedFrames,
+            prefixSha256: sha,
+            vadModelIdentity: snapshot.vadModelIdentity,
+            processedSamples: snapshot.processedSamples,
+            gate: snapshot.gate,
+            fir: snapshot.fir,
+            vad: snapshot.vad,
+            retainedBase: snapshot.retainedBase,
+            retainedPCM: snapshot.retainedPCM,
+            closedSpanCount: snapshot.closedSpanCount,
+            closedSpansByteLength: spansByteLength
+        )
+        return (try? checkpoint.save(to: cursorURL)) != nil
     }
 
     // MARK: - Parakeet + Streaming Sortformer

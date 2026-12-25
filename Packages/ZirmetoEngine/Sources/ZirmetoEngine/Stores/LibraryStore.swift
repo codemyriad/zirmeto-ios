@@ -77,6 +77,13 @@ import ZirmetoNotebook
     public func note(_ id: UUID) -> Note? { notes.first { $0.id == id } }
     public func audioURL(_ note: Note) -> URL? { noteStore?.audioURL(for: note) }
     public func originalAudioURL(_ note: Note) -> URL? { noteStore?.originalAudioURL(for: note) }
+    /// Resolves the note's authoritative audio URLs directly from `NoteStore`, bypassing `LibraryStore`'s
+    /// asynchronously mirrored `notes` array so readers holding an `AudioSourceLeases` lease always open the
+    /// latest post-compression filename even before the mirror catches up.
+    public func authoritativeAudioURLs(for id: UUID) async -> (original: URL, playable: URL)? {
+        guard let noteStore, let stored = await noteStore.note(id) else { return nil }
+        return (noteStore.originalAudioURL(for: stored), noteStore.audioURL(for: stored))
+    }
     public func directory(for id: UUID) -> URL? { noteStore?.directory(for: id) }
     public func setCloudBackup(_ enabled: Bool) { cloudBackup = enabled }
 

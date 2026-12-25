@@ -198,6 +198,105 @@ import ZirmetoEngine
                        "Oct 8, 2026, 3:10 PM · 00:04")
     }
 
+    /// Event-gated regression test exercising `ExportStore.exportPortable` and `ExportStore.exportArchive`:
+    /// both wait for an active `AudioSourceLeases` writer publication, resolve the authoritative `audio.m4a`
+    /// directly from `NoteStore` even while `LibraryStore`'s mirror remains stale on `capture.caf`, and
+    /// preserve local transcript edits held on `LibraryStore`.
+    func testPortableAndArchiveExportsWaitForWriterResolveAuthoritativeM4AWithStaleMirrorAndPreserveEdits() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("export-store-lease-\(UUID().uuidString)", isDirectory: true)
+        let exportFolder = root.appendingPathComponent("Exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let noteStore = try NoteStore(root: root)
+        // Deliberately do not call `library.load()` so `LibraryStore` does not subscribe to `noteStore.changes()`,
+        // keeping the mirror deterministically stale after `noteStore` swaps `capture.caf` -> `audio.m4a`.
+        let library = LibraryStore(noteStore: noteStore) { _ in }
+        var note = Note(title: "Stale Mirror Export", audioFilename: RecordingController.captureFilename)
+        note.duration = 5
+        note.status = .ready
+        note.transcript = [TranscriptSegment(text: "Original words", start: 0, end: 1, speakerID: "S1")]
+        try await noteStore.create(note)
+        let noteDir = noteStore.directory(for: note.id)
+        let cafURL = noteDir.appendingPathComponent(RecordingController.captureFilename)
+        let m4aURL = noteDir.appendingPathComponent(RecordingController.compressedFilename)
+        try Data("caf-pcm".utf8).write(to: cafURL)
+
+        library.adopt(note)
+        XCTAssertEqual(library.note(note.id)?.audioFilename, RecordingController.captureFilename)
+
+        let audioLeases = AudioSourceLeases()
+        let exports = ExportStore(
+            library: library,
+            audio: FakeAudioProcessing(duration: 5.5, opensAnyFile: true),
+            folder: exportFolder,
+            texts: ExportCopy.texts(locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "UTC")!),
+            audioLeases: audioLeases,
+            ready: {}
+        )
+
+        // Apply a real local transcript edit through `LibraryStore.update` before starting portable export.
+        library.update(note.id) {
+            $0.transcript = [TranscriptSegment(text: "Hand edited portable words", start: 0, end: 1, speakerID: "S1")]
+        }
+
+        // 1. Portable export: starts while writer lease is held, commits the local edit, blocks on
+        // `audioLeases.withLease`, then wakes after `noteStore` swaps to `audio.m4a` and deletes `capture.caf`
+        // while `library`'s mirror stays stale on `capture.caf`.
+        let writer1 = try XCTUnwrap(audioLeases.tryAcquireWriter(note.id))
+        let portableTask = Task { try await exports.exportPortable(note.id) }
+        while audioLeases.waitingReaderCount(for: note.id) == 0 {
+            await Task.yield()
+        }
+
+        try await noteStore.mutate(note.id) { stored in
+            stored.audioFilename = RecordingController.compressedFilename
+            stored.duration = 5.5
+        }
+        try Data("m4a-bytes".utf8).write(to: m4aURL)
+        try FileManager.default.removeItem(at: cafURL)
+        XCTAssertEqual(library.note(note.id)?.audioFilename, RecordingController.captureFilename,
+                       "mirror must still reference deleted capture.caf")
+
+        writer1.release()
+        let portableURL = try await portableTask.value
+        let document = ZirmetoDocument.read(portableURL)
+        XCTAssertEqual(document.state, .ok)
+        XCTAssertEqual(document.selected()?.transcript?.words.map(\.text), ["Hand", "edited", "portable", "words"])
+        XCTAssertFalse(audioLeases.isLeased(note.id))
+
+        // 2. Archive export: mirror is STILL stale on `capture.caf` with a fresh local edit; waits on writer lease,
+        // resolves authoritative `audio.m4a` from `noteStore`, and preserves the local edit in the ZIP archive.
+        var archiveEdited = try XCTUnwrap(library.note(note.id))
+        archiveEdited.transcript = [TranscriptSegment(text: "Archive edited words", start: 0, end: 1, speakerID: "S1")]
+        archiveEdited.saveCurrentVersion(.editedTranscript)
+        library.adopt(archiveEdited)
+        XCTAssertEqual(library.note(note.id)?.audioFilename, RecordingController.captureFilename,
+                       "mirror remains stale on capture.caf before archive export")
+
+        let writer2 = try XCTUnwrap(audioLeases.tryAcquireWriter(note.id))
+        let archiveTask = Task { try await exports.exportArchive([note.id]) { _ in } }
+        while audioLeases.waitingReaderCount(for: note.id) == 0 {
+            await Task.yield()
+        }
+        writer2.release()
+
+        let archiveURL = try await archiveTask.value
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
+        XCTAssertFalse(audioLeases.isLeased(note.id))
+
+        let zip = try ZIPArchive(url: archiveURL)
+        let entry = try XCTUnwrap(zip.entries.first { $0.name.hasSuffix(".opus") })
+        var bytes = Data()
+        try zip.read(entry, remainingBytes: 20 << 30) { bytes.append($0) }
+        let memberURL = root.appendingPathComponent("archive-member.opus")
+        try bytes.write(to: memberURL)
+        let memberDoc = ZirmetoDocument.read(memberURL)
+        XCTAssertEqual(memberDoc.state, .ok)
+        XCTAssertEqual(memberDoc.selected()?.transcript?.words.map(\.text), ["Archive", "edited", "words"])
+    }
+
     /// The time formatter puts a narrow no-break space before "PM".
     private func plainSpaces(_ text: String) -> String { text.replacingOccurrences(of: "\u{202F}", with: " ") }
 }

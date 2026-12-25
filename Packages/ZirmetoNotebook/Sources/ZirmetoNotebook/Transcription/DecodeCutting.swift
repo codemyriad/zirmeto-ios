@@ -28,7 +28,7 @@ public enum DecodeCutting: String, CaseIterable, Hashable, Sendable {
     public static func cutting(detectorReady: Bool) -> DecodeCutting { detectorReady ? .speech : .quiet }
 
     /// The text of the incremental decode, followed by the cutting of each window.
-    public static let incrementalPrefix = "Incremental container decoding: 28 s PCM windows, 2 s recorded overlap, seams aligned by word; "
+    public static let incrementalPrefix = "Incremental container decoding: 27 s PCM windows, 2 s recorded overlap, seams aligned by word; "
 
     public static func incrementalProvenance(detectorReady: Bool) -> String {
         incrementalPrefix + cutting(detectorReady: detectorReady).provenance

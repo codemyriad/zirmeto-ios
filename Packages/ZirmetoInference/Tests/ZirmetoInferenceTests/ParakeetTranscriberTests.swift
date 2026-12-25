@@ -264,8 +264,8 @@ import ZirmetoEngineTesting
         #expect(words(result) == (0..<70).map { "w\($0)" })
         #expect(result.segmentation == DecodeCutting.incrementalProvenance(detectorReady: true))
         #expect(result.segments.allSatisfy { $0.speakerID == nil }, "one voice until the speaker step")
-        #expect(events.windows.map(\.recognition.doneMs) == [28_000, 54_000])
-        #expect(events.windows.first?.words.map(\.text) == (0..<28).map { "w\($0)" })
+        #expect(events.windows.map(\.recognition.doneMs) == [27_000, 52_000])
+        #expect(events.windows.first?.words.map(\.text) == (0..<27).map { "w\($0)" })
         #expect(events.windows.allSatisfy { $0.words.allSatisfy(\.speaker.isEmpty) })
         #expect(events.preparing == 0, "nothing is downloaded")
         #expect(native.counts.loads == 1 && native.counts.detectors == 1, "one recognizer for every window")
@@ -602,7 +602,7 @@ import ZirmetoEngineTesting
         #expect(resumed.segments.flatMap(\.draftWords) == whole.segments.flatMap(\.draftWords))
         #expect(resumedEvents.windows.map(\.recognition) == Array(events.windows.dropFirst()).map(\.recognition))
         guard case .progress(let done, _) = try #require(resumedEvents.all.first) else { Issue.record("no progress"); return }
-        #expect(done == 28, "a resumed run starts from its checkpoint")
+        #expect(done == 27, "a resumed run starts from its checkpoint")
     }
 
     /// D26.1: the detector hears the track through one `SpeechInputFilter` run in reading order, so each window's
