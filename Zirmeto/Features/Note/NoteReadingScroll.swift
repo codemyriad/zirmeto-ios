@@ -321,26 +321,15 @@ struct NoteReadingScroll: View {
                     }
                     await Task.yield()
                     guard !Task.isCancelled else { return }
-                    func scrollToTarget() {
-                        var transaction = Transaction()
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) {
-                            proxy.scrollTo(target, anchor: .center)
-                        }
-                    }
-                    scrollToTarget()
+                    scrollWithoutAnimation(target, proxy: proxy)
                     // When a replacement transcript (e.g. ReadingTranscript) mounts in the same frame that
                     // pinsLiveHeader changes, SwiftUI/UIKit can finish laying out its LazyVStack on the next
-                    // display frame; re-apply scrollTo once if the target is still outside the viewport.
-                    for _ in 0..<3 {
-                        try? await Task.sleep(for: .milliseconds(32))
+                    // display frames; re-apply scrollTo until the target is in the visible viewport.
+                    for _ in 0..<10 {
+                        try? await Task.sleep(for: .milliseconds(50))
                         guard !Task.isCancelled else { return }
-                        if let frame = geometry.frames[target], geometry.height > 0 {
-                            let top = frame.minY - geometry.top
-                            let bottom = frame.maxY - geometry.top
-                            if bottom > 0 && top < geometry.height { break }
-                        }
-                        scrollToTarget()
+                        if isTurnInViewport(target) { break }
+                        scrollWithoutAnimation(target, proxy: proxy)
                     }
                     geometry.visibleAnchor = TranscriptScrollAnchor(
                         turnID: target,
@@ -363,18 +352,13 @@ struct NoteReadingScroll: View {
                     guard !Task.isCancelled else { return }
                     reveal(currentMatch, proxy: proxy)
                     // When jumping across many LazyVStack rows (or while the keyboard/safe-area inset settles),
-                    // a single scrollTo can land short using estimated heights; re-apply until the match is in view.
-                    for _ in 0..<3 {
-                        try? await Task.sleep(for: .milliseconds(32))
+                    // a single scrollTo can land short using estimated heights; re-apply without animation until
+                    // the match is laid out in the visible viewport.
+                    for _ in 0..<10 {
+                        try? await Task.sleep(for: .milliseconds(50))
                         guard !Task.isCancelled else { return }
-                        if let frame = geometry.frames[currentMatch.turnID], geometry.height > 0 {
-                            let top = frame.minY - geometry.top
-                            let bottom = frame.maxY - geometry.top
-                            if bottom > 0 && top < geometry.height { break }
-                        }
-                        withAnimation(reduceMotion ? nil : .default) {
-                            proxy.scrollTo(currentMatch.turnID, anchor: .center)
-                        }
+                        if isTurnInViewport(currentMatch.turnID) { break }
+                        scrollWithoutAnimation(currentMatch.turnID, proxy: proxy)
                     }
                 }
             }
@@ -444,18 +428,40 @@ struct NoteReadingScroll: View {
         }
     }
 
+    private func scrollWithoutAnimation(_ turnID: String, proxy: ScrollViewProxy) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            proxy.scrollTo(turnID, anchor: .center)
+        }
+    }
+
+    private func isTurnInViewport(_ turnID: String) -> Bool {
+        guard let frame = geometry.frames[turnID], geometry.height > 0 else { return false }
+        let top = frame.minY - geometry.top
+        let bottom = frame.maxY - geometry.top
+        return bottom > 0 && top < geometry.height
+    }
+
     /// Scrolls the current search match into the middle of the pane, unless its line is in view already on the
     /// same turn (moving to a different turn always scrolls so an in-flight animation to an earlier keystroke's
-    /// match cannot carry the viewport away); without animation under Reduce Motion.
+    /// match cannot carry the viewport away); without animation under Reduce Motion or when the target turn is
+    /// not yet laid out in the `LazyVStack` (an animated `scrollTo` commits to a single estimated offset and can
+    /// land short).
     private func reveal(_ match: TranscriptMatch, proxy: ScrollViewProxy) {
         let sameTurn = lastRevealedMatchTurnID == match.turnID
         lastRevealedMatchTurnID = match.turnID
-        if sameTurn, let turn = activeTranscript.turn(match.turnID), let frame = geometry.frames[match.turnID] {
+        let frame = geometry.frames[match.turnID]
+        if sameTurn, let turn = activeTranscript.turn(match.turnID), let frame {
             let fraction = turn.text.isEmpty ? 0 : Double(match.range.lowerBound) / Double(turn.text.count)
             let lineY = frame.minY - geometry.top + frame.height * fraction
             if PlaybackFollow.isInView(lineY: lineY, lineHeight: Self.lineHeight, height: geometry.height) { return }
         }
-        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(match.turnID, anchor: .center) }
+        if reduceMotion || frame == nil {
+            scrollWithoutAnimation(match.turnID, proxy: proxy)
+        } else {
+            withAnimation(.default) { proxy.scrollTo(match.turnID, anchor: .center) }
+        }
     }
 }
 
