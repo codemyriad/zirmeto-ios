@@ -42407,6 +42407,100 @@
      "text": "Dar um nome a uma pessoa com «Lembrar esta voz» ativo guarda a sua impressão vocal neste dispositivo para a reconhecer automaticamente em gravações futuras. As impressões vocais nunca são exportadas e pode esquecer uma voz em qualquer altura."
     }
    }
+  },
+  {
+   "id": "live.follow",
+   "en": "Follow live",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "button",
+   "boards": [],
+   "milestone": "D130 (D-1691)",
+   "note": "D130 (D-1690, D-1691). Floating pill shown during Recording or Transcribing when the user scrolls up away from the live transcript tail, reusing the 'Follow playback' pill pattern.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Segui in diretta"
+    },
+    "fr": {
+     "text": "Suivre en direct"
+    },
+    "es": {
+     "text": "Seguir en directo"
+    },
+    "pt-BR": {
+     "text": "Acompanhar ao vivo"
+    },
+    "pt-PT": {
+     "text": "Acompanhar em direto"
+    }
+   }
+  },
+  {
+   "id": "live.listening",
+   "en": "Listening…",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D130 (D-1691)",
+   "note": "D130 (D-1690, D-1691). Calm empty-transcript status shown in the unified Meeting screen during Recording when 0 words have arrived yet, transitioning smoothly with no layout jump when words begin.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "In ascolto…"
+    },
+    "fr": {
+     "text": "À l’écoute…"
+    },
+    "es": {
+     "text": "Escuchando…"
+    },
+    "pt-BR": {
+     "text": "Ouvindo…"
+    },
+    "pt-PT": {
+     "text": "A ouvir…"
+    }
+   }
+  },
+  {
+   "id": "recording.sources",
+   "en": "Sources",
+   "platforms": [
+    "gnome",
+    "mac"
+   ],
+   "role": "button",
+   "boards": [],
+   "milestone": "D130 (D-1691)",
+   "note": "D130 (D-1690, D-1691). Desktop-only compact collapsible trigger in the pinned recording status strip to inspect or change audio sources (WhatIsRecorded).",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Sorgenti"
+    },
+    "fr": {
+     "text": "Sources"
+    },
+    "es": {
+     "text": "Fuentes"
+    },
+    "pt-BR": {
+     "text": "Fontes"
+    },
+    "pt-PT": {
+     "text": "Fontes"
+    }
+   }
   }
  ]
 }

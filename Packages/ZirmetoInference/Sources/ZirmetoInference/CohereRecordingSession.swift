@@ -246,6 +246,142 @@ struct CohereCursorCheckpoint: Codable, Sendable {
         }
         return true
     }
+
+    static func expectedProcessedSamples(sourceFrame: Int64, sampleRateHz: Int) -> Int {
+        let frames = Int(sourceFrame)
+        return sampleRateHz == 16_000 ? frames : max(0, (frames - 49) / 3 + 1)
+    }
+
+    struct ValidatedResume {
+        let cursor: CohereCursorCheckpoint
+        let closedSpans: [ClosedSpan]
+        let verifiedIdentity: String?
+        let cachedEntries: [CohereRecognizedWords]
+        let prefixHasher: LiveCAFReader.IncrementalPrefixHasher
+        let vadHandle: CohereVADHandle
+    }
+
+    /// Validates a recording-time cursor checkpoint end-to-end against its header/geometry, expected
+    /// resampled sample count, closed-span log, raw-recognition cache backend eligibility, CAF prefix
+    /// SHA-256, and VAD handle identity/restore capability. Returns `nil` for any missing, incompatible,
+    /// unverified, or cache-incomplete checkpoint so callers fall back safely to a cold `0:00` scan.
+    static func validateResume(
+        cursorURL: URL,
+        spansURL: URL,
+        audioURL: URL,
+        cafReader: LiveCAFReader? = nil,
+        rawCache: any CohereRawCaching,
+        preferMetal: Bool,
+        makeVADHandle: () throws -> CohereVADHandle?,
+        isCancelled: () -> Bool = { false }
+    ) throws -> ValidatedResume? {
+        guard let cursor = load(from: cursorURL),
+              cursor.version == currentVersion,
+              cursor.source == audioURL.lastPathComponent,
+              cursor.sourceSampleRateHz == 48_000 || cursor.sourceSampleRateHz == 16_000,
+              cursor.sourceFrame > 0,
+              cursor.sourceFrame.isMultiple(of: Int64(cursor.sourceSampleRateHz)),
+              cursor.processedSamples == expectedProcessedSamples(
+                  sourceFrame: cursor.sourceFrame,
+                  sampleRateHz: cursor.sourceSampleRateHz
+              ),
+              cursor.gate.valid(at: cursor.processedSamples),
+              cursor.retainedBase == cursor.gate.retainedStart,
+              cursor.decodedRetainedPCM() != nil,
+              let closedSpans = CohereClosedSpanLog.readPrefix(
+                  from: spansURL,
+                  count: cursor.closedSpanCount,
+                  byteLength: cursor.closedSpansByteLength
+              ),
+              hasValidSpans(closedSpans, processedSamples: cursor.processedSamples) else {
+            return nil
+        }
+
+        if let cafReader, cafReader.sampleRate != cursor.sourceSampleRateHz {
+            return nil
+        }
+
+        // If closed spans exist, every single one must already be valid in `rawCache` under a unique
+        // eligible backend identity; otherwise fall back to 0:00 so cold decode stays authoritative.
+        let verifiedIdentity: String?
+        var cachedEntries: [CohereRecognizedWords] = []
+        if closedSpans.isEmpty {
+            verifiedIdentity = nil
+        } else {
+            let candidates = CohereTranscriber.eligibleCachedIdentities(in: rawCache, preferMetal: preferMetal)
+            guard candidates.count == 1, let candidate = candidates.first else { return nil }
+            cachedEntries.reserveCapacity(closedSpans.count)
+            for span in closedSpans {
+                let key = CohereRawCacheKey(
+                    modelIdentity: candidate,
+                    pcmSha256: span.pcmSha256,
+                    sampleCount: span.endSample - span.startSample
+                )
+                guard let cached = rawCache.get(key), CohereRawCache.isValid(cached, key: key) else {
+                    return nil
+                }
+                cachedEntries.append(cached)
+            }
+            verifiedIdentity = candidate
+        }
+
+        // Verify CAF prefix SHA-256 over all source frames that contributed to the checkpoint state.
+        let lookahead = cursor.sourceSampleRateHz == 48_000 ? Int(LiveCAFReader.firLookaheadFrames) : 0
+        let minRequired = CommittedPrefix.minRequiredCafSourceFrames(
+            consumed16kSamples: UInt64(cursor.processedSamples),
+            sourceSampleRateHz: cursor.sourceSampleRateHz,
+            resamplerLookaheadFrames: lookahead
+        )
+        guard cursor.committedFrames >= max(UInt64(cursor.sourceFrame), minRequired) else { return nil }
+
+        let ownedReader: LiveCAFReader?
+        let reader: LiveCAFReader
+        if let cafReader {
+            ownedReader = nil
+            reader = cafReader
+        } else {
+            guard let opened = try? LiveCAFReader(url: audioURL) else { return nil }
+            ownedReader = opened
+            reader = opened
+        }
+        defer { ownedReader?.close() }
+
+        guard reader.sampleRate == cursor.sourceSampleRateHz,
+              let available = try? reader.availableFrames(),
+              available >= cursor.committedFrames else {
+            return nil
+        }
+
+        var prefixHasher = LiveCAFReader.IncrementalPrefixHasher()
+        let actualPrefixSha: String
+        do {
+            actualPrefixSha = try prefixHasher.advance(
+                to: cursor.committedFrames,
+                using: reader,
+                isCancelled: isCancelled
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return nil
+        }
+        guard actualPrefixSha == cursor.prefixSha256 else { return nil }
+
+        guard let vadHandle = try makeVADHandle(),
+              vadHandle.identity == cursor.vadModelIdentity,
+              vadHandle.restore != nil else {
+            return nil
+        }
+
+        return ValidatedResume(
+            cursor: cursor,
+            closedSpans: closedSpans,
+            verifiedIdentity: verifiedIdentity,
+            cachedEntries: cachedEntries,
+            prefixHasher: prefixHasher,
+            vadHandle: vadHandle
+        )
+    }
 }
 
 /// One pass over a growing CAF. Persists completed raw recognition keyed on exact audio (`cohere-raw-cache.jsonl`)
@@ -312,7 +448,10 @@ final class CohereRecordingSession {
             throw TranscriptionError.failed(.checkpointMismatch)
         }
         let frames = Int(checkpoint.sourceFrame)
-        let expected = rate == 16_000 ? frames : max(0, (frames - 49) / 3 + 1)
+        let expected = CohereCursorCheckpoint.expectedProcessedSamples(
+            sourceFrame: checkpoint.sourceFrame,
+            sampleRateHz: rate
+        )
         guard checkpoint.processedSamples == expected else {
             throw TranscriptionError.failed(.checkpointMismatch)
         }

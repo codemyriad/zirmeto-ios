@@ -682,4 +682,170 @@ import ZirmetoWhistle
         #expect(updatedCursor.vadModelIdentity == "different-silero-v7")
         #expect(updatedCursor.closedSpanCount == 2)
     }
+
+    @Test func sharedValidatorEnforcesBackendEligibilityVADIdentityAndSampleCount() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-shared-validator-\(UUID().uuidString)")
+        let modelsRoot = tmp.appendingPathComponent("models", isDirectory: true)
+        let noteID = UUID()
+        let noteDir = tmp.appendingPathComponent("notes/\(noteID.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let verifier = try Self.installModels(in: modelsRoot)
+        let checkpoints = CheckpointFiles(noteDirectory: { id in tmp.appendingPathComponent("notes/\(id.uuidString)", isDirectory: true) })
+        let captureURL = noteDir.appendingPathComponent("capture.caf")
+
+        let fullPCM = Self.synthPCM48k(seconds: 4, voicedRanges: [0.2..<1.4])
+        try Self.writeCAF(to: captureURL, pcm: fullPCM, finalized: false)
+
+        let cpuTranscriber = Self.makeTranscriber(
+            root: modelsRoot,
+            verifier: verifier,
+            vadIdentity: "test-silero-v6.3",
+            backend: "cpu",
+            preferMetal: false
+        )
+        await Self.makePrecomputer(checkpoints: checkpoints, transcriber: cpuTranscriber)
+            .runOnce(noteID: noteID, captureURL: captureURL)
+
+        let cursorURL = try #require(checkpoints.cohereCursorURL(for: noteID))
+        let spansURL = try #require(checkpoints.cohereSpansURL(for: noteID))
+        let rawCache = cpuTranscriber.rawCache(forAudioURL: captureURL)
+        let zeroState = Self.makeZeroVADState()
+        let matchingVAD = CohereVADHandle(
+            identity: "test-silero-v6.3",
+            probability: { _ in 0 },
+            state: { zeroState },
+            restore: { _ in }
+        )
+
+        // Matching CPU preference and VAD identity validates cleanly.
+        let valid = try CohereCursorCheckpoint.validateResume(
+            cursorURL: cursorURL,
+            spansURL: spansURL,
+            audioURL: captureURL,
+            rawCache: rawCache,
+            preferMetal: false,
+            makeVADHandle: { matchingVAD }
+        )
+        let validated = try #require(valid)
+        #expect(validated.closedSpans.count == 1)
+        #expect(validated.cachedEntries.count == 1)
+        #expect(validated.verifiedIdentity?.hasSuffix(";backend=cpu") == true)
+
+        // Metal-preferred run must reject a CPU-only cached identity.
+        let metalRejected = try CohereCursorCheckpoint.validateResume(
+            cursorURL: cursorURL,
+            spansURL: spansURL,
+            audioURL: captureURL,
+            rawCache: rawCache,
+            preferMetal: true,
+            makeVADHandle: { matchingVAD }
+        )
+        #expect(metalRejected == nil, "preferMetal=true must reject CPU-only cached backend")
+
+        // Mismatched VAD identity must be rejected.
+        let wrongVAD = CohereVADHandle(
+            identity: "other-silero-v7",
+            probability: { _ in 0 },
+            state: { zeroState },
+            restore: { _ in }
+        )
+        let vadRejected = try CohereCursorCheckpoint.validateResume(
+            cursorURL: cursorURL,
+            spansURL: spansURL,
+            audioURL: captureURL,
+            rawCache: rawCache,
+            preferMetal: false,
+            makeVADHandle: { wrongVAD }
+        )
+        #expect(vadRejected == nil, "mismatched VAD identity must be rejected")
+
+        // Stateless VAD handle (restore == nil) must be rejected.
+        let statelessRejected = try CohereCursorCheckpoint.validateResume(
+            cursorURL: cursorURL,
+            spansURL: spansURL,
+            audioURL: captureURL,
+            rawCache: rawCache,
+            preferMetal: false,
+            makeVADHandle: { .stateless(probability: { _ in 0 }) }
+        )
+        #expect(statelessRejected == nil, "stateless VAD handle without restore must be rejected")
+
+        // Mismatched processedSamples vs expected resampler output count must be rejected.
+        let badSampleCount = CohereCursorCheckpoint(
+            version: validated.cursor.version,
+            source: validated.cursor.source,
+            sourceSampleRateHz: validated.cursor.sourceSampleRateHz,
+            sourceFrame: validated.cursor.sourceFrame,
+            committedFrames: validated.cursor.committedFrames,
+            prefixSha256: validated.cursor.prefixSha256,
+            vadModelIdentity: validated.cursor.vadModelIdentity,
+            processedSamples: validated.cursor.processedSamples + 1,
+            gate: validated.cursor.gate,
+            fir: validated.cursor.fir,
+            vad: validated.cursor.vad,
+            retainedBase: validated.cursor.retainedBase,
+            retainedPCM: validated.cursor.retainedPCM,
+            closedSpanCount: validated.cursor.closedSpanCount,
+            closedSpansByteLength: validated.cursor.closedSpansByteLength
+        )
+        try badSampleCount.save(to: cursorURL)
+        let sampleCountRejected = try CohereCursorCheckpoint.validateResume(
+            cursorURL: cursorURL,
+            spansURL: spansURL,
+            audioURL: captureURL,
+            rawCache: rawCache,
+            preferMetal: false,
+            makeVADHandle: { matchingVAD }
+        )
+        #expect(sampleCountRejected == nil, "mismatched processedSamples must be rejected")
+    }
+
+    @Test func pressureResumeRejectsIneligibleCPUCacheWhenMetalIsPreferred() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-live-backend-mismatch-\(UUID().uuidString)")
+        let modelsRoot = tmp.appendingPathComponent("models", isDirectory: true)
+        let noteID = UUID()
+        let noteDir = tmp.appendingPathComponent("notes/\(noteID.uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let verifier = try Self.installModels(in: modelsRoot)
+        let checkpoints = CheckpointFiles(noteDirectory: { id in tmp.appendingPathComponent("notes/\(id.uuidString)", isDirectory: true) })
+        let captureURL = noteDir.appendingPathComponent("capture.caf")
+
+        let fullPCM = Self.synthPCM48k(seconds: 8, voicedRanges: [0.2..<1.4, 4.2..<5.6])
+        try Self.writeCAF(to: captureURL, pcm: Data(fullPCM.prefix(4 * 48_000 * 2)), finalized: false)
+
+        // 1. Pass 1 writes span 1 under CPU backend.
+        let cpuTranscriber = Self.makeTranscriber(
+            root: modelsRoot,
+            verifier: verifier,
+            backend: "cpu",
+            preferMetal: false
+        )
+        await Self.makePrecomputer(checkpoints: checkpoints, transcriber: cpuTranscriber)
+            .runOnce(noteID: noteID, captureURL: captureURL)
+
+        // 2. Grow CAF and resume with Metal preferred: precomputer must reject the CPU-only cache
+        // via the shared validator and restart from 0:00, decoding both spans on Metal.
+        try Self.writeCAF(to: captureURL, pcm: fullPCM, finalized: false)
+        let metalCounters = Counters()
+        let metalWords = Mutex<[DraftWord]>([])
+        let metalTranscriber = Self.makeTranscriber(
+            root: modelsRoot,
+            verifier: verifier,
+            counters: metalCounters,
+            backend: "metal",
+            preferMetal: true
+        )
+        await Self.makePrecomputer(
+            checkpoints: checkpoints,
+            transcriber: metalTranscriber,
+            onLiveWords: { _, words, _ in metalWords.withLock { $0 = words } }
+        ).runOnce(noteID: noteID, captureURL: captureURL)
+
+        #expect(metalCounters.decode.withLock { $0 } == 2, "Metal-preferred live resume must not accept stale CPU-only cache")
+        #expect(metalWords.withLock { $0 }.count == 4)
+    }
 }
