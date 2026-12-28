@@ -205,7 +205,8 @@ extension TranscriptionCoordinator {
         await current.events?.value
         var handOver: HandOver?
         await lock.run {
-            handOver = await record(current, outcome)
+            let recorded = await record(current, outcome)
+            handOver = recorded.handOver
             if unresolvedSystemStops.contains(current.noteID), await parts.jobs.job(current.noteID)?.state != .running {
                 unresolvedSystemStops.remove(current.noteID)
             }
@@ -223,6 +224,11 @@ extension TranscriptionCoordinator {
             active = nil
             setRunning(nil)
             parts.progress?.end()
+            // Schedule post-transcription compression only after `active` is cleared so the compression worker
+            // cannot observe `active?.noteID == noteID` during `await refresh()` and bail out early.
+            if let compressNoteID = recorded.compressNoteID {
+                schedulePostTranscriptionCompression(compressNoteID)
+            }
         }
         current.finished.signal()
         // A job handed to another recognizer has not ended: its result is announced when that run ends.
@@ -476,9 +482,10 @@ extension TranscriptionCoordinator {
     }
 
     /// Writes the job for `outcome`; runs inside the serial section. Returns the hand-over when the job was queued
-    /// again for another recognizer instead of failing (`fallBack`).
+    /// again for another recognizer instead of failing (`fallBack`), and any note ID eligible for post-transcription
+    /// compression once `active` is cleared.
     @discardableResult
-    func record(_ current: Active, _ outcome: JobOutcome) async -> HandOver? {
+    func record(_ current: Active, _ outcome: JobOutcome) async -> (handOver: HandOver?, compressNoteID: UUID?) {
         let id = current.noteID
         // One read: the mode does not change between the checks below.
         let cancel = current.cancel
@@ -486,7 +493,7 @@ extension TranscriptionCoordinator {
         if cancel == .discard, !sealed {
             await discardWork(id)
             await mirror(id)
-            return nil
+            return (nil, nil)
         }
         if cancel == .restore, Self.isStop(outcome) {
             if case .saved = await parts.checkpoints.status(of: id) {
@@ -495,24 +502,27 @@ extension TranscriptionCoordinator {
                 await write { try await $0.remove(id) }
             }
             await mirror(id)
-            return nil
+            return (nil, nil)
         }
         switch outcome {
         case .done, .adoptPending:
             await write { try await $0.remove(id) }
             await mirror(id, clearingFailure: true)
+            let compressNoteID: UUID?
             if current.job.kind != .speakersOnly,
                let note = await parts.notes.note(id),
                Self.isEligibleForPostTranscriptionCompression(note) {
-                schedulePostTranscriptionCompression(id)
+                compressNoteID = id
+            } else {
+                compressNoteID = nil
             }
-            return nil
+            return (nil, compressNoteID)
         case .paused(let reason):
             await markPaused(id, reason)
         case .failed(let failure):
             if let handOver = await fallBack(current, after: failure) {
                 await mirror(id)
-                return handOver
+                return (handOver, nil)
             }
             await markFailed(id, failure)
             await endFallback(current.job)
@@ -525,7 +535,7 @@ extension TranscriptionCoordinator {
             await markPaused(id, cancel == .keep ? .user : .interrupted)
         }
         await mirror(id)
-        return nil
+        return (nil, nil)
     }
 
     /// A run that its recognizer could not hold in memory or could not load goes back to the front of the queue for
