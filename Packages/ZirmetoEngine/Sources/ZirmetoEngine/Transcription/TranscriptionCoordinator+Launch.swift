@@ -72,47 +72,29 @@ extension TranscriptionCoordinator {
             if let note = await parts.notes.note(id) { await notifyHidden(id, note.title, .pausedBySystem) }
         }
         if let loadFailure { throw loadFailure }
-        await recoverStrandedCaptures(activeNoteID: activeNoteID, storedJobs: stored)
+        await enqueueStrandedCaptures(activeNoteID: activeNoteID, storedJobs: stored)
         return plan.report
     }
 
-    /// Finds completed notes still backed by uncompressed `capture.caf` with no pending job, cleans up
-    /// any orphaned partial `audio.m4a` left beside `capture.caf`, and schedules M4A compression.
-    private func recoverStrandedCaptures(activeNoteID: UUID?, storedJobs: [UUID: Job]) async {
-        let candidates = await parts.notes.all().filter { note in
-            note.id != activeNoteID
-                && !finalizing.contains(note.id)
-                && note.duration > 0
-                && Self.isEligibleForPostTranscriptionCompression(note)
-                && (note.status == .ready || note.status == .audioOnly)
-                && storedJobs[note.id] == nil
-        }
+    /// Enqueues completed notes still backed by uncompressed `capture.caf` with no pending job onto the
+    /// bounded serial background compression worker. Does not perform disk inspection during launch so
+    /// `reconcileOnStart` signals recording readiness immediately; each note's `capture.caf` is inspected
+    /// once inside the bounded worker after startup readiness.
+    private func enqueueStrandedCaptures(activeNoteID: UUID?, storedJobs: [UUID: Job]) async {
+        guard parts.audio != nil else { return }
+        let candidates = await parts.notes.all()
+            .filter { note in
+                note.id != activeNoteID
+                    && !finalizing.contains(note.id)
+                    && note.duration > 0
+                    && Self.isEligibleForPostTranscriptionCompression(note)
+                    && (note.status == .ready || note.status == .audioOnly)
+                    && storedJobs[note.id] == nil
+            }
+            .sorted { $0.createdAt < $1.createdAt }
         for note in candidates {
-            guard await prepareStrandedCaptureForCompression(for: note) else { continue }
             schedulePostTranscriptionCompression(note.id)
         }
-    }
-
-    /// Checks off `@MainActor` that `capture.caf` exists on disk and is readable with a finite,
-    /// positive duration for a stranded note before removing any unreferenced partial `audio.m4a`
-    /// left behind by an interrupted compression. Never removes `audio.m4a` or schedules compression
-    /// if `note.audioFilename` is not `capture.caf`, if `capture.caf` is missing or unreadable, or if
-    /// `audio.m4a` is the note's `originalAudioFilename`.
-    private func prepareStrandedCaptureForCompression(for note: Note) async -> Bool {
-        guard let audio = parts.audio, Self.isEligibleForPostTranscriptionCompression(note) else { return false }
-        let capture = parts.notes.audioURL(for: note)
-        let compressed = capture.deletingLastPathComponent()
-            .appendingPathComponent(RecordingController.compressedFilename)
-        return await Task.detached(priority: .utility) {
-            let fileManager = FileManager.default
-            guard fileManager.fileExists(atPath: capture.path),
-                  let source = try? await audio.inspect(capture),
-                  source.duration.isFinite, source.duration > 0 else { return false }
-            if fileManager.fileExists(atPath: compressed.path) {
-                try? fileManager.removeItem(at: compressed)
-            }
-            return true
-        }.value
     }
 
     /// Zirmeto came to the screen on `platform`: when `EnqueueRules.resumesOnActivation` allows it, each job the system

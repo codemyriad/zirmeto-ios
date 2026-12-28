@@ -11,19 +11,65 @@ import ZirmetoNotebook
 @MainActor @Suite(.serialized) struct PostTranscriptionCompressionTests {
     private struct TestError: Error {}
 
+    private final class StepGate: Sendable {
+        private let state = Mutex<(permits: Int, waiters: [CheckedContinuation<Void, Never>])>((0, []))
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let shouldResume = state.withLock { s -> Bool in
+                    if s.permits > 0 {
+                        s.permits -= 1
+                        return true
+                    }
+                    s.waiters.append(continuation)
+                    return false
+                }
+                if shouldResume { continuation.resume() }
+            }
+        }
+
+        func releaseOne() {
+            let waiter = state.withLock { s -> CheckedContinuation<Void, Never>? in
+                if !s.waiters.isEmpty {
+                    return s.waiters.removeFirst()
+                }
+                s.permits += 1
+                return nil
+            }
+            waiter?.resume()
+        }
+    }
+
     private final class ScriptedAudio: AudioProcessing, @unchecked Sendable {
         var failCompress = false
         var failInspect = false
-        var compressCallCount = 0
+        private let _compressCallCount = Mutex(0)
+        var compressCallCount: Int { _compressCallCount.withLock { $0 } }
+        private let _captureInspectCallCount = Mutex(0)
+        var captureInspectCallCount: Int { _captureInspectCallCount.withLock { $0 } }
+        private let _activeCompressions = Mutex(0)
+        var activeCompressions: Int { _activeCompressions.withLock { $0 } }
+        private let _maxConcurrentCompressions = Mutex(0)
+        var maxConcurrentCompressions: Int { _maxConcurrentCompressions.withLock { $0 } }
         private let _compressCancelledCount = Mutex(0)
         var compressCancelledCount: Int { _compressCancelledCount.withLock { $0 } }
         var sourceDuration: TimeInterval = 12.0
         var compressedDuration: TimeInterval = 12.5
+        var onInspectCaptureStarted: (@Sendable () -> Void)?
+        var inspectStepGate: StepGate?
         var onCompressStarted: (@Sendable () -> Void)?
         var onCompressCancelled: (@Sendable () -> Void)?
         var compressGate: AsyncStream<Void>?
+        var compressStepGate: StepGate?
 
         func inspect(_ url: URL) async throws -> AudioSummary {
+            if url.lastPathComponent == RecordingController.captureFilename {
+                _captureInspectCallCount.withLock { $0 += 1 }
+                onInspectCaptureStarted?()
+                if let inspectStepGate {
+                    await inspectStepGate.wait()
+                }
+            }
             if failInspect { throw TestError() }
             let duration = url.lastPathComponent == RecordingController.captureFilename
                 ? sourceDuration
@@ -32,12 +78,23 @@ import ZirmetoNotebook
         }
 
         func compress(_ source: URL, to destination: URL) async throws {
-            compressCallCount += 1
+            _compressCallCount.withLock { $0 += 1 }
+            let current = _activeCompressions.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            _maxConcurrentCompressions.withLock { peak in
+                if current > peak { peak = current }
+            }
+            defer { _activeCompressions.withLock { $0 -= 1 } }
             let onCancelled = onCompressCancelled
             try await withTaskCancellationHandler {
                 onCompressStarted?()
                 if let compressGate {
                     for await _ in compressGate { break }
+                }
+                if let compressStepGate {
+                    await compressStepGate.wait()
                 }
                 try Task.checkCancellation()
                 if failCompress {
@@ -873,5 +930,130 @@ import ZirmetoNotebook
         #expect(updated.audioFilename == RecordingController.captureFilename)
         #expect(FileManager.default.fileExists(atPath: cafURL.path))
         #expect(try Data(contentsOf: m4aURL) == survivingM4ABytes, "existing audio.m4a must never be deleted on failed source inspection")
+    }
+
+    /// Regression test (Major 1): a 30-minute note (`duration == 1800`) with a surviving 30-minute `audio.m4a`
+    /// and a truncated but readable 10-second `capture.caf` must preserve both files, the original `audio.m4a`
+    /// bytes, and `note.duration` across both launch recovery stages (`CaptureRecovery.recover` -> `reconcileOnStart`).
+    @Test func truncatedCAFNeverDeletesSurvivingM4AOrOverwritesDurationAcrossBothLaunchStages() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("truncated-caf-30m-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audio = ScriptedAudio()
+        audio.sourceDuration = 10.0
+        audio.compressedDuration = 1800.0
+        let background = FakeBackgroundRunner()
+        let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+
+        var note = Note(title: "Thirty Minute Meeting", audioFilename: RecordingController.captureFilename)
+        note.duration = 1800.0
+        note.status = .ready
+        note.transcript = [TranscriptSegment(text: "Complete 30-minute transcript", start: 0, end: 1800)]
+        try await notes.create(note)
+        let dir = notes.directory(for: note.id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cafURL = dir.appendingPathComponent(RecordingController.captureFilename)
+        let m4aURL = dir.appendingPathComponent(RecordingController.compressedFilename)
+        let truncatedCAFBytes = Data("truncated-10s-caf".utf8)
+        let survivingM4ABytes = Data("complete-30-minute-m4a".utf8)
+        try truncatedCAFBytes.write(to: cafURL)
+        try survivingM4ABytes.write(to: m4aURL)
+
+        // Run both launch recovery stages in production order.
+        let recovery = CaptureRecovery(audio: audio, repairer: FakeCaptureRepairer(), clock: FakeClock(),
+                                       recoveredTitle: { _ in "Recovered" })
+        await recovery.recover(in: notes, activeNoteID: nil)
+        try await coordinator.reconcileOnStart()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.compressCallCount == 0, "truncated CAF must never be compressed over surviving M4A")
+        #expect(background.begunCount == 0, "truncated CAF must not acquire compression background time")
+        #expect(try Data(contentsOf: cafURL) == truncatedCAFBytes, "truncated capture.caf must be preserved on duration mismatch")
+        #expect(try Data(contentsOf: m4aURL) == survivingM4ABytes, "surviving 30-minute audio.m4a bytes must remain untouched")
+        let updated = try #require(await notes.note(note.id))
+        #expect(updated.audioFilename == RecordingController.captureFilename)
+        #expect(updated.duration == 1800.0, "persisted 30-minute duration must not be overwritten")
+    }
+
+    /// Event-gated regression test (Major 2): a blocked `inspect(capture)` must NOT delay `reconcileOnStart()`
+    /// from returning and signaling recording readiness, multiple stranded recordings must be inspected/compressed
+    /// sequentially with max concurrent exports == 1, and each stranded `capture.caf` must be inspected only once.
+    @Test func launchRecoveryDoesNotBlockReadinessAndBoundsConcurrentExportsToOne() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("launch-bounded-recovery-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (inspectStartedStream, inspectStartedCont) = AsyncStream<Void>.makeStream()
+        let (compressStartedStream, compressStartedCont) = AsyncStream<Void>.makeStream()
+        let inspectGate = StepGate()
+        let compressGate = StepGate()
+
+        let audio = ScriptedAudio()
+        audio.onInspectCaptureStarted = { inspectStartedCont.yield() }
+        audio.inspectStepGate = inspectGate
+        audio.onCompressStarted = { compressStartedCont.yield() }
+        audio.compressStepGate = compressGate
+
+        let background = FakeBackgroundRunner()
+        let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+
+        var noteInfos: [(id: UUID, caf: URL, m4a: URL)] = []
+        for idx in 1...3 {
+            var note = Note(title: "Stranded \(idx)",
+                            createdAt: Date(timeIntervalSince1970: TimeInterval(1_000 + idx)),
+                            audioFilename: RecordingController.captureFilename)
+            note.duration = 12.0
+            note.status = .ready
+            try await notes.create(note)
+            let dir = notes.directory(for: note.id)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let cafURL = dir.appendingPathComponent(RecordingController.captureFilename)
+            let m4aURL = dir.appendingPathComponent(RecordingController.compressedFilename)
+            try Data("caf-\(idx)".utf8).write(to: cafURL)
+            noteInfos.append((note.id, cafURL, m4aURL))
+        }
+
+        // (a) `reconcileOnStart()` must return immediately and mark readiness while `inspect(capture)` is blocked.
+        try await coordinator.reconcileOnStart()
+        #expect(coordinator.isReady, "recording readiness must not wait for stranded CAF inspection")
+        #expect(audio.compressCallCount == 0, "no export may start while first inspection is blocked")
+
+        // Confirm the background recovery worker actually entered `inspect(capture)` and is blocked at `inspectGate`.
+        var inspectIter = inspectStartedStream.makeAsyncIterator()
+        _ = await inspectIter.next()
+        #expect(audio.captureInspectCallCount == 1, "bounded serial worker must inspect only one stranded CAF at a time")
+        #expect(audio.compressCallCount == 0)
+
+        // Release inspections for all 3 stranded notes and verify exports run strictly serially (max concurrency == 1).
+        audio.inspectStepGate = nil
+        inspectGate.releaseOne()
+
+        var compressIter = compressStartedStream.makeAsyncIterator()
+        for expectedStarted in 1...3 {
+            _ = await compressIter.next()
+            for _ in 0..<5 { await Task.yield() }
+            #expect(audio.activeCompressions == 1, "at most one export may run concurrently")
+            #expect(audio.maxConcurrentCompressions == 1, "concurrent exports must stay bounded at 1")
+            #expect(audio.compressCallCount == expectedStarted)
+            compressGate.releaseOne()
+        }
+
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.activeCompressions == 0)
+        #expect(audio.maxConcurrentCompressions == 1)
+        #expect(audio.compressCallCount == 3)
+        #expect(audio.captureInspectCallCount == 3, "each stranded capture.caf must be inspected only once")
+        #expect(background.activeCount == 0)
+        #expect(background.endedCount == 3)
+        for info in noteInfos {
+            let updated = try #require(await notes.note(info.id))
+            #expect(updated.audioFilename == RecordingController.compressedFilename)
+            #expect(FileManager.default.fileExists(atPath: info.m4a.path))
+            #expect(!FileManager.default.fileExists(atPath: info.caf.path))
+        }
     }
 }

@@ -143,12 +143,21 @@ public final class TranscriptionCoordinator {
     /// stored as running until its run's own outcome is stored. Meanwhile an activation keeps the system hold, which
     /// is what makes a later one resume the job.
     @ObservationIgnored var unresolvedSystemStops: Set<UUID> = []
-    /// Background post-transcription M4A compressions for notes whose `capture.caf` was preserved for resume.
-    @ObservationIgnored var postTranscriptionCompressions: [UUID: Task<Void, Never>] = [:]
+    /// Pending note IDs waiting in the bounded (serial, max concurrency = 1) post-transcription and
+    /// launch-recovery M4A compression queue, in FIFO order without duplicates.
+    @ObservationIgnored var pendingCompressionQueue: [UUID] = []
+    /// The single worker task draining `pendingCompressionQueue` one note at a time (nil when idle).
+    @ObservationIgnored var compressionWorkerTask: Task<Void, Never>?
+    /// The note ID currently being inspected or compressed by `compressionWorkerTask` (nil when idle).
+    @ObservationIgnored var activeCompressionNoteID: UUID?
+    /// Cancels the currently running off-main inspection or export when background time expires.
+    @ObservationIgnored var activeCompressionCancel: (@MainActor () -> Void)?
+    /// Set when the active compression's background time expires so publication is skipped even if export finishes.
+    @ObservationIgnored var activeCompressionCancelled = false
     /// True while `drainLoop` has finished transcribing and is only awaiting post-transcription compressions.
     @ObservationIgnored var awaitingPostTranscriptionCompressions = false
     /// Continuation woken when `drainLoop` is waiting on post-transcription compressions and either
-    /// new queue work arrives (`drain()`) or the last in-flight compression finishes.
+    /// new queue work arrives (`drain()`) or the compression worker finishes.
     @ObservationIgnored var compressionWaitContinuation: CheckedContinuation<Void, Never>?
     @ObservationIgnored let log = Logger(subsystem: "io.codemyriad.zirmeto", category: "queue")
 
