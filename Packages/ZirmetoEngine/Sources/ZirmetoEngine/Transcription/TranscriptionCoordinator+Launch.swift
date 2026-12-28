@@ -71,6 +71,22 @@ extension TranscriptionCoordinator {
         for id in plan.report.pausedBySystem {
             if let note = await parts.notes.note(id) { await notifyHidden(id, note.title, .pausedBySystem) }
         }
+        if loadFailure == nil {
+            let currentNotes = await parts.notes.all()
+            for note in currentNotes where note.id != activeNoteID
+                && note.trashedAt == nil
+                && note.audio == .plain
+                && note.status == .ready
+                && note.audioFilename == RecordingController.captureFilename
+                && stored[note.id] == nil {
+                if note.originalAudioFilename != RecordingController.compressedFilename {
+                    let orphanedM4A = parts.notes.directory(for: note.id)
+                        .appendingPathComponent(RecordingController.compressedFilename)
+                    await Self.removeItemOffMain(orphanedM4A)
+                }
+                schedulePostTranscriptionCompression(note.id)
+            }
+        }
         if let loadFailure { throw loadFailure }
         return plan.report
     }

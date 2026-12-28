@@ -145,6 +145,8 @@ public final class TranscriptionCoordinator {
     @ObservationIgnored var unresolvedSystemStops: Set<UUID> = []
     /// Background post-transcription M4A compressions for notes whose `capture.caf` was preserved for resume.
     @ObservationIgnored var postTranscriptionCompressions: [UUID: Task<Void, Never>] = [:]
+    /// Finite background time held while any `postTranscriptionCompressions` task is in flight; nil when idle or expired.
+    @ObservationIgnored var compressionBackground: BackgroundToken?
     @ObservationIgnored let log = Logger(subsystem: "io.codemyriad.zirmeto", category: "queue")
 
     /// How an interrupted job ends: `discard` (Start over) drops its work, `keep` pauses it with its progress, and
