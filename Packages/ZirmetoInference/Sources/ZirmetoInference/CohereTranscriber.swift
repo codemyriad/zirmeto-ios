@@ -665,7 +665,7 @@ extension CohereTranscriber {
         }
 
         func transcribe(_ request: TranscriptionRequest, cancel: CancelFlag,
-                        events: @Sendable (TranscriptionEvent) -> Void) throws -> TranscriptionResult {
+                        events: @escaping @Sendable (TranscriptionEvent) -> Void) throws -> TranscriptionResult {
             try cancel.check()
             // Enforce memory headroom before reading/spooling audio so low-memory devices fail cleanly.
             guard CohereMemory.allows(availableBytes: availableMemory(), loaded: false) else {
@@ -716,6 +716,8 @@ extension CohereTranscriber {
                 do {
                     let loaded = try runtime.makeDecoder(config)
                     decoder = loaded
+                    // The runtime falls back to the processor when the model does not load on the GPU.
+                    if !CohereTranscriber.isMetalBackend(loaded.selectedBackend) { events(.decodingOnProcessor) }
                     return loaded
                 } catch {
                     throw JobFailure.model

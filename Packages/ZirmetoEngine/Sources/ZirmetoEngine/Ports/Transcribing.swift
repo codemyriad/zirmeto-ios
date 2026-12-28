@@ -73,6 +73,8 @@ public enum TranscriptionEvent: Hashable, Sendable {
     /// Parakeet decoded a window; it replaces every word before it. Apple Speech never sends it.
     case window(TranscriptWindow)
     case whistleBatch(WhistleBatch)
+    /// Cohere's model loaded on the processor instead of the GPU, so the processor is not free after all.
+    case decodingOnProcessor
 }
 
 public struct TranscriptionResult: Hashable, Sendable {

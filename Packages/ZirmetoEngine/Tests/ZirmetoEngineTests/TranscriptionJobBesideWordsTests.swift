@@ -160,8 +160,10 @@ extension TranscriptionJobTests {
             #expect(!h.budget.isHeld)
         }
 
-        @Test(arguments: [JobFailure.memory, .model, .timings])
+        @Test(arguments: [JobFailure.memory, .model, .timings, .unknown])
         func wordsThatFailBesideTheDiarizerAreTriedOnceMoreAlone(failure: JobFailure) async throws {
+            // The job knows a failed native decode only as an error of another type.
+            let thrown: any Error = failure == .unknown ? NativeFailure() : failure
             let speakersBegan = Latch()
             let analyzer = ListeningAnalyzer(began: speakersBegan) { _ in try await holdUntilTheJobCancels() }
             let h = try await Harness(analyzer: analyzer)
@@ -171,7 +173,7 @@ extension TranscriptionJobTests {
                     return
                 }
                 await speakersBegan.wait()
-                throw failure
+                throw thrown
             }
             #expect(await h.run(using: transcriber).outcome == .done)
             #expect(transcriber.attempts == 2)
@@ -180,9 +182,38 @@ extension TranscriptionJobTests {
 
             // Alone from the start, the failure is the job's.
             let alone = try await Harness(analyzer: ListeningAnalyzer())
-            let failing = GPUTranscriber { _ in throw failure }
+            let failing = GPUTranscriber { _ in throw thrown }
             #expect(await alone.run(besideWords: { false }, using: failing).outcome == .failed(failure))
             #expect(failing.attempts == 1)
+        }
+
+        @Test func wordsTriedAgainKeepThePassThatWasAlreadyOver() async throws {
+            let analyzer = ListeningAnalyzer()
+            let h = try await Harness(analyzer: analyzer)
+            let transcriber = GPUTranscriber { attempt in
+                guard attempt == 1 else { return }
+                try await pollUntil { analyzer.calls.contains("heard") }
+                throw JobFailure.timings
+            }
+            #expect(await h.run(using: transcriber).outcome == .done)
+            #expect(transcriber.attempts == 2)
+            #expect(analyzer.calls == ["listen", "heard", "analyze heard"])
+            #expect(Self.labels(await h.note()) == Self.expectedLabels)
+            #expect(!h.budget.isHeld)
+        }
+
+        @Test func wordsThatFallBackToTheProcessorHoldTheSpeakersUntilTheyAreDone() async throws {
+            let held = Latch()
+            let analyzer = ListeningAnalyzer { mayRun in
+                try await pollUntil { !mayRun() }
+                held.open()
+                try await pollUntil(mayRun)
+            }
+            let h = try await Harness(analyzer: analyzer)
+            let transcriber = GPUTranscriber(fallsBack: true) { _ in await held.wait() }
+            #expect(await h.run(using: transcriber).outcome == .done)
+            #expect(analyzer.calls == ["listen", "heard", "analyze heard"])
+            #expect(Self.labels(await h.note()) == Self.expectedLabels)
         }
 
         @Test func aPhoneThatGetsHotHoldsTheSpeakersUntilTheWordsAreDone() async throws {
@@ -246,6 +277,9 @@ private func pollUntil(_ condition: @Sendable () -> Bool) async throws {
     }
 }
 
+/// What a native decode throws when it fails.
+private struct NativeFailure: Error {}
+
 /// Opens once.
 private final class Latch: Sendable {
     private let state = Mutex(false)
@@ -254,17 +288,19 @@ private final class Latch: Sendable {
     func wait() async { try? await pollUntil { self.isOpen } }
 }
 
-/// A Cohere run over the 70 s script that leaves the processor `free`. `decoding` runs in each attempt before its words.
+/// A Cohere run over the 70 s script that leaves the processor `free`, unless its model `fallsBack` to it. `decoding`
+/// runs in each attempt before its words.
 private final class GPUTranscriber: Transcribing {
     let recognizer = SpeechRecognizer.cohereNano
     private let free: Bool
+    private let fallsBack: Bool
     private let began: Latch
     private let decoding: @Sendable (_ attempt: Int) async throws -> Void
     private let count = Mutex(0)
 
-    init(free: Bool = true, began: Latch = Latch(),
+    init(free: Bool = true, fallsBack: Bool = false, began: Latch = Latch(),
          decoding: @escaping @Sendable (_ attempt: Int) async throws -> Void = { _ in }) {
-        self.free = free; self.began = began; self.decoding = decoding
+        self.free = free; self.fallsBack = fallsBack; self.began = began; self.decoding = decoding
     }
 
     var attempts: Int { count.withLock { $0 } }
@@ -279,6 +315,7 @@ private final class GPUTranscriber: Transcribing {
         }
         began.open()
         events(.progress(done: 0, total: 70))
+        if fallsBack { events(.decodingOnProcessor) }
         try await decoding(attempt)
         try Task.checkCancellation()
         events(.progress(done: 70, total: 70))

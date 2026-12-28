@@ -122,6 +122,11 @@ public struct ProgressTracker: Sendable {
             run.download = nil
             switch stage {
             case .speakers:
+                if startMs == endMs {
+                    // The step begins, or begins again with the whole file after a pass beside the words failed.
+                    run.speakersStartedAt = nil
+                    run.speakersEndMs = 0
+                }
                 run.speakersEndMs = max(run.speakersEndMs, endMs)
                 if run.speakersStartedAt == nil {
                     run.speakersStartedAt = elapsed

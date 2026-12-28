@@ -301,6 +301,28 @@ import ZirmetoNotebook
         #expect(t.progress?.timeLeft == .range(lowMs: 15_000, highMs: 20_000))
     }
 
+    /// A pass beside the words that fails is made again from the start: its time left is that of the whole file.
+    @Test(arguments: [Int64(0), 60_000])
+    func aSpeakerStepThatBeginsAgainIsMeasuredFromItsNewStart(heardMs: Int64) {
+        var t = Tracked()
+        t.send(started(totalMs: 100_000))
+        t.windows(100_000, totalMs: 100_000)
+        t.send(.namingClosed(matching: true))
+        t.send(.stageChanged(.speakers, startMs: heardMs, endMs: heardMs))
+        t.advance(4_000)
+        t.send(.stageChanged(.speakers, startMs: heardMs, endMs: 80_000))
+        t.tick()
+        #expect(t.progress?.percent == 96)
+        t.send(.stageChanged(.speakers, startMs: 0, endMs: 0))
+        t.advance(4_000)
+        #expect(t.progress?.timeLeft == .calculating)
+        t.send(.stageChanged(.speakers, startMs: 0, endMs: 20_000))
+        t.tick()
+        #expect(t.progress?.percent == 96, "the bar never goes back")
+        // A fifth of the file took 5 s, so 20 s more, a quarter less or more.
+        #expect(t.progress?.timeLeft == .range(lowMs: 15_000, highMs: 25_000))
+    }
+
     // ports: ProgressTrackerTest#percentIsIndeterminateWhileTheTotalIsUnknown
     @Test func percentIsIndeterminateWhileTheTotalIsUnknown() {
         var t = Tracked()

@@ -35,6 +35,8 @@ struct SpeakerPass: Sendable {
         var fraction = 0.0
         /// Set once the words are done.
         var report: (@Sendable (Double) -> Void)?
+        /// Set once the words turn out to need the processor.
+        var held = false
     }
 
     private final class Shared: Sendable {
@@ -52,7 +54,8 @@ struct SpeakerPass: Sendable {
         let task = Task { () -> HeardSpeakers? in
             // A failure leaves the speakers to the step after the words.
             try? await analyzer.listen(url: url, mayRun: {
-                shared.state.withLock { $0.report != nil } || mayRun()
+                let (wordsDone, held) = shared.state.withLock { ($0.report != nil, $0.held) }
+                return wordsDone || (!held && mayRun())
             }, progress: { fraction in
                 shared.state.withLock {
                     $0.fraction = fraction
@@ -63,6 +66,11 @@ struct SpeakerPass: Sendable {
         self.shared = shared
         self.task = task
         watch = StopWatch.start(stop) { _ in task.cancel() }
+    }
+
+    /// The words need the processor after all: the pass waits at its next window until they are done.
+    func hold() {
+        shared.state.withLock { $0.held = true }
     }
 
     /// The words are done: `report` gets the fraction heard so far and then every new one. Returns once the pass is
@@ -77,10 +85,12 @@ struct SpeakerPass: Sendable {
         return heard
     }
 
-    /// Stops the pass and returns once it is over.
-    func cancel() async {
+    /// Stops the pass and returns once it is over; not nil when it had already heard everything, which `finish` still
+    /// gives.
+    @discardableResult func cancel() async -> HeardSpeakers? {
         task.cancel()
-        _ = await task.value
+        let heard = await task.value
         watch.cancel()
+        return heard
     }
 }
