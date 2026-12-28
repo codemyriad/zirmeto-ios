@@ -754,24 +754,28 @@ final class NoteScreenTests: XCTestCase {
             let bounds = visibleScrollBounds()
             guard !frame.isEmpty, !bounds.isEmpty else { return false }
             if centered {
-                return frame.midY >= bounds.minY + 20 && frame.midY <= bounds.maxY - 20
+                let margin = bounds.height * 0.3
+                return frame.midY >= bounds.minY + margin && frame.midY <= bounds.maxY - margin
             }
             return bounds.intersects(frame)
         }
         let follow = app.staticTexts["uiTestState-draftFollow"]
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
-        let scrollUpTowardTop = !isInViewport(head)
-        for _ in 0..<15 {
+        let initialUpTowardTop = !isInViewport(head)
+        for _ in 0..<20 {
             if (follow.value as? String) == "scrolling=false,following=false",
                isInViewport(passage, centered: true) {
                 break
             }
             let bounds = visibleScrollBounds()
-            // Keep drag endpoints inside the visible scroll viewport, safely above FollowLiveChip (~52 pt above dock).
-            let topY = bounds.minY + max(24, bounds.height * 0.15)
-            let bottomY = max(topY + 80, bounds.maxY - 72)
-            let startY = scrollUpTowardTop ? topY : bottomY
-            let endY = scrollUpTowardTop ? bottomY : topY
+            // Keep drag step smaller than the 40% centered band and safely above FollowLiveChip (~52 pt above dock).
+            let topY = bounds.minY + bounds.height * 0.32
+            let bottomY = bounds.minY + bounds.height * 0.62
+            let passageAbove = passage.exists && !passage.frame.isEmpty
+                ? passage.frame.midY < bounds.midY
+                : initialUpTowardTop
+            let startY = passageAbove ? topY : bottomY
+            let endY = passageAbove ? bottomY : topY
             let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: startY))
             let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: endY))
             start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
@@ -898,7 +902,8 @@ final class NoteScreenTests: XCTestCase {
             let bounds = visibleScrollBounds()
             guard !frame.isEmpty, !bounds.isEmpty else { return false }
             if centered {
-                return frame.midY >= bounds.minY + 20 && frame.midY <= bounds.maxY - 20
+                let margin = bounds.height * 0.3
+                return frame.midY >= bounds.minY + margin && frame.midY <= bounds.maxY - margin
             }
             return bounds.intersects(frame)
         }
@@ -906,17 +911,20 @@ final class NoteScreenTests: XCTestCase {
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
 
         // Scroll to Sentence 12 (middle of 24 turns) so Stop captures a handoff anchor at Sentence 12.
-        let scrollUpTowardTop = !isInViewport(head)
-        for _ in 0..<15 {
+        let initialUpTowardTop = !isInViewport(head)
+        for _ in 0..<20 {
             if (follow.value as? String) == "scrolling=false,following=false",
                isInViewport(passage12, centered: true) {
                 break
             }
             let bounds = visibleScrollBounds()
-            let topY = bounds.minY + max(24, bounds.height * 0.15)
-            let bottomY = max(topY + 80, bounds.maxY - 72)
-            let startY = scrollUpTowardTop ? topY : bottomY
-            let endY = scrollUpTowardTop ? bottomY : topY
+            let topY = bounds.minY + bounds.height * 0.32
+            let bottomY = bounds.minY + bounds.height * 0.62
+            let passageAbove = passage12.exists && !passage12.frame.isEmpty
+                ? passage12.frame.midY < bounds.midY
+                : initialUpTowardTop
+            let startY = passageAbove ? topY : bottomY
+            let endY = passageAbove ? bottomY : topY
             let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: startY))
             let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: endY))
             start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
@@ -1010,7 +1018,8 @@ final class NoteScreenTests: XCTestCase {
             let bounds = visibleScrollBounds()
             guard !frame.isEmpty, !bounds.isEmpty else { return false }
             if centered {
-                return frame.midY >= bounds.minY + 20 && frame.midY <= bounds.maxY - 20
+                let margin = bounds.height * 0.3
+                return frame.midY >= bounds.minY + margin && frame.midY <= bounds.maxY - margin
             }
             return bounds.intersects(frame)
         }
@@ -1018,17 +1027,20 @@ final class NoteScreenTests: XCTestCase {
         XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
 
         // Scroll to Sentence 12 before stopping Recording.
-        let scrollUpTowardTop = !isInViewport(head)
-        for _ in 0..<15 {
+        let initialUpTowardTop = !isInViewport(head)
+        for _ in 0..<20 {
             if (follow.value as? String) == "scrolling=false,following=false",
                isInViewport(passage12, centered: true) {
                 break
             }
             let bounds = visibleScrollBounds()
-            let topY = bounds.minY + max(24, bounds.height * 0.15)
-            let bottomY = max(topY + 80, bounds.maxY - 72)
-            let startY = scrollUpTowardTop ? topY : bottomY
-            let endY = scrollUpTowardTop ? bottomY : topY
+            let topY = bounds.minY + bounds.height * 0.32
+            let bottomY = bounds.minY + bounds.height * 0.62
+            let passageAbove = passage12.exists && !passage12.frame.isEmpty
+                ? passage12.frame.midY < bounds.midY
+                : initialUpTowardTop
+            let startY = passageAbove ? topY : bottomY
+            let endY = passageAbove ? bottomY : topY
             let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: startY))
             let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bounds.midX, dy: endY))
             start.press(forDuration: 0, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
@@ -1046,7 +1058,7 @@ final class NoteScreenTests: XCTestCase {
         XCTAssertTrue(poll(within: 10) { isInViewport(passage12) })
 
         // Scroll to Sentence 18 while compression is held (use a controlled step and reverse if overshot).
-        for _ in 0..<15 {
+        for _ in 0..<20 {
             if isInViewport(passage18, centered: true) { break }
             let bounds = visibleScrollBounds()
             let topY = bounds.minY + bounds.height * 0.35
