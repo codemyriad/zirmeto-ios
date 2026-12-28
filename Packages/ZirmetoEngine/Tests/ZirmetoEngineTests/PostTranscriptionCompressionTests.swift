@@ -13,6 +13,7 @@ import ZirmetoNotebook
     private final class ScriptedAudio: AudioProcessing, @unchecked Sendable {
         var failCompress = false
         var failInspect = false
+        var compressCallCount = 0
         var sourceDuration: TimeInterval = 12.0
         var compressedDuration: TimeInterval = 12.5
         var onCompressStarted: (@Sendable () -> Void)?
@@ -27,6 +28,7 @@ import ZirmetoNotebook
         }
 
         func compress(_ source: URL, to destination: URL) async throws {
+            compressCallCount += 1
             onCompressStarted?()
             if let compressGate {
                 for await _ in compressGate { break }
@@ -681,5 +683,41 @@ import ZirmetoNotebook
         #expect(updated.originalAudioFilename == RecordingController.compressedFilename)
         #expect(try Data(contentsOf: m4aURL) == originalM4ABytes, "original audio.m4a bytes must survive untouched")
         #expect(FileManager.default.fileExists(atPath: cafURL.path))
+    }
+
+    /// Regression test: if `audio.inspect(capture)` throws or returns a non-positive/non-finite duration during
+    /// post-transcription compression, any existing `audio.m4a` beside `capture.caf` must survive untouched.
+    @Test(arguments: [true, false])
+    func failedOrInvalidSourceInspectionNeverDeletesExistingM4A(_ throwOnInspect: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("post-compress-bad-source-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audio = ScriptedAudio()
+        if throwOnInspect {
+            audio.failInspect = true
+        } else {
+            audio.sourceDuration = 0
+        }
+
+        let (notes, runner, coordinator) = try makeCoordinator(root: root, audio: audio)
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (id, cafURL, m4aURL) = try await createPreservedCAFNote(in: notes, root: root)
+        let survivingM4ABytes = Data("existing-surviving-m4a".utf8)
+        try survivingM4ABytes.write(to: m4aURL)
+
+        #expect(await coordinator.transcribe(id) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        runner.runs[0].finish(.done)
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.compressCallCount == 0, "compression must not start when source CAF inspection fails or has invalid duration")
+        let updated = try #require(await notes.note(id))
+        #expect(updated.audioFilename == RecordingController.captureFilename)
+        #expect(FileManager.default.fileExists(atPath: cafURL.path))
+        #expect(try Data(contentsOf: m4aURL) == survivingM4ABytes, "existing audio.m4a must never be deleted on failed source inspection")
     }
 }

@@ -200,7 +200,7 @@ import ZirmetoNotebook
         #expect(exists(imported.id, "capture.caf") && exists(imported.id, "audio.m4a"))
     }
 
-    @Test func leftoverM4ASurvivesWhenReferencedCAFIsMissingOrUnreadable() async throws {
+    @MainActor @Test func leftoverM4ASurvivesWhenReferencedCAFIsMissingOrUnreadable() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try NoteStore(root: root)
 
@@ -218,7 +218,27 @@ import ZirmetoNotebook
         try survivingUnreadableBytes.write(to: file(store, unreadableCAF.id, "audio.m4a"))
         audio.set(summary: nil)
 
+        // Run both launch recovery stages in production order (AppGraph: recover -> reconcileOnStart).
         await recovery.recover(in: store, activeNoteID: nil)
+        let background = FakeBackgroundRunner()
+        let defaults = UserDefaults(suiteName: "CaptureRecoveryTests.\(UUID().uuidString)")!
+        let settings = SettingsStore(defaults: defaults, clock: clock)
+        let parts = TranscriptionCoordinator.Parts(
+            jobs: JobStore(repository: JobRepository(root: root)),
+            notes: store,
+            runner: FakeJobRunner(),
+            checkpoints: FakeCheckpoints(),
+            consent: ModelConsent { _, _ in true },
+            notifier: FakeNotifier(),
+            background: background,
+            clock: clock,
+            audio: audio
+        )
+        let coordinator = TranscriptionCoordinator(parts, settings: settings)
+        try await coordinator.reconcileOnStart()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(background.begunCount == 0, "unreadable or missing CAF must not schedule compression")
         #expect(try Data(contentsOf: file(store, missingCAF.id, "audio.m4a")) == survivingMissingBytes)
         #expect(try Data(contentsOf: file(store, unreadableCAF.id, "audio.m4a")) == survivingUnreadableBytes)
     }

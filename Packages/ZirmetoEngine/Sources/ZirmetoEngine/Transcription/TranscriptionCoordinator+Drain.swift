@@ -289,12 +289,15 @@ extension TranscriptionCoordinator {
         // All filesystem checks, M4A export, duration verification, and failure cleanup run off `@MainActor`.
         let work: Task<AudioSummary?, Never> = Task.detached(priority: .utility) {
             guard !Task.isCancelled, FileManager.default.fileExists(atPath: capture.path) else { return nil }
+            var startedExport = false
             do {
                 let source = try await audio.inspect(capture)
+                guard source.duration.isFinite, source.duration > 0 else { return nil }
                 try Task.checkCancellation()
                 if FileManager.default.fileExists(atPath: compressed.path) {
                     try? FileManager.default.removeItem(at: compressed)
                 }
+                startedExport = true
                 try await audio.compress(capture, to: compressed)
                 try Task.checkCancellation()
                 let candidate = try await audio.inspect(compressed)
@@ -305,7 +308,9 @@ extension TranscriptionCoordinator {
                 }
                 return candidate
             } catch {
-                try? FileManager.default.removeItem(at: compressed)
+                if startedExport {
+                    try? FileManager.default.removeItem(at: compressed)
+                }
                 return nil
             }
         }

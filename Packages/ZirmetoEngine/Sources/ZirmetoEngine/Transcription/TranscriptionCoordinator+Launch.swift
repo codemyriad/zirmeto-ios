@@ -93,18 +93,21 @@ extension TranscriptionCoordinator {
         }
     }
 
-    /// Checks off `@MainActor` that `capture.caf` exists on disk for a stranded note and removes any
-    /// unreferenced partial `audio.m4a` left behind by an interrupted compression. Never removes
-    /// `audio.m4a` or schedules compression if `note.audioFilename` is not `capture.caf`, if
-    /// `capture.caf` is missing, or if `audio.m4a` is the note's `originalAudioFilename`.
+    /// Checks off `@MainActor` that `capture.caf` exists on disk and is readable with a finite,
+    /// positive duration for a stranded note before removing any unreferenced partial `audio.m4a`
+    /// left behind by an interrupted compression. Never removes `audio.m4a` or schedules compression
+    /// if `note.audioFilename` is not `capture.caf`, if `capture.caf` is missing or unreadable, or if
+    /// `audio.m4a` is the note's `originalAudioFilename`.
     private func prepareStrandedCaptureForCompression(for note: Note) async -> Bool {
-        guard Self.isEligibleForPostTranscriptionCompression(note) else { return false }
+        guard let audio = parts.audio, Self.isEligibleForPostTranscriptionCompression(note) else { return false }
         let capture = parts.notes.audioURL(for: note)
         let compressed = capture.deletingLastPathComponent()
             .appendingPathComponent(RecordingController.compressedFilename)
         return await Task.detached(priority: .utility) {
             let fileManager = FileManager.default
-            guard fileManager.fileExists(atPath: capture.path) else { return false }
+            guard fileManager.fileExists(atPath: capture.path),
+                  let source = try? await audio.inspect(capture),
+                  source.duration.isFinite, source.duration > 0 else { return false }
             if fileManager.fileExists(atPath: compressed.path) {
                 try? fileManager.removeItem(at: compressed)
             }
