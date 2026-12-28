@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import ZirmetoCore
 import ZirmetoEngine
@@ -14,9 +15,12 @@ import ZirmetoNotebook
         var failCompress = false
         var failInspect = false
         var compressCallCount = 0
+        private let _compressCancelledCount = Mutex(0)
+        var compressCancelledCount: Int { _compressCancelledCount.withLock { $0 } }
         var sourceDuration: TimeInterval = 12.0
         var compressedDuration: TimeInterval = 12.5
         var onCompressStarted: (@Sendable () -> Void)?
+        var onCompressCancelled: (@Sendable () -> Void)?
         var compressGate: AsyncStream<Void>?
 
         func inspect(_ url: URL) async throws -> AudioSummary {
@@ -29,16 +33,22 @@ import ZirmetoNotebook
 
         func compress(_ source: URL, to destination: URL) async throws {
             compressCallCount += 1
-            onCompressStarted?()
-            if let compressGate {
-                for await _ in compressGate { break }
+            let onCancelled = onCompressCancelled
+            try await withTaskCancellationHandler {
+                onCompressStarted?()
+                if let compressGate {
+                    for await _ in compressGate { break }
+                }
+                try Task.checkCancellation()
+                if failCompress {
+                    try? Data("partial".utf8).write(to: destination)
+                    throw TestError()
+                }
+                try Data("m4a-bytes".utf8).write(to: destination)
+            } onCancel: {
+                self._compressCancelledCount.withLock { $0 += 1 }
+                onCancelled?()
             }
-            try Task.checkCancellation()
-            if failCompress {
-                try? Data("partial".utf8).write(to: destination)
-                throw TestError()
-            }
-            try Data("m4a-bytes".utf8).write(to: destination)
         }
 
         func decodeOpus(_ source: URL, to destination: URL) async throws {}
@@ -395,11 +405,16 @@ import ZirmetoNotebook
         defer { try? FileManager.default.removeItem(at: root) }
 
         let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
+        let (cancelledStream, cancelledCont) = AsyncStream<Void>.makeStream()
         let (gateStream, gateCont) = AsyncStream<Void>.makeStream()
         let audio = ScriptedAudio()
         audio.onCompressStarted = {
             startedCont.yield()
             startedCont.finish()
+        }
+        audio.onCompressCancelled = {
+            cancelledCont.yield()
+            cancelledCont.finish()
         }
         audio.compressGate = gateStream
 
@@ -420,6 +435,8 @@ import ZirmetoNotebook
         background.expireAll()
         #expect(background.activeCount == 0)
         #expect(coordinator.state.hold == nil, "expiration during compression must not persist a system hold")
+        // Require real task cancellation to propagate into `Task.detached` before releasing the gate.
+        for await _ in cancelledStream { break }
         gateCont.yield()
         gateCont.finish()
         await coordinator.awaitIdle()
@@ -440,11 +457,16 @@ import ZirmetoNotebook
         defer { try? FileManager.default.removeItem(at: root) }
 
         let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
+        let (cancelledStream, cancelledCont) = AsyncStream<Void>.makeStream()
         let (gateStream, gateCont) = AsyncStream<Void>.makeStream()
         let audio = ScriptedAudio()
         audio.onCompressStarted = {
             startedCont.yield()
             startedCont.finish()
+        }
+        audio.onCompressCancelled = {
+            cancelledCont.yield()
+            cancelledCont.finish()
         }
         audio.compressGate = gateStream
 
@@ -483,7 +505,8 @@ import ZirmetoNotebook
         #expect(settings.queueHold == nil, "drain expiration during compression must not persist a system hold")
         #expect(coordinator.state.hold == nil)
 
-        // Release compression so its cancellation unwinds cleanly.
+        // Require real task cancellation to propagate into `Task.detached` before releasing the gate.
+        for await _ in cancelledStream { break }
         gateCont.yield()
         gateCont.finish()
         await coordinator.awaitIdle()
@@ -502,6 +525,7 @@ import ZirmetoNotebook
         #expect(settings.queueHold == nil)
 
         audio.onCompressStarted = nil
+        audio.onCompressCancelled = nil
         audio.compressGate = nil
         let (secondID, _, _) = try await createPreservedCAFNote(in: notes, root: root)
         #expect(await coordinator.transcribe(secondID) == .queued(changed: true))
@@ -510,6 +534,136 @@ import ZirmetoNotebook
         runner.runs[1].finish(.done)
         await coordinator.awaitIdle()
         await coordinator.awaitPostTranscriptionCompressions()
+    }
+
+    /// Regression test: expiring the dedicated compression background token independently (without expiring
+    /// the drain token) cancels the `Task.detached` export via real task cancellation and preserves `capture.caf`.
+    @Test func compressionTokenExpirationIndependentlyCancelsExportAndPreservesCAF() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("post-compress-token-expire-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
+        let (cancelledStream, cancelledCont) = AsyncStream<Void>.makeStream()
+        let (gateStream, gateCont) = AsyncStream<Void>.makeStream()
+        let audio = ScriptedAudio()
+        audio.onCompressStarted = {
+            startedCont.yield()
+            startedCont.finish()
+        }
+        audio.onCompressCancelled = {
+            cancelledCont.yield()
+            cancelledCont.finish()
+        }
+        audio.compressGate = gateStream
+
+        let background = FakeBackgroundRunner()
+        let (notes, runner, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (id, cafURL, m4aURL) = try await createPreservedCAFNote(in: notes, root: root)
+        #expect(await coordinator.transcribe(id) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        runner.runs[0].finish(.done)
+
+        for await _ in startedStream { break }
+        while coordinator.state.running != nil { await Task.yield() }
+        #expect(background.activeCount == 2)
+
+        let drainToken = try #require(background.titles.first { $0.value != "Compressing audio" }?.key)
+        let compressionToken = try #require(background.titles.first { $0.value == "Compressing audio" }?.key)
+        #expect(drainToken != compressionToken)
+
+        // Expire ONLY the dedicated compression token, leaving the drain token untouched.
+        background.expire(compressionToken)
+        #expect(background.activeCount == 1, "only the compression token should end when expired independently")
+        #expect(background.titles[drainToken] != nil)
+        #expect(coordinator.state.hold == nil)
+
+        // Require the dedicated token's expiration handler to propagate real task cancellation into `Task.detached`.
+        for await _ in cancelledStream { break }
+        gateCont.yield()
+        gateCont.finish()
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(background.activeCount == 0)
+        #expect(coordinator.state.hold == nil)
+        let updated = try #require(await notes.note(id))
+        #expect(updated.audioFilename == RecordingController.captureFilename, "expired compression token must preserve capture.caf")
+        #expect(FileManager.default.fileExists(atPath: cafURL.path))
+        #expect(!FileManager.default.fileExists(atPath: m4aURL.path))
+    }
+
+    /// Event-gated regression test: while `drainLoop` is waiting for a post-transcription compression to finish,
+    /// recording work is unblocked and a newly queued transcription immediately interrupts the wait and starts
+    /// running before the first compression finishes, without cancelling the in-flight compression.
+    @Test func newTranscriptionStartsBeforeInFlightCompressionFinishes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("post-compress-interrupt-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
+        let (gateStream, gateCont) = AsyncStream<Void>.makeStream()
+        let audio = ScriptedAudio()
+        audio.onCompressStarted = {
+            startedCont.yield()
+            startedCont.finish()
+        }
+        audio.compressGate = gateStream
+
+        let background = FakeBackgroundRunner()
+        let (notes, runner, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        var blockedStates = [Bool]()
+        coordinator.onRecordingWorkBlocked = { blockedStates.append($0) }
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (firstID, firstCAF, firstM4A) = try await createPreservedCAFNote(in: notes, root: root)
+        let (secondID, secondCAF, secondM4A) = try await createPreservedCAFNote(in: notes, root: root)
+
+        #expect(await coordinator.transcribe(firstID) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        #expect(blockedStates == [true])
+        runner.runs[0].finish(.done)
+
+        // Wait until first note's compression is in-flight (blocked at gate) and recording work is unblocked.
+        for await _ in startedStream { break }
+        while coordinator.state.running != nil { await Task.yield() }
+        while blockedStates.last != false { await Task.yield() }
+        #expect(background.activeCount == 2, "drain and first compression tokens must both be active")
+
+        // Enqueue a second transcription while the first compression is still blocked at its gate.
+        #expect(await coordinator.transcribe(secondID) == .queued(changed: true))
+        while runner.runs.count < 2 { await Task.yield() }
+        #expect(runner.runs[1].noteID == secondID, "second transcription must start before first compression finishes")
+        #expect(blockedStates.last == true, "recording work must be re-blocked when second transcription starts")
+        #expect(audio.compressCancelledCount == 0, "interrupting drain wait must not cancel the in-flight compression")
+        #expect(background.activeCount == 2, "first compression must retain its dedicated background token while second job runs")
+        #expect(FileManager.default.fileExists(atPath: firstCAF.path))
+        #expect(!FileManager.default.fileExists(atPath: firstM4A.path))
+
+        // Let both the first compression and the second transcription (plus its compression) complete cleanly.
+        audio.onCompressStarted = nil
+        audio.onCompressCancelled = nil
+        audio.compressGate = nil
+        gateCont.yield()
+        gateCont.finish()
+        runner.runs[1].finish(.done)
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(background.activeCount == 0)
+        #expect(blockedStates.last == false)
+        let firstUpdated = try #require(await notes.note(firstID))
+        let secondUpdated = try #require(await notes.note(secondID))
+        #expect(firstUpdated.audioFilename == RecordingController.compressedFilename)
+        #expect(secondUpdated.audioFilename == RecordingController.compressedFilename)
+        #expect(FileManager.default.fileExists(atPath: firstM4A.path))
+        #expect(!FileManager.default.fileExists(atPath: firstCAF.path))
+        #expect(FileManager.default.fileExists(atPath: secondM4A.path))
+        #expect(!FileManager.default.fileExists(atPath: secondCAF.path))
     }
 
     @Test func launchRecoveryCleansOrphanedM4AAndCompressesStrandedCAFWithBackgroundProtection() async throws {

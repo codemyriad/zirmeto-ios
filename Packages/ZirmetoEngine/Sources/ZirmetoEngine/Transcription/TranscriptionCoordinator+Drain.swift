@@ -23,7 +23,11 @@ extension TranscriptionCoordinator {
     /// Starts the drain loop, or makes the running one look at the queue again before it ends.
     public func drain() {
         guard isReady else { return }
-        if drainTask != nil { rerun = true; return }
+        if drainTask != nil {
+            rerun = true
+            wakeCompressionWait()
+            return
+        }
         drainTask = Task { await drainLoop() }
     }
 
@@ -65,9 +69,10 @@ extension TranscriptionCoordinator {
             while settings.queueHold == nil, let next = await lock.run({ await claim() }) {
                 await runOne(next)
             }
-            if !postTranscriptionCompressions.isEmpty {
+            allowRecordingWork(.queue)
+            if !rerun, !postTranscriptionCompressions.isEmpty {
                 awaitingPostTranscriptionCompressions = true
-                await awaitPostTranscriptionCompressions()
+                await awaitPostTranscriptionCompressionsOrNewWork()
                 awaitingPostTranscriptionCompressions = false
             }
         } while rerun
@@ -75,6 +80,20 @@ extension TranscriptionCoordinator {
         background = nil
         drainTask = nil
         allowRecordingWork(.queue)
+    }
+
+    private func awaitPostTranscriptionCompressionsOrNewWork() async {
+        while !rerun, !postTranscriptionCompressions.isEmpty {
+            await withCheckedContinuation { continuation in
+                compressionWaitContinuation = continuation
+            }
+        }
+    }
+
+    private func wakeCompressionWait() {
+        guard let continuation = compressionWaitContinuation else { return }
+        compressionWaitContinuation = nil
+        continuation.resume()
     }
 
     func holdBackgroundTime(for current: Active) {
@@ -91,7 +110,7 @@ extension TranscriptionCoordinator {
             // The runner ends the token right after this; an ended token never expires, so this is the drain's.
             guard let self else { return }
             self.background = nil
-            if self.active == nil && (self.awaitingPostTranscriptionCompressions || self.state.queue.isEmpty) {
+            if self.active == nil && ((self.awaitingPostTranscriptionCompressions && !self.rerun) || self.state.queue.isEmpty) {
                 self.cancelPostTranscriptionCompressions()
             } else {
                 self.systemStop()
@@ -247,6 +266,9 @@ extension TranscriptionCoordinator {
             defer {
                 background.end(token)
                 self?.postTranscriptionCompressions[noteID] = nil
+                if self?.postTranscriptionCompressions.isEmpty == true {
+                    self?.wakeCompressionWait()
+                }
             }
             guard let self else { return }
             await compressPreservedCAFIfNeeded(noteID, audio: audio)

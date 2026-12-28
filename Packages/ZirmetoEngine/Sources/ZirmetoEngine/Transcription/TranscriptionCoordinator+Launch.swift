@@ -196,7 +196,7 @@ extension TranscriptionCoordinator {
 
     func startWaitingQueue() async {
         await readiness.wait()
-        guard visible, active == nil, drainTask == nil, settings.queueHold == nil,
+        guard visible, active == nil, (drainTask == nil || awaitingPostTranscriptionCompressions), settings.queueHold == nil,
               let head = await parts.jobs.all().first(where: { $0.state == .queued && !trashed.contains($0.noteID) }),
               await consent(for: head.noteID).allows(head.kind, head.language) else { return }
         drain()

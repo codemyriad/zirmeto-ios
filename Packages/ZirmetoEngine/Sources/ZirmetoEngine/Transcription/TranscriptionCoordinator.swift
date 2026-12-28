@@ -147,6 +147,9 @@ public final class TranscriptionCoordinator {
     @ObservationIgnored var postTranscriptionCompressions: [UUID: Task<Void, Never>] = [:]
     /// True while `drainLoop` has finished transcribing and is only awaiting post-transcription compressions.
     @ObservationIgnored var awaitingPostTranscriptionCompressions = false
+    /// Continuation woken when `drainLoop` is waiting on post-transcription compressions and either
+    /// new queue work arrives (`drain()`) or the last in-flight compression finishes.
+    @ObservationIgnored var compressionWaitContinuation: CheckedContinuation<Void, Never>?
     @ObservationIgnored let log = Logger(subsystem: "io.codemyriad.zirmeto", category: "queue")
 
     /// How an interrupted job ends: `discard` (Start over) drops its work, `keep` pauses it with its progress, and
