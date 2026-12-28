@@ -123,7 +123,10 @@ public struct ProgressTracker: Sendable {
             switch stage {
             case .speakers:
                 run.speakersEndMs = max(run.speakersEndMs, endMs)
-                if run.speakersStartedAt == nil { run.speakersStartedAt = elapsed }
+                if run.speakersStartedAt == nil {
+                    run.speakersStartedAt = elapsed
+                    run.speakersFromMs = startMs
+                }
             case .matching:
                 // Matching begins once every bit of audio is analysed.
                 run.speakersEndMs = .max
@@ -227,7 +230,10 @@ public struct ProgressTracker: Sendable {
     /// What is left of the speaker step, extrapolated from its own pace.
     private func speakerRemainingMs(_ run: Run, _ snapshot: TranscriptionProgress.Snapshot, elapsed: Int64) -> Int64? {
         guard let startedAt = run.speakersStartedAt, snapshot.totalMs > 0 else { return nil }
-        let fraction = Double(min(run.speakersEndMs, snapshot.totalMs)) / Double(snapshot.totalMs)
+        // Audio analysed beside the words was not analysed in this step: it says nothing about the step's pace.
+        let audio = snapshot.totalMs - run.speakersFromMs
+        guard audio > 0 else { return TranscriptionProgress.minimumRemainingMs }
+        let fraction = Double(min(run.speakersEndMs, snapshot.totalMs) - run.speakersFromMs) / Double(audio)
         let spent = elapsed - startedAt
         guard fraction >= Self.speakerEstimateFraction, spent >= Self.speakerEstimateMs else { return nil }
         return max(Int64(Double(spent) * (1 - fraction) / fraction), TranscriptionProgress.minimumRemainingMs)
@@ -285,6 +291,8 @@ public struct ProgressTracker: Sendable {
         /// The run has a words step, or resumed from words a checkpoint holds.
         var wordsRan = false
         var speakersStartedAt: Int64?
+        /// The audio already analysed when the speaker step began.
+        var speakersFromMs: Int64 = 0
         var speakersEndMs: Int64 = 0
         var words: [DraftWord] = []
         var tentativeFromMs: Int64 = 0

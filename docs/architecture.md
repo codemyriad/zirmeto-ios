@@ -152,8 +152,11 @@ Preferences are in `UserDefaults`, under Android's key names (`SettingsKeys`).
    30 s of finalized audio (at most every 10 s of running time), then saves the words to `note.json`. The speaker
    step depends on the recognizer: a Parakeet run tells each window's speakers apart as it decodes
    (`WindowSpeakers`: streaming Sortformer, then CAM++ prints of the voice clips after the words), with the draft's
-   names in `work/names.json` (`DraftNamesStore`, live voice matching after each window); an Apple Speech run and a
-   speakers-only job stream the whole file through the same `WindowSpeakers` after the words. The job closes naming,
+   names in `work/names.json` (`DraftNamesStore`, live voice matching after each window); a Cohere run, an Apple Speech
+   run and a speakers-only job stream the whole file through the same `WindowSpeakers` after the words. When Cohere
+   decodes on the GPU and the phone has room for both (`SpeakersBesideWords`), the diarizer already hears the file
+   while the words are decoded. The words are saved without waiting for it, and only the voice clips, the prints and
+   the labels are left for afterwards. The job closes naming,
    puts the speakers and the draft's names into the note, and writes the provenance record.
 4. **Stop and keep progress, or iOS taking the time back.** The job pauses with its checkpoint saved, and the row
    becomes `paused` (`user` or `system`). A `system` pause holds the queue until the user continues. Resume claims the

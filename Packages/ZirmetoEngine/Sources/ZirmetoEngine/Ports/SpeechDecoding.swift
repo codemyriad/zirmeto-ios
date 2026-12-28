@@ -199,11 +199,15 @@ public protocol CohereDecoding: AnyObject {
 public struct CohereSpeechRuntime: Sendable {
     public var makeDecoder: @Sendable (CohereConfig) throws -> any CohereDecoding
     public var makeDetector: @Sendable (SileroConfig) throws -> any SpeechDetecting
+    /// Whether this device decodes on its GPU, which leaves the processor mostly idle.
+    public var usesGPU: @Sendable () -> Bool
 
     public init(makeDecoder: @escaping @Sendable (CohereConfig) throws -> any CohereDecoding,
-                makeDetector: @escaping @Sendable (SileroConfig) throws -> any SpeechDetecting) {
+                makeDetector: @escaping @Sendable (SileroConfig) throws -> any SpeechDetecting,
+                usesGPU: @escaping @Sendable () -> Bool = { false }) {
         self.makeDecoder = makeDecoder
         self.makeDetector = makeDetector
+        self.usesGPU = usesGPU
     }
 }
 

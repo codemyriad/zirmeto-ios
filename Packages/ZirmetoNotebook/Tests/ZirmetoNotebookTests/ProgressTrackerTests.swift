@@ -286,6 +286,21 @@ import ZirmetoNotebook
         #expect(t.progress?.percent == 99)
     }
 
+    /// Speakers told apart beside the words: the step begins with part of the audio heard, which took none of its time.
+    @Test func theTimeLeftOfASpeakerStepThatBeganBesideTheWordsFollowsItsOwnPace() {
+        var t = Tracked()
+        t.send(started(totalMs: 100_000))
+        t.windows(100_000, totalMs: 100_000)
+        t.send(.namingClosed(matching: true))
+        t.send(.stageChanged(.speakers, startMs: 60_000, endMs: 60_000))
+        t.advance(4_000)
+        t.send(.stageChanged(.speakers, startMs: 60_000, endMs: 70_000))
+        t.tick()
+        #expect(t.progress?.percent == 94)
+        // A quarter of the 40 s that were left took 5 s, so 15 s more, a quarter less or more.
+        #expect(t.progress?.timeLeft == .range(lowMs: 15_000, highMs: 20_000))
+    }
+
     // ports: ProgressTrackerTest#percentIsIndeterminateWhileTheTotalIsUnknown
     @Test func percentIsIndeterminateWhileTheTotalIsUnknown() {
         var t = Tracked()

@@ -7,6 +7,8 @@ final class InferenceThread: Sendable {
     /// The process's speech thread: one decode runs at a time, whatever job asks.
     static let speech = InferenceThread(name: "Zirmeto speech")
     static let recording = InferenceThread(name: "Zirmeto recording transcription", qualityOfService: .utility)
+    /// The diarizer of a finished file while the speech thread decodes its words.
+    static let speakers = InferenceThread(name: "Zirmeto speakers")
 
     /// The bodies waiting to run; the thread holds it, not the `InferenceThread`.
     private final class Queue: Sendable {

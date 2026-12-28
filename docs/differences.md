@@ -318,6 +318,14 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     matching. Parakeet still uses 0.3 s for live windows and checkpoints. The file is read in windows of 27.19 s with
     2 s of overlap (`SpeakerBudget.fileWindowSamples`), the longest that fit in one model call. Parakeet's 28 s
     windows need two calls each.
+  - **Beside Cohere's words.** Cohere decodes on the GPU from iPhone 12 on and leaves the processor mostly idle, so
+    the diarizer hears the same windows meanwhile, on a thread of its own (`SpeakerAnalyzer.listen`). The turns are
+    those of the pass after the words. The words are saved without waiting for it, and then the audio is read once
+    more to pick the voice clips with them. The steps still take turns (`SpeakersBesideWords`) in Low Power Mode, at
+    serious or critical heat, with fewer than 4 cores or less than 1,406 MiB left to the app before either model loads,
+    when the processor decodes the words, and when less than a quarter of a recording is left to decode at Stop. Heat or
+    Low Power Mode that comes later holds the diarizer at its next window until the words are done. Words that fail
+    beside the diarizer are tried once more alone.
   - **Memory.** Before the diarizer loads, `os_proc_available_memory()` must leave 400 MiB, and 200 MiB before the
     prints (`SpeakerMemory`, provisional until the device gate). Below that the speakers fail (one voice) rather than
     the job. Android catches an `OutOfMemoryError` instead.

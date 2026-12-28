@@ -44,6 +44,23 @@ public struct SpeakerAnalysis: Hashable, Sendable {
     }
 }
 
+/// What the diarizer heard in a whole recording before its words were known (`SpeakerAnalyzing.listen`).
+public struct HeardSpeakers: Hashable, Sendable {
+    /// The turns of each window, in order, on the window's clock: the voice clips are picked from them.
+    public var windows: [[DiarizerTurn]]
+    /// Every turn, on the recording clock.
+    public var turns: [DiarizerTurn]
+    public var elapsedMs: Int64
+    public var diarizerThreads: Int32
+    public var turnPolicy: Diarization.TurnPolicy
+
+    public init(windows: [[DiarizerTurn]], turns: [DiarizerTurn], elapsedMs: Int64, diarizerThreads: Int32,
+                turnPolicy: Diarization.TurnPolicy) {
+        self.windows = windows; self.turns = turns; self.elapsedMs = elapsedMs
+        self.diarizerThreads = diarizerThreads; self.turnPolicy = turnPolicy
+    }
+}
+
 /// How far a model install has got.
 public enum InstallProgress: Hashable, Sendable {
     /// The files are being fetched: the fraction done, nil while unknown.
@@ -75,6 +92,13 @@ public protocol SpeakerAnalyzing: Sendable {
     /// `SpeakerAnalysisError.needsConsent`. A failed install throws `SpeakerAnalysisError.download`.
     func analyze(url: URL, words: [Word], allowDownload: Bool,
                  progress: @escaping @Sendable (SpeakerAnalysisEvent) -> Void) async throws -> SpeakerAnalysis
+    /// The part of `analyze` that needs no words, on a thread of its own, so it can run while the words are decoded.
+    /// It never installs a model. Before each window it waits until `mayRun` is true. `progress` gets the fraction of
+    /// the audio heard. Nil when this analyzer can only work after the words.
+    func listen(url: URL, mayRun: @escaping @Sendable () -> Bool,
+                progress: @escaping @Sendable (Double) -> Void) async throws -> HeardSpeakers?
+    /// What `analyze` finds, from what `listen` heard in the same recording: the diarizer does not run again.
+    func analyze(url: URL, words: [Word], heard: HeardSpeakers) async throws -> SpeakerAnalysis
     /// The native models a Parakeet run tells speakers apart with while it decodes; nil while the diarizer is not
     /// installed or this build has no native runtime.
     func streamingEngines() async -> (any SpeakerEngines)?
@@ -95,6 +119,11 @@ public protocol SpeakerAnalyzing: Sendable {
 }
 
 extension SpeakerAnalyzing {
+    public func listen(url: URL, mayRun: @escaping @Sendable () -> Bool,
+                       progress: @escaping @Sendable (Double) -> Void) async throws -> HeardSpeakers? { nil }
+    public func analyze(url: URL, words: [Word], heard: HeardSpeakers) async throws -> SpeakerAnalysis {
+        try await analyze(url: url, words: words, allowDownload: false) { _ in }
+    }
     public func streamingEngines() async -> (any SpeakerEngines)? { nil }
     public func printsReady() async -> Bool { await modelStatus() == .ready }
 }

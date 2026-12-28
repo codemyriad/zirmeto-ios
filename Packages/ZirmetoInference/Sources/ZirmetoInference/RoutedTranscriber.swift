@@ -53,6 +53,9 @@ public struct RoutedTranscriber: Transcribing {
     public func speechLanguages() async -> [SpeechLanguage] { await selected?.speechLanguages() ?? [] }
     public func modelName(locale: Locale) async -> String? { await selected?.modelName(locale: locale) }
     public func runLanguage(requested: String) async -> String? { await selected?.runLanguage(requested: requested) }
+    public func leavesProcessorFree(url: URL, durationMs: Int64) async -> Bool {
+        await selected?.leavesProcessorFree(url: url, durationMs: durationMs) ?? false
+    }
     public func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {
         guard let selected else { throw TranscriptionError.failed(.model) }
         try await selected.installAssets(locale: locale, progress: progress)

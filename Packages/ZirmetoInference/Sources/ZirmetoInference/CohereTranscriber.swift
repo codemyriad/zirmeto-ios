@@ -533,6 +533,15 @@ public struct CohereTranscriber: Transcribing {
 
     public func runLanguage(requested: String) async -> String? { nil }
 
+    /// Not when the processor decodes the words, nor when the recording was followed so far that under a quarter of
+    /// it is left: its words are soon ready, and hearing the speakers apart from them reads the audio once more.
+    public func leavesProcessorFree(url: URL, durationMs: Int64) async -> Bool {
+        guard preferMetal, runtime.usesGPU() else { return false }
+        guard let cursor = CohereCursorCheckpoint.load(from: cursorURLFactory(url)) else { return true }
+        let followedMs = Int64(cursor.processedSamples) * 1000 / Int64(CohereFinal.rate)
+        return (durationMs - followedMs) * 4 >= durationMs
+    }
+
     public func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {
         guard !models.speechReady, models.install != nil else { return }
         try await install(progress)
