@@ -2,7 +2,7 @@
   "sourceLanguage": "en",
   "strings": {
     "models.cohereNano.description.short": {
-      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.cohereNano.description.short.",
+      "comment": "Generated from shared UX revision 03bf7f013e169c3898c744297b0218037cd638f0, models.cohereNano.description.short.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -44,7 +44,7 @@
       }
     },
     "models.cohereNano.name": {
-      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.cohereNano.name.",
+      "comment": "Generated from shared UX revision 03bf7f013e169c3898c744297b0218037cd638f0, models.cohereNano.name.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -86,7 +86,7 @@
       }
     },
     "models.cohereNano.nowDefault": {
-      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.cohereNano.nowDefault.",
+      "comment": "Generated from shared UX revision 03bf7f013e169c3898c744297b0218037cd638f0, models.cohereNano.nowDefault.",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -128,7 +128,7 @@
       }
     },
     "models.cohereNano.tradeoffNote": {
-      "comment": "Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c, models.cohereNano.tradeoffNote.",
+      "comment": "Generated from shared UX revision 03bf7f013e169c3898c744297b0218037cd638f0, models.cohereNano.tradeoffNote.",
       "extractionState": "manual",
       "localizations": {
         "en": {

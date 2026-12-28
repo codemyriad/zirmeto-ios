@@ -671,83 +671,66 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                     guard rate == 48_000 || rate == 16_000 else { throw TranscriptionError.failed(.audio) }
                     if !attemptedRestore {
                         attemptedRestore = true
-                        if let existing = CohereCursorCheckpoint.load(from: cursorURL),
-                           existing.version == CohereCursorCheckpoint.currentVersion,
-                           existing.source == captureURL.lastPathComponent,
-                           existing.sourceSampleRateHz == rate,
-                           existing.sourceFrame > 0,
-                           existing.sourceFrame.isMultiple(of: Int64(rate)),
-                           existing.gate.valid(at: existing.processedSamples),
-                           existing.retainedBase == existing.gate.retainedStart,
-                           existing.decodedRetainedPCM() != nil,
-                           let existingSpans = CohereClosedSpanLog.readPrefix(
-                               from: spansURL,
-                               count: existing.closedSpanCount,
-                               byteLength: existing.closedSpansByteLength
-                           ),
-                           CohereCursorCheckpoint.hasValidSpans(existingSpans, processedSamples: existing.processedSamples) {
-                            let lookahead = rate == 48_000 ? Int(LiveCAFReader.firLookaheadFrames) : 0
-                            let minRequired = CommittedPrefix.minRequiredCafSourceFrames(
-                                consumed16kSamples: UInt64(existing.processedSamples),
-                                sourceSampleRateHz: rate,
-                                resamplerLookaheadFrames: lookahead
+                        let validated: CohereCursorCheckpoint.ValidatedResume?
+                        do {
+                            validated = try CohereCursorCheckpoint.validateResume(
+                                cursorURL: cursorURL,
+                                spansURL: spansURL,
+                                audioURL: captureURL,
+                                cafReader: reader,
+                                rawCache: transcriber.rawCache(forAudioURL: captureURL),
+                                preferMetal: transcriber.preferMetal,
+                                makeVADHandle: { try transcriber.makeRecordingVADHandle(cancel: cancel) },
+                                isCancelled: { cancel.isSet || self.coherePressure(loaded: false) != nil }
                             )
-                            var verifyHasher = LiveCAFReader.IncrementalPrefixHasher()
-                            if existing.committedFrames >= max(UInt64(existing.sourceFrame), minRequired),
-                               let verifiedSha = try? verifyHasher.advance(
-                                   to: existing.committedFrames,
-                                   using: reader,
-                                   isCancelled: { cancel.isSet || self.coherePressure(loaded: false) != nil }
-                               ),
-                               verifiedSha == existing.prefixSha256 {
-                                let replayOutcome: (canResume: Bool, words: [DraftWord], bytes: Int) = {
-                                    guard !existingSpans.isEmpty else { return (true, [], 0) }
-                                    let cache = transcriber.rawCache(forAudioURL: captureURL)
-                                    let prefix = "\(CohereTranscriber.modelIdentity);backend="
-                                    let identities = cache.cachedIdentities(matchingPrefix: prefix)
-                                    guard identities.count == 1, let identity = identities.first else {
+                        } catch is CancellationError {
+                            try check(loaded)
+                            validated = nil
+                        } catch {
+                            validated = nil
+                        }
+                        if let validated {
+                            let existing = validated.cursor
+                            let replayOutcome: (canResume: Bool, words: [DraftWord], bytes: Int) = {
+                                guard !validated.closedSpans.isEmpty else { return (true, [], 0) }
+                                var replayed: [DraftWord] = []
+                                var replayedBytes = 0
+                                for (closed, raw) in zip(validated.closedSpans, validated.cachedEntries) {
+                                    let span = CohereFinal.Span(startSample: closed.startSample, endSample: closed.endSample, reason: closed.reason)
+                                    let placed = CohereFinal.placeWords(raw: raw, segment: span, sampleCount: closed.endSample - closed.startSample)
+                                    let draft = placed.map { DraftWord(speaker: "", startMs: $0.startMs, endMs: $0.endMs, text: $0.text) }
+                                    replayedBytes += draft.reduce(0) { $0 + 96 + $1.text.utf8.count }
+                                    guard replayedBytes <= CohereDiskRawCache.maximumBytes else {
                                         return (false, [], 0)
                                     }
-                                    var replayed: [DraftWord] = []
-                                    var replayedBytes = 0
-                                    for closed in existingSpans {
-                                        let key = CohereRawCacheKey(
-                                            modelIdentity: identity,
-                                            pcmSha256: closed.pcmSha256,
-                                            sampleCount: closed.endSample - closed.startSample
-                                        )
-                                        guard let raw = cache.get(key), CohereRawCache.isValid(raw, key: key) else {
-                                            return (false, [], 0)
-                                        }
-                                        let span = CohereFinal.Span(startSample: closed.startSample, endSample: closed.endSample, reason: closed.reason)
-                                        let placed = CohereFinal.placeWords(raw: raw, segment: span, sampleCount: closed.endSample - closed.startSample)
-                                        let draft = placed.map { DraftWord(speaker: "", startMs: $0.startMs, endMs: $0.endMs, text: $0.text) }
-                                        replayedBytes += draft.reduce(0) { $0 + 96 + $1.text.utf8.count }
-                                        guard replayedBytes <= CohereDiskRawCache.maximumBytes else {
-                                            return (false, [], 0)
-                                        }
-                                        replayed.append(contentsOf: draft)
-                                    }
-                                    return (true, replayed, replayedBytes)
-                                }()
-                                if replayOutcome.canResume,
-                                   (try? await worker.prime(start: {
-                                       try transcriber.recordingSession(url: captureURL, rate: rate, cancel: cancel, restored: existing)
-                                   })) != nil {
-                                    prefixHasher = verifyHasher
-                                    cursor = UInt64(existing.sourceFrame)
-                                    lastSavedFrame = cursor
-                                    spanLog = CohereClosedSpanLog(
-                                        fileURL: spansURL,
-                                        initialCount: existing.closedSpanCount,
-                                        initialByteLength: existing.closedSpansByteLength
-                                    )
-                                    if !replayOutcome.words.isEmpty, onLiveWords != nil {
-                                        words = replayOutcome.words
-                                        draftBytes = replayOutcome.bytes
-                                        onLiveWords?(noteID, words, .cohereNano)
-                                        publishedCount = words.count
-                                    }
+                                    replayed.append(contentsOf: draft)
+                                }
+                                return (true, replayed, replayedBytes)
+                            }()
+                            let vadHandle = validated.vadHandle
+                            if replayOutcome.canResume,
+                               (try? await worker.prime(start: {
+                                   try transcriber.recordingSession(
+                                       url: captureURL,
+                                       rate: rate,
+                                       cancel: cancel,
+                                       restored: existing,
+                                       vadHandle: vadHandle
+                                   )
+                               })) != nil {
+                                prefixHasher = validated.prefixHasher
+                                cursor = UInt64(existing.sourceFrame)
+                                lastSavedFrame = cursor
+                                spanLog = CohereClosedSpanLog(
+                                    fileURL: spansURL,
+                                    initialCount: existing.closedSpanCount,
+                                    initialByteLength: existing.closedSpansByteLength
+                                )
+                                if !replayOutcome.words.isEmpty, onLiveWords != nil {
+                                    words = replayOutcome.words
+                                    draftBytes = replayOutcome.bytes
+                                    onLiveWords?(noteID, words, .cohereNano)
+                                    publishedCount = words.count
                                 }
                             }
                         }

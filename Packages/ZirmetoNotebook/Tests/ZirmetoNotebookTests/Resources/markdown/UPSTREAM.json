@@ -16,7 +16,7 @@
     },
     "strings.json": {
       "source": "strings/strings.json",
-      "source_sha256": "8832701bc9e964444dcf7a8717967a1e4194913520478466bca0ccabc40f11b6",
+      "source_sha256": "87b249034098a9ffeed8562ee5bf6a98be621c31a6e52826bfb50fe9b4ba06f4",
       "selection": [
         "export.markdown.description",
         "export.markdown.label",
@@ -30,7 +30,7 @@
         "meeting.turn.over"
       ],
       "sha256": "f864def71e10dd649eb71f7651abb58c9d456ffd740c452bdb6464b4aa0458cd",
-      "source_commit": "610fbf2312cb30b3bc761c205844483fcec3640c"
+      "source_commit": "03bf7f013e169c3898c744297b0218037cd638f0"
     }
   }
 }
