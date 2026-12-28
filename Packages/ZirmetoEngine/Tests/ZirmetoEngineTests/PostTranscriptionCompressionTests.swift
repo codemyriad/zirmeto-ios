@@ -75,6 +75,7 @@ import ZirmetoNotebook
         background: FakeBackgroundRunner = FakeBackgroundRunner(),
         persistence: (any NotePersisting)? = nil,
         audioLeases: AudioSourceLeases? = nil,
+        settings: SettingsStore? = nil,
         isAudioInUse: @escaping @MainActor @Sendable (UUID) -> Bool = { _ in false }
     ) throws -> (
         notes: NoteStore,
@@ -85,9 +86,15 @@ import ZirmetoNotebook
         let jobs = JobStore(repository: JobRepository(root: root))
         let runner = FakeJobRunner()
         let clock = FakeClock()
-        let defaults = UserDefaults(suiteName: "PostTranscriptionCompressionTests.\(UUID().uuidString)")!
-        let settings = SettingsStore(defaults: defaults, clock: clock)
-        settings.modelsConsentAt = clock.now
+        let resolvedSettings: SettingsStore
+        if let settings {
+            resolvedSettings = settings
+        } else {
+            let defaults = UserDefaults(suiteName: "PostTranscriptionCompressionTests.\(UUID().uuidString)")!
+            let created = SettingsStore(defaults: defaults, clock: clock)
+            created.modelsConsentAt = clock.now
+            resolvedSettings = created
+        }
         let parts = TranscriptionCoordinator.Parts(
             jobs: jobs,
             notes: notes,
@@ -101,7 +108,7 @@ import ZirmetoNotebook
             audioLeases: audioLeases,
             isAudioInUse: isAudioInUse
         )
-        let coordinator = TranscriptionCoordinator(parts, settings: settings)
+        let coordinator = TranscriptionCoordinator(parts, settings: resolvedSettings)
         return (notes, runner, coordinator)
     }
 
@@ -405,10 +412,12 @@ import ZirmetoNotebook
         runner.runs[0].finish(.done)
 
         for await _ in startedStream { break }
+        while coordinator.state.running != nil { await Task.yield() }
         #expect(background.activeCount == 2)
 
         background.expireAll()
         #expect(background.activeCount == 0)
+        #expect(coordinator.state.hold == nil, "expiration during compression must not persist a system hold")
         gateCont.yield()
         gateCont.finish()
         await coordinator.awaitIdle()
@@ -418,6 +427,87 @@ import ZirmetoNotebook
         #expect(updated.audioFilename == RecordingController.captureFilename, "expired compression must preserve capture.caf")
         #expect(FileManager.default.fileExists(atPath: cafURL.path))
         #expect(!FileManager.default.fileExists(atPath: m4aURL.path))
+    }
+
+    /// Regression test: expiring the drain background token during post-transcription compression
+    /// (independently of the compression token) cancels compression without calling `systemStop()` or
+    /// persisting a `.system` queue hold, so subsequent recordings on iOS 26 drain without manual intervention.
+    @Test func drainTokenExpirationDuringCompressionCancelsCompressionWithoutSystemHold() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("post-compress-drain-expire-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
+        let (gateStream, gateCont) = AsyncStream<Void>.makeStream()
+        let audio = ScriptedAudio()
+        audio.onCompressStarted = {
+            startedCont.yield()
+            startedCont.finish()
+        }
+        audio.compressGate = gateStream
+
+        let clock = FakeClock()
+        let defaults = UserDefaults(suiteName: "PostTranscriptionCompressionTests.\(UUID().uuidString)")!
+        let settings = SettingsStore(defaults: defaults, clock: clock)
+        settings.modelsConsentAt = clock.now
+        let background = FakeBackgroundRunner()
+        let (notes, runner, coordinator) = try makeCoordinator(
+            root: root,
+            audio: audio,
+            background: background,
+            settings: settings
+        )
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (firstID, firstCAF, firstM4A) = try await createPreservedCAFNote(in: notes, root: root)
+        #expect(await coordinator.transcribe(firstID) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        runner.runs[0].finish(.done)
+
+        // Wait until transcription has finished and post-transcription compression is running.
+        for await _ in startedStream { break }
+        while coordinator.state.running != nil { await Task.yield() }
+        #expect(background.activeCount == 2)
+
+        let drainToken = try #require(background.titles.first { $0.value != "Compressing audio" }?.key)
+        let compressionToken = try #require(background.titles.first { $0.value == "Compressing audio" }?.key)
+        #expect(drainToken != compressionToken)
+
+        // Expire ONLY the drain token, leaving the compression token untouched.
+        background.expire(drainToken)
+        #expect(background.activeCount == 1, "only the drain token should end when expired independently")
+        #expect(background.titles[compressionToken] == "Compressing audio")
+        #expect(settings.queueHold == nil, "drain expiration during compression must not persist a system hold")
+        #expect(coordinator.state.hold == nil)
+
+        // Release compression so its cancellation unwinds cleanly.
+        gateCont.yield()
+        gateCont.finish()
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(background.activeCount == 0)
+        #expect(settings.queueHold == nil)
+        #expect(coordinator.state.hold == nil)
+        let firstUpdated = try #require(await notes.note(firstID))
+        #expect(firstUpdated.audioFilename == RecordingController.captureFilename)
+        #expect(FileManager.default.fileExists(atPath: firstCAF.path))
+        #expect(!FileManager.default.fileExists(atPath: firstM4A.path))
+
+        // On iOS 26 activation does not clear a `.system` hold; verify a subsequent recording runs immediately.
+        #expect(await coordinator.resumeSystemPause(onActivationOf: .iOS26).isEmpty)
+        #expect(settings.queueHold == nil)
+
+        audio.onCompressStarted = nil
+        audio.compressGate = nil
+        let (secondID, _, _) = try await createPreservedCAFNote(in: notes, root: root)
+        #expect(await coordinator.transcribe(secondID) == .queued(changed: true))
+        while runner.runs.count < 2 { await Task.yield() }
+        #expect(runner.runs[1].noteID == secondID)
+        runner.runs[1].finish(.done)
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
     }
 
     @Test func launchRecoveryCleansOrphanedM4AAndCompressesStrandedCAFWithBackgroundProtection() async throws {
@@ -527,6 +617,10 @@ import ZirmetoNotebook
         let survivingM4A = missingDir.appendingPathComponent(RecordingController.compressedFilename)
         try Data("only-surviving-m4a".utf8).write(to: survivingM4A)
 
+        // Run both launch recovery stages in production order (AppGraph: recoverInterrupted -> reconcileOnStart).
+        let recovery = CaptureRecovery(audio: audio, repairer: FakeCaptureRepairer(), clock: FakeClock(),
+                                       recoveredTitle: { _ in "Recovered" })
+        await recovery.recover(in: notes, activeNoteID: nil)
         try await coordinator.reconcileOnStart()
         await coordinator.awaitPostTranscriptionCompressions()
 
@@ -536,5 +630,56 @@ import ZirmetoNotebook
         #expect(FileManager.default.fileExists(atPath: pendingCAF.path))
         #expect(!FileManager.default.fileExists(atPath: pendingM4A.path))
         #expect(try Data(contentsOf: survivingM4A) == Data("only-surviving-m4a".utf8), "audio.m4a must never be deleted when capture.caf is missing")
+    }
+
+    /// Regression test: a note whose `originalAudioFilename` is `audio.m4a` must never have its original
+    /// `audio.m4a` deleted or overwritten by launch recovery or post-transcription compression even when
+    /// `capture.caf` exists on disk.
+    @Test func originalM4ABytesSurviveRecoveryAndPostTranscriptionWhenOriginalAudioFilenameIsM4A() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("keep-original-m4a-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audio = ScriptedAudio()
+        let background = FakeBackgroundRunner()
+        let (notes, runner, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+
+        var note = Note(title: "Imported Original M4A", audioFilename: RecordingController.captureFilename)
+        note.originalAudioFilename = RecordingController.compressedFilename
+        note.duration = 12.0
+        note.status = .ready
+        try await notes.create(note)
+        let dir = notes.directory(for: note.id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cafURL = dir.appendingPathComponent(RecordingController.captureFilename)
+        let m4aURL = dir.appendingPathComponent(RecordingController.compressedFilename)
+        let originalM4ABytes = Data("original-imported-m4a-bytes".utf8)
+        try Data("caf-pcm".utf8).write(to: cafURL)
+        try originalM4ABytes.write(to: m4aURL)
+
+        // Stage 1: production launch order (CaptureRecovery -> reconcileOnStart) must not schedule compression or overwrite audio.m4a.
+        let recovery = CaptureRecovery(audio: audio, repairer: FakeCaptureRepairer(), clock: FakeClock(),
+                                       recoveredTitle: { _ in "Recovered" })
+        await recovery.recover(in: notes, activeNoteID: nil)
+        try await coordinator.reconcileOnStart()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(background.begunCount == 0, "notes with originalAudioFilename == audio.m4a must not schedule launch compression")
+        #expect(try Data(contentsOf: m4aURL) == originalM4ABytes)
+        #expect(FileManager.default.fileExists(atPath: cafURL.path))
+
+        // Stage 2: post-transcription completion must also reject compression and preserve exact original bytes.
+        #expect(await coordinator.transcribe(note.id) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        runner.runs[0].finish(.done)
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        let updated = try #require(await notes.note(note.id))
+        #expect(updated.audioFilename == RecordingController.captureFilename)
+        #expect(updated.originalAudioFilename == RecordingController.compressedFilename)
+        #expect(try Data(contentsOf: m4aURL) == originalM4ABytes, "original audio.m4a bytes must survive untouched")
+        #expect(FileManager.default.fileExists(atPath: cafURL.path))
     }
 }

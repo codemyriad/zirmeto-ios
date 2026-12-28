@@ -132,16 +132,28 @@ public struct CaptureRecovery: Sendable {
                                                         duration: saved.duration))
                 }
             }
-            removeLeftovers(of: await store.note(note.id) ?? note, in: store.directory(for: note.id))
+            await removeLeftovers(of: await store.note(note.id) ?? note, in: store.directory(for: note.id))
         }
         return recovered
     }
 
     /// Deletes a recording's files the note does not use: a half-written M4A, or the capture after its M4A was kept.
-    private func removeLeftovers(of note: Note, in folder: URL) {
+    /// Never deletes a leftover unless the note's referenced audio file is present and readable, so a missing or
+    /// damaged referenced file never causes the sole surviving recording file to be lost.
+    private func removeLeftovers(of note: Note, in folder: URL) async {
         let kept = [note.audioFilename, note.originalAudioFilename].compactMap { $0 }
-        for name in Self.recordingFiles where !kept.contains(name) {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        let fileManager = FileManager.default
+        let leftovers = Self.recordingFiles.filter { name in
+            !kept.contains(name) && fileManager.fileExists(atPath: folder.appendingPathComponent(name).path)
+        }
+        guard !leftovers.isEmpty else { return }
+        guard NoteRepository.isAllowedFilename(note.audioFilename) else { return }
+        let referenced = folder.appendingPathComponent(note.audioFilename)
+        guard fileManager.fileExists(atPath: referenced.path),
+              let summary = try? await audio.inspect(referenced),
+              summary.duration.isFinite, summary.duration > 0 else { return }
+        for name in leftovers {
+            try? fileManager.removeItem(at: folder.appendingPathComponent(name))
         }
     }
 

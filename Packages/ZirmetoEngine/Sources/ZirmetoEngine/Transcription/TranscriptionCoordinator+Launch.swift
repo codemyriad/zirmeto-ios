@@ -81,11 +81,9 @@ extension TranscriptionCoordinator {
     private func recoverStrandedCaptures(activeNoteID: UUID?, storedJobs: [UUID: Job]) async {
         let candidates = await parts.notes.all().filter { note in
             note.id != activeNoteID
-                && note.trashedAt == nil
                 && !finalizing.contains(note.id)
-                && note.audio == .plain
                 && note.duration > 0
-                && note.audioFilename == RecordingController.captureFilename
+                && Self.isEligibleForPostTranscriptionCompression(note)
                 && (note.status == .ready || note.status == .audioOnly)
                 && storedJobs[note.id] == nil
         }
@@ -97,18 +95,17 @@ extension TranscriptionCoordinator {
 
     /// Checks off `@MainActor` that `capture.caf` exists on disk for a stranded note and removes any
     /// unreferenced partial `audio.m4a` left behind by an interrupted compression. Never removes
-    /// `audio.m4a` if `note.audioFilename` is not `capture.caf`, if `capture.caf` is missing, or if
-    /// `audio.m4a` is the note's `originalAudioFilename`.
+    /// `audio.m4a` or schedules compression if `note.audioFilename` is not `capture.caf`, if
+    /// `capture.caf` is missing, or if `audio.m4a` is the note's `originalAudioFilename`.
     private func prepareStrandedCaptureForCompression(for note: Note) async -> Bool {
-        guard note.audioFilename == RecordingController.captureFilename else { return false }
+        guard Self.isEligibleForPostTranscriptionCompression(note) else { return false }
         let capture = parts.notes.audioURL(for: note)
         let compressed = capture.deletingLastPathComponent()
             .appendingPathComponent(RecordingController.compressedFilename)
-        let keepCompressed = note.originalAudioFilename == RecordingController.compressedFilename
         return await Task.detached(priority: .utility) {
             let fileManager = FileManager.default
             guard fileManager.fileExists(atPath: capture.path) else { return false }
-            if !keepCompressed, fileManager.fileExists(atPath: compressed.path) {
+            if fileManager.fileExists(atPath: compressed.path) {
                 try? fileManager.removeItem(at: compressed)
             }
             return true

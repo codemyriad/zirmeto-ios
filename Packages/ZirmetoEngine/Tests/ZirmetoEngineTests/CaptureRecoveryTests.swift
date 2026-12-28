@@ -200,6 +200,29 @@ import ZirmetoNotebook
         #expect(exists(imported.id, "capture.caf") && exists(imported.id, "audio.m4a"))
     }
 
+    @Test func leftoverM4ASurvivesWhenReferencedCAFIsMissingOrUnreadable() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try NoteStore(root: root)
+
+        // 1. Metadata points to capture.caf, which is missing on disk; audio.m4a is the sole surviving file.
+        var missingCAF = Note(title: "Missing CAF", audioFilename: "capture.caf"); missingCAF.duration = 12
+        try await store.save(missingCAF)
+        let survivingMissingBytes = Data("sole-surviving-m4a".utf8)
+        try survivingMissingBytes.write(to: file(store, missingCAF.id, "audio.m4a"))
+
+        // 2. Metadata points to capture.caf, which exists on disk but cannot be inspected/read.
+        var unreadableCAF = Note(title: "Unreadable CAF", audioFilename: "capture.caf"); unreadableCAF.duration = 12
+        try await store.save(unreadableCAF)
+        try Data("corrupt-caf".utf8).write(to: file(store, unreadableCAF.id, "capture.caf"))
+        let survivingUnreadableBytes = Data("surviving-m4a-beside-corrupt-caf".utf8)
+        try survivingUnreadableBytes.write(to: file(store, unreadableCAF.id, "audio.m4a"))
+        audio.set(summary: nil)
+
+        await recovery.recover(in: store, activeNoteID: nil)
+        #expect(try Data(contentsOf: file(store, missingCAF.id, "audio.m4a")) == survivingMissingBytes)
+        #expect(try Data(contentsOf: file(store, unreadableCAF.id, "audio.m4a")) == survivingUnreadableBytes)
+    }
+
     @Test func theActiveRecordingKeepsItsFiles() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try NoteStore(root: root)

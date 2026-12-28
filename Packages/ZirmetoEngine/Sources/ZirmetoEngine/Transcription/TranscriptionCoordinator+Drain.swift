@@ -65,7 +65,11 @@ extension TranscriptionCoordinator {
             while settings.queueHold == nil, let next = await lock.run({ await claim() }) {
                 await runOne(next)
             }
-            await awaitPostTranscriptionCompressions()
+            if !postTranscriptionCompressions.isEmpty {
+                awaitingPostTranscriptionCompressions = true
+                await awaitPostTranscriptionCompressions()
+                awaitingPostTranscriptionCompressions = false
+            }
         } while rerun
         if let background { parts.background.end(background) }
         background = nil
@@ -85,8 +89,19 @@ extension TranscriptionCoordinator {
         background = parts.background.begin(title: title, subtitle: parts.backgroundSubtitle,
                                             progress: backgroundProgress) { [weak self] in
             // The runner ends the token right after this; an ended token never expires, so this is the drain's.
-            self?.background = nil
-            self?.systemStop()
+            guard let self else { return }
+            self.background = nil
+            if self.active == nil && (self.awaitingPostTranscriptionCompressions || self.state.queue.isEmpty) {
+                self.cancelPostTranscriptionCompressions()
+            } else {
+                self.systemStop()
+            }
+        }
+    }
+
+    private func cancelPostTranscriptionCompressions() {
+        for task in postTranscriptionCompressions.values {
+            task.cancel()
         }
     }
 
@@ -252,14 +267,21 @@ extension TranscriptionCoordinator {
         return compressed + tolerance >= source
     }
 
+    /// Whether a note's preserved `capture.caf` may be compressed to `audio.m4a` and swapped in place.
+    /// Never eligible when `originalAudioFilename == audio.m4a`, so an original M4A file is never overwritten.
+    nonisolated static func isEligibleForPostTranscriptionCompression(_ note: Note) -> Bool {
+        note.audioFilename == RecordingController.captureFilename
+            && note.originalAudioFilename != RecordingController.compressedFilename
+            && note.audio == .plain
+            && note.trashedAt == nil
+    }
+
     private func compressPreservedCAFIfNeeded(_ noteID: UUID, audio: any AudioProcessing) async {
         guard !trashed.contains(noteID), !trashing.contains(noteID),
               parts.audioLeases?.isLeased(noteID) != true,
               parts.isAudioInUse?(noteID) != true,
               let note = await parts.notes.note(noteID),
-              note.audioFilename == RecordingController.captureFilename,
-              note.audio == .plain,
-              note.trashedAt == nil else { return }
+              Self.isEligibleForPostTranscriptionCompression(note) else { return }
         let capture = parts.notes.audioURL(for: note)
         let compressed = capture.deletingLastPathComponent()
             .appendingPathComponent(RecordingController.compressedFilename)
@@ -324,9 +346,7 @@ extension TranscriptionCoordinator {
             do {
                 let swapped = Mutex(false)
                 try await parts.notes.mutate(noteID) { note in
-                    guard note.audioFilename == RecordingController.captureFilename,
-                          note.audio == .plain,
-                          note.trashedAt == nil else { return }
+                    guard Self.isEligibleForPostTranscriptionCompression(note) else { return }
                     note.audioFilename = RecordingController.compressedFilename
                     note.duration = stored.duration
                     swapped.withLock { $0 = true }
@@ -387,9 +407,7 @@ extension TranscriptionCoordinator {
             await mirror(id, clearingFailure: true)
             if current.job.kind != .speakersOnly,
                let note = await parts.notes.note(id),
-               note.audioFilename == RecordingController.captureFilename,
-               note.audio == .plain,
-               note.trashedAt == nil {
+               Self.isEligibleForPostTranscriptionCompression(note) {
                 schedulePostTranscriptionCompression(id)
             }
             return nil
