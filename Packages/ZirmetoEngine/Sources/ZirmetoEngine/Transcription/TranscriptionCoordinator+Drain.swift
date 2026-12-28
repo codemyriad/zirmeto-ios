@@ -65,6 +65,7 @@ extension TranscriptionCoordinator {
             while settings.queueHold == nil, let next = await lock.run({ await claim() }) {
                 await runOne(next)
             }
+            await awaitPostTranscriptionCompressions()
         } while rerun
         if let background { parts.background.end(background) }
         background = nil
@@ -216,13 +217,23 @@ extension TranscriptionCoordinator {
     }
 
     /// Schedules background M4A compression for a note whose uncompressed `capture.caf` was preserved
-    /// for Stop-time checkpoint reuse. Atomic swap updates `note.audioFilename` only after verified M4A export;
-    /// leaves `capture.caf` untouched if compression fails, a new job starts, the note is trashed, or audio is in use.
+    /// for Stop-time checkpoint reuse. Acquires a dedicated `BackgroundRunner` token with guaranteed
+    /// release so both post-transcription and launch-recovered compressions retain background execution
+    /// time; expiration cancels the compression task cleanly. Atomic swap updates `note.audioFilename`
+    /// only after verified M4A export; leaves `capture.caf` untouched if compression fails, a new job
+    /// starts, the note is trashed, or audio is in use.
     func schedulePostTranscriptionCompression(_ noteID: UUID) {
         guard let audio = parts.audio, postTranscriptionCompressions[noteID] == nil else { return }
+        let background = parts.background
+        let token = background.begin(title: "Compressing audio") { [weak self] in
+            self?.postTranscriptionCompressions[noteID]?.cancel()
+        }
         postTranscriptionCompressions[noteID] = Task { [weak self] in
+            defer {
+                background.end(token)
+                self?.postTranscriptionCompressions[noteID] = nil
+            }
             guard let self else { return }
-            defer { postTranscriptionCompressions[noteID] = nil }
             await compressPreservedCAFIfNeeded(noteID, audio: audio)
         }
     }
@@ -254,12 +265,18 @@ extension TranscriptionCoordinator {
             .appendingPathComponent(RecordingController.compressedFilename)
 
         // All filesystem checks, M4A export, duration verification, and failure cleanup run off `@MainActor`.
-        let stored: AudioSummary? = await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: capture.path) else { return nil }
+        let work: Task<AudioSummary?, Never> = Task.detached(priority: .utility) {
+            guard !Task.isCancelled, FileManager.default.fileExists(atPath: capture.path) else { return nil }
             do {
                 let source = try await audio.inspect(capture)
+                try Task.checkCancellation()
+                if FileManager.default.fileExists(atPath: compressed.path) {
+                    try? FileManager.default.removeItem(at: compressed)
+                }
                 try await audio.compress(capture, to: compressed)
+                try Task.checkCancellation()
                 let candidate = try await audio.inspect(compressed)
+                try Task.checkCancellation()
                 guard Self.isCompressedDurationAcceptable(source: source.duration, compressed: candidate.duration) else {
                     try? FileManager.default.removeItem(at: compressed)
                     return nil
@@ -269,7 +286,12 @@ extension TranscriptionCoordinator {
                 try? FileManager.default.removeItem(at: compressed)
                 return nil
             }
-        }.value
+        }
+        let stored: AudioSummary? = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
         guard let stored else { return }
 
         enum PublicationCleanup {
@@ -363,7 +385,11 @@ extension TranscriptionCoordinator {
         case .done, .adoptPending:
             await write { try await $0.remove(id) }
             await mirror(id, clearingFailure: true)
-            if current.job.kind != .speakersOnly {
+            if current.job.kind != .speakersOnly,
+               let note = await parts.notes.note(id),
+               note.audioFilename == RecordingController.captureFilename,
+               note.audio == .plain,
+               note.trashedAt == nil {
                 schedulePostTranscriptionCompression(id)
             }
             return nil
