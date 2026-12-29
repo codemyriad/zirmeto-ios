@@ -329,6 +329,82 @@ import ZirmetoNotebook
         #expect(try Data(contentsOf: cafURL) == truncatedCAFBytes)
     }
 
+    /// Regression test (Major 1 reverse case): when a finalized note points at a truncated `audio.m4a`
+    /// matching its persisted duration (`10.0`) and a leftover `capture.caf` sits beside it, launch cleanup
+    /// must preserve `capture.caf` if inspecting `capture.caf` throws (transient read failure), returns a
+    /// non-positive/non-finite duration, or returns a valid duration longer than `audio.m4a` beyond tolerance;
+    /// it deletes `capture.caf` only when both files inspect cleanly with valid durations and the primary
+    /// `audio.m4a` is consistent with the leftover.
+    @Test func leftoverCAFIsPreservedOnInspectionFailureOrInvalidOrLongerDurationBesideTruncatedM4A() async throws {
+        enum LeftoverInspection: Sendable {
+            case throwError
+            case duration(TimeInterval)
+        }
+        struct PerFilenameAudio: AudioProcessing {
+            let m4aDuration: TimeInterval
+            let cafResult: LeftoverInspection
+            func inspect(_ url: URL) async throws -> AudioSummary {
+                switch url.lastPathComponent {
+                case RecordingController.compressedFilename:
+                    return AudioSummary(duration: m4aDuration, waveform: [0.5])
+                case RecordingController.captureFilename:
+                    switch cafResult {
+                    case .throwError:
+                        throw CocoaError(.fileReadUnknown)
+                    case .duration(let d):
+                        return AudioSummary(duration: d, waveform: [0.5])
+                    }
+                default:
+                    throw CocoaError(.fileReadUnknown)
+                }
+            }
+            func compress(_ source: URL, to destination: URL) async throws {}
+            func decodeOpus(_ source: URL, to destination: URL) async throws {}
+            func encodeOpus(_ source: URL, to destination: URL) async throws {}
+        }
+
+        let cases: [(label: String, cafResult: LeftoverInspection, shouldDeleteCAF: Bool)] = [
+            ("inspection throws (transient read failure)", .throwError, false),
+            ("zero duration", .duration(0), false),
+            ("NaN duration", .duration(.nan), false),
+            ("longer valid CAF (1800s vs 10s M4A)", .duration(1800.0), false),
+            ("matching valid CAF (10s vs 10s M4A)", .duration(10.0), true),
+        ]
+
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (index, testCase) in cases.enumerated() {
+            let caseRoot = root.appendingPathComponent("case-\(index)", isDirectory: true)
+            let store = try NoteStore(root: caseRoot)
+            var note = Note(title: "Truncated M4A \(index)", audioFilename: RecordingController.compressedFilename)
+            note.duration = 10.0
+            note.status = .ready
+            try await store.save(note)
+            let m4aURL = file(store, note.id, RecordingController.compressedFilename)
+            let cafURL = file(store, note.id, RecordingController.captureFilename)
+            let m4aBytes = Data("truncated-10s-m4a".utf8)
+            let cafBytes = Data("complete-30-minute-caf".utf8)
+            try m4aBytes.write(to: m4aURL)
+            try cafBytes.write(to: cafURL)
+
+            let perFileRecovery = CaptureRecovery(
+                audio: PerFilenameAudio(m4aDuration: 10.0, cafResult: testCase.cafResult),
+                repairer: repairer,
+                clock: clock,
+                recoveredTitle: { _ in "Recovered" }
+            )
+            await perFileRecovery.recover(in: store, activeNoteID: nil)
+
+            #expect(try Data(contentsOf: m4aURL) == m4aBytes, "primary M4A must remain intact (\(testCase.label))")
+            let cafExists = FileManager.default.fileExists(atPath: cafURL.path)
+            if testCase.shouldDeleteCAF {
+                #expect(!cafExists, "leftover CAF should be deleted when both inspect cleanly and primary matches (\(testCase.label))")
+            } else {
+                #expect(cafExists, "leftover CAF must be preserved (\(testCase.label))")
+                #expect(try Data(contentsOf: cafURL) == cafBytes, "leftover CAF bytes must remain untouched (\(testCase.label))")
+            }
+        }
+    }
+
     @Test func theActiveRecordingKeepsItsFiles() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try NoteStore(root: root)

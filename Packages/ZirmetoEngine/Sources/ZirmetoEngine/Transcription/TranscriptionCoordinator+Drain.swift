@@ -492,21 +492,52 @@ extension TranscriptionCoordinator {
                   parts.isAudioInUse?(noteID) != true,
                   await parts.jobs.job(noteID) == nil,
                   let currentNote = await parts.notes.note(noteID),
+                  !Task.isCancelled,
+                  !isSuppressed(),
+                  !work.isCancelled,
+                  active?.noteID != noteID,
+                  !trashed.contains(noteID),
+                  !trashing.contains(noteID),
+                  parts.isAudioInUse?(noteID) != true,
                   Self.isEligibleForPostTranscriptionCompression(currentNote),
                   AudioSummary.isDurationConsistent(stored.duration, withPersisted: currentNote.duration) else {
                 return .removeTemp(writerLease)
             }
 
-            let fileManager = FileManager.default
-            let hadExistingCompressed = fileManager.fileExists(atPath: compressed.path)
-            do {
-                if hadExistingCompressed {
-                    _ = try fileManager.replaceItemAt(compressed, withItemAt: tempCompressed)
-                } else {
-                    try fileManager.moveItem(at: tempCompressed, to: compressed)
+            // Perform existence check, atomic replacement/move, and failure temp cleanup off `@MainActor`
+            // while holding both `lock` and `writerLease` through metadata publication below.
+            enum ReplacementOutcome: Sendable {
+                case replaced(hadExistingCompressed: Bool)
+                case failed
+            }
+            let replacement: ReplacementOutcome = await Task.detached(priority: .utility) {
+                let fileManager = FileManager.default
+                let hadExistingCompressed = fileManager.fileExists(atPath: compressed.path)
+                do {
+                    if hadExistingCompressed {
+                        _ = try fileManager.replaceItemAt(compressed, withItemAt: tempCompressed)
+                    } else {
+                        try fileManager.moveItem(at: tempCompressed, to: compressed)
+                    }
+                    return .replaced(hadExistingCompressed: hadExistingCompressed)
+                } catch {
+                    try? fileManager.removeItem(at: tempCompressed)
+                    return .failed
                 }
-            } catch {
-                return .removeTemp(writerLease)
+            }.value
+
+            guard case .replaced(let hadExistingCompressed) = replacement else {
+                return .releaseOnly(writerLease)
+            }
+
+            guard !Task.isCancelled,
+                  !isSuppressed(),
+                  !work.isCancelled,
+                  active?.noteID != noteID,
+                  !trashed.contains(noteID),
+                  !trashing.contains(noteID),
+                  parts.isAudioInUse?(noteID) != true else {
+                return hadExistingCompressed ? .releaseOnly(writerLease) : .removeCompressed(writerLease)
             }
 
             do {

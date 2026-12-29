@@ -175,9 +175,11 @@ public struct CaptureRecovery: Sendable {
     }
 
     /// Deletes a recording's files the note does not use: a half-written M4A, or the capture after its M4A was kept.
-    /// Never deletes a leftover unless the note's referenced audio file is present, readable, and consistent with the
-    /// persisted `note.duration` (within framing tolerance), and not shorter than a readable leftover recording, so a
-    /// missing, damaged, or truncated referenced file never causes a surviving full-length recording file to be lost.
+    /// Never deletes a leftover unless both the note's referenced audio file and the candidate leftover are present
+    /// and readable with valid positive durations, the referenced file is consistent with the persisted
+    /// `note.duration` (within framing tolerance), and the referenced file is not shorter than the leftover beyond
+    /// tolerance, so a missing, damaged, truncated, or transiently unreadable recording file never causes a surviving
+    /// full-length recording to be lost.
     ///
     /// Trashed notes and notes eligible for post-transcription compression
     /// (`TranscriptionCoordinator.isEligibleForPostTranscriptionCompression`) are deferred: trashed notes keep both
@@ -197,12 +199,13 @@ public struct CaptureRecovery: Sendable {
         let referenced = folder.appendingPathComponent(note.audioFilename)
         guard fileManager.fileExists(atPath: referenced.path),
               let summary = try? await audio.inspect(referenced),
+              summary.duration.isFinite, summary.duration > 0,
               AudioSummary.isDurationConsistent(summary.duration, withPersisted: note.duration) else { return }
         for name in leftovers {
             let leftoverURL = folder.appendingPathComponent(name)
-            if let leftoverSummary = try? await audio.inspect(leftoverURL),
-               leftoverSummary.duration.isFinite, leftoverSummary.duration > 0,
-               !AudioSummary.isDurationConsistent(summary.duration, withPersisted: leftoverSummary.duration) {
+            guard let leftoverSummary = try? await audio.inspect(leftoverURL),
+                  leftoverSummary.duration.isFinite, leftoverSummary.duration > 0,
+                  AudioSummary.isDurationConsistent(summary.duration, withPersisted: leftoverSummary.duration) else {
                 continue
             }
             try? fileManager.removeItem(at: leftoverURL)
