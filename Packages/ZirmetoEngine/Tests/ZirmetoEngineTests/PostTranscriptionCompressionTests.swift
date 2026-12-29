@@ -1222,4 +1222,73 @@ import ZirmetoNotebook
         #expect(FileManager.default.fileExists(atPath: cafURL.path))
         #expect(!FileManager.default.fileExists(atPath: m4aURL.path))
     }
+
+    /// Deterministic gated two-note regression test (Major): in a multi-note drain where note A has finished
+    /// transcribing and is blocked in source inspection while note B is actively transcribing, expiring the
+    /// drain background token must cancel A's compression as well as calling `systemStop()` for B so that
+    /// even if A's inspection finishes concurrently, no replacement compression token is acquired and no export starts.
+    @Test func drainTokenExpirationDuringInspectionWhileSecondNoteTranscribesPreventsExportAndReplacementToken() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("drain-expire-two-note-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (inspectStartedStream, inspectStartedCont) = AsyncStream<Void>.makeStream()
+        let inspectGate = StepGate()
+        let audio = ScriptedAudio()
+        audio.onInspectCaptureStarted = {
+            inspectStartedCont.yield()
+            inspectStartedCont.finish()
+        }
+        audio.inspectStepGate = inspectGate
+
+        let background = FakeBackgroundRunner()
+        let (notes, runner, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (firstID, firstCAF, firstM4A) = try await createPreservedCAFNote(in: notes, root: root)
+        let (secondID, secondCAF, secondM4A) = try await createPreservedCAFNote(in: notes, root: root)
+
+        #expect(await coordinator.transcribe(firstID) == .queued(changed: true))
+        #expect(await coordinator.transcribe(secondID) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        #expect(runner.runs[0].noteID == firstID)
+        runner.runs[0].finish(.done)
+
+        // Wait until note A's compression worker is blocked in source inspection AND note B is actively transcribing.
+        for await _ in inspectStartedStream { break }
+        while runner.runs.count < 2 { await Task.yield() }
+        while coordinator.state.running?.noteID != secondID { await Task.yield() }
+        let secondRun = runner.runs[1]
+        secondRun.pauseOnStop = false
+        #expect(secondRun.noteID == secondID)
+        #expect(background.begunCount == 1, "only the shared drain background token should exist while A inspects and B transcribes")
+        #expect(background.activeCount == 1)
+
+        // Expire the drain token while A is inspecting and B is transcribing.
+        let drainToken = try #require(background.titles.first?.key)
+        background.expire(drainToken)
+        #expect(background.activeCount == 0)
+        #expect(coordinator.state.hold == .system, "drain expiration while note B is running must persist a system hold")
+        #expect(secondRun.stopRequest == .pause(.system), "active transcription B must receive a system stop")
+
+        // Release A's inspection so it returns a valid AudioSummary concurrently, and finish B as paused by system.
+        inspectGate.releaseOne()
+        secondRun.finish(.paused(.system))
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.compressCallCount == 0, "no export may start for A after drain expired during multi-note drain")
+        #expect(background.begunCount == 1, "no replacement compression background token may be acquired after drain expiration")
+        #expect(background.activeCount == 0)
+        #expect(coordinator.state.hold == .system)
+        let firstUpdated = try #require(await notes.note(firstID))
+        let secondUpdated = try #require(await notes.note(secondID))
+        #expect(firstUpdated.audioFilename == RecordingController.captureFilename)
+        #expect(secondUpdated.audioFilename == RecordingController.captureFilename)
+        #expect(FileManager.default.fileExists(atPath: firstCAF.path))
+        #expect(!FileManager.default.fileExists(atPath: firstM4A.path))
+        #expect(FileManager.default.fileExists(atPath: secondCAF.path))
+        #expect(!FileManager.default.fileExists(atPath: secondM4A.path))
+    }
 }

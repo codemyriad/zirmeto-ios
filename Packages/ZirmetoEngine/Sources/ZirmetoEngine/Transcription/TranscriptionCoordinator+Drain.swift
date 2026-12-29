@@ -114,15 +114,16 @@ extension TranscriptionCoordinator {
             // The runner ends the token right after this; an ended token never expires, so this is the drain's.
             guard let self else { return }
             self.background = nil
-            if self.active == nil && ((self.awaitingPostTranscriptionCompressions && !self.rerun) || self.state.queue.isEmpty) {
-                self.cancelPostTranscriptionCompressions()
-            } else {
+            self.cancelPostTranscriptionCompressions()
+            let onlyCompressing = self.active == nil
+                && ((self.awaitingPostTranscriptionCompressions && !self.rerun) || self.state.queue.isEmpty)
+            if !onlyCompressing {
                 self.systemStop()
             }
         }
     }
 
-    private func cancelPostTranscriptionCompressions() {
+    func cancelPostTranscriptionCompressions() {
         pendingCompressionQueue.removeAll()
         activeCompressionCancelled = true
         activeCompressionCancel?()
@@ -629,6 +630,7 @@ extension TranscriptionCoordinator {
     /// and pauses the job by the system itself.
     @discardableResult
     public func systemStop() -> Task<Void, Never>? {
+        cancelPostTranscriptionCompressions()
         let current = active
         current?.stop.stop(.pause(.system))
         setHold(.system)

@@ -245,6 +245,7 @@ public final class TranscriptionCoordinator {
     /// Stop from outside the note: holds the queue, then stops the running note with its progress.
     public func stopAll() {
         setHold(.user)
+        cancelPostTranscriptionCompressions()
         if let current = active { stop(current.noteID) }
     }
 
