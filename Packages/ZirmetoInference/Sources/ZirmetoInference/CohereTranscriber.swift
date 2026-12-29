@@ -429,7 +429,7 @@ public struct CohereTranscriber: Transcribing {
     private let languageClassifier: @Sendable () -> CohereLanguage.Classifier?
     private let availableMemory: @Sendable () -> Int64?
     private let physicalCores: @Sendable () -> Int
-    private let preferMetal: Bool
+    let preferMetal: Bool
     private let thread: InferenceThread
     private let nanoTime: @Sendable () -> UInt64
 
@@ -514,12 +514,39 @@ public struct CohereTranscriber: Transcribing {
         models.speechReady && models.detectorReady && models.verifier.isChecked(ModelCatalog.cohereNano, in: models.root)
     }
 
-    func recordingSession(url: URL, rate: Int, cancel: CancelFlag,
-                          restored: CohereCursorCheckpoint? = nil) throws -> CohereRecordingSession {
-        guard recordingAssetsReady, let vad = try models.checked(cancel: cancel) else { throw JobFailure.model }
+    static func eligibleCachedIdentities(in rawCache: any CohereRawCaching, preferMetal: Bool) -> [String] {
+        let prefix = "\(CohereTranscriber.modelIdentity);backend="
+        // Only skip loading when a unique cached backend is unambiguously eligible for `preferMetal`:
+        // a Metal-preferred run must not accept a stale CPU fallback cache without checking whether
+        // Metal is available again, and a CPU-forced run may only reuse CPU entries.
+        return rawCache.cachedIdentities(matchingPrefix: prefix).filter { candidate in
+            let backend = String(candidate.dropFirst(prefix.count))
+            return preferMetal
+                ? CohereTranscriber.isMetalBackend(backend)
+                : backend.lowercased() == "cpu"
+        }
+    }
+
+    func makeRecordingVADHandle(cancel: CancelFlag) throws -> CohereVADHandle? {
+        guard recordingAssetsReady, let vad = try models.checked(cancel: cancel) else { return nil }
         try cancel.check()
+        return try vadHandleFactory(vad)
+    }
+
+    func recordingSession(url: URL, rate: Int, cancel: CancelFlag,
+                          restored: CohereCursorCheckpoint? = nil,
+                          vadHandle: CohereVADHandle? = nil) throws -> CohereRecordingSession {
+        let resolvedVAD: CohereVADHandle
+        if let vadHandle {
+            guard recordingAssetsReady else { throw JobFailure.model }
+            try cancel.check()
+            resolvedVAD = vadHandle
+        } else {
+            guard let created = try makeRecordingVADHandle(cancel: cancel) else { throw JobFailure.model }
+            resolvedVAD = created
+        }
         return try CohereRecordingSession(
-            rate: rate, vad: try vadHandleFactory(vad), cache: rawCacheFactory(url),
+            rate: rate, vad: resolvedVAD, cache: rawCacheFactory(url),
             modelIdentity: Self.modelIdentity,
             makeDecoder: {
                 guard recordingAssetsReady else { throw JobFailure.model }
@@ -664,16 +691,7 @@ extension CohereTranscriber {
         }
 
         private func eligibleCachedIdentities() -> [String] {
-            let prefix = "\(CohereTranscriber.modelIdentity);backend="
-            // Only skip loading when a unique cached backend is unambiguously eligible for `preferMetal`:
-            // a Metal-preferred run must not accept a stale CPU fallback cache without checking whether
-            // Metal is available again, and a CPU-forced run may only reuse CPU entries.
-            return rawCache.cachedIdentities(matchingPrefix: prefix).filter { candidate in
-                let backend = String(candidate.dropFirst(prefix.count))
-                return preferMetal
-                    ? CohereTranscriber.isMetalBackend(backend)
-                    : backend.lowercased() == "cpu"
-            }
+            CohereTranscriber.eligibleCachedIdentities(in: rawCache, preferMetal: preferMetal)
         }
 
         func transcribe(_ request: TranscriptionRequest, cancel: CancelFlag,
@@ -985,79 +1003,32 @@ extension CohereTranscriber {
             cancel: CancelFlag
         ) throws -> ScanResult? {
             guard let detectorURL,
-                  let cursor = CohereCursorCheckpoint.load(from: cursorURL),
-                  cursor.version == CohereCursorCheckpoint.currentVersion,
-                  cursor.source == audioURL.lastPathComponent,
-                  cursor.sourceSampleRateHz == 48_000 || cursor.sourceSampleRateHz == 16_000,
-                  cursor.sourceFrame > 0,
-                  cursor.sourceFrame.isMultiple(of: Int64(cursor.sourceSampleRateHz)),
-                  cursor.gate.valid(at: cursor.processedSamples),
-                  cursor.retainedBase == cursor.gate.retainedStart,
-                  cursor.decodedRetainedPCM() != nil,
-                  let closedSpans = CohereClosedSpanLog.readPrefix(
-                      from: spansURL,
-                      count: cursor.closedSpanCount,
-                      byteLength: cursor.closedSpansByteLength
+                  let validated = try CohereCursorCheckpoint.validateResume(
+                      cursorURL: cursorURL,
+                      spansURL: spansURL,
+                      audioURL: audioURL,
+                      rawCache: rawCache,
+                      preferMetal: preferMetal,
+                      makeVADHandle: { try vadHandleFactory(detectorURL) },
+                      isCancelled: { cancel.isSet }
                   ),
-                  CohereCursorCheckpoint.hasValidSpans(closedSpans, processedSamples: cursor.processedSamples) else {
+                  let restoreVAD = validated.vadHandle.restore else {
                 return nil
             }
-
-            // If closed spans exist, every single one must already be valid in `rawCache` under a unique
-            // eligible backend identity; otherwise fall back to 0:00 so cold decode stays authoritative.
-            let verifiedIdentity: String?
-            if closedSpans.isEmpty {
-                verifiedIdentity = nil
-            } else {
-                let candidates = eligibleCachedIdentities()
-                guard candidates.count == 1, let candidate = candidates.first else { return nil }
-                for span in closedSpans {
-                    let key = CohereRawCacheKey(
-                        modelIdentity: candidate,
-                        pcmSha256: span.pcmSha256,
-                        sampleCount: span.endSample - span.startSample
-                    )
-                    guard let cached = rawCache.get(key), CohereRawCache.isValid(cached, key: key) else {
-                        return nil
-                    }
-                }
-                verifiedIdentity = candidate
-            }
-
-            // Verify CAF prefix SHA-256 over all source frames that contributed to the checkpoint state.
-            let lookahead = cursor.sourceSampleRateHz == 48_000 ? Int(LiveCAFReader.firLookaheadFrames) : 0
-            let minRequired = CommittedPrefix.minRequiredCafSourceFrames(
-                consumed16kSamples: UInt64(cursor.processedSamples),
-                sourceSampleRateHz: cursor.sourceSampleRateHz,
-                resamplerLookaheadFrames: lookahead
-            )
-            guard cursor.committedFrames >= max(UInt64(cursor.sourceFrame), minRequired) else { return nil }
-            guard let cafReader = try? LiveCAFReader(url: audioURL) else { return nil }
-            defer { cafReader.close() }
-            guard cafReader.sampleRate == cursor.sourceSampleRateHz,
-                  let available = try? cafReader.availableFrames(),
-                  available >= cursor.committedFrames else { return nil }
-            let actualPrefixSha: String
-            do {
-                actualPrefixSha = try cafReader.prefixSHA256(committedFrames: cursor.committedFrames,
-                                                             isCancelled: { cancel.isSet })
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                return nil
-            }
-            guard actualPrefixSha == cursor.prefixSha256 else { return nil }
-
-            let vadHandle = try vadHandleFactory(detectorURL)
-            guard vadHandle.identity == cursor.vadModelIdentity,
-                  let restoreVAD = vadHandle.restore else { return nil }
+            let cursor = validated.cursor
+            let closedSpans = validated.closedSpans
+            let verifiedIdentity = validated.verifiedIdentity
+            let vadHandle = validated.vadHandle
 
             guard let reader = try? WhistleAudioReader(url: audioURL, position: cursor.sourceFrame,
                                                        onRead: onAudioRead, checkCancellation: cancel.check),
                   reader.rate == cursor.sourceSampleRateHz,
                   reader.length >= cursor.sourceFrame else { return nil }
             let inputCount = reader.inputFrames(through: cursor.sourceFrame)
-            let expected = reader.rate == 16_000 ? inputCount : max(0, (inputCount - 49) / 3 + 1)
+            let expected = CohereCursorCheckpoint.expectedProcessedSamples(
+                sourceFrame: cursor.sourceFrame,
+                sampleRateHz: reader.rate
+            )
             guard inputCount == Int(cursor.sourceFrame), cursor.processedSamples == expected else { return nil }
 
             var resampler: WhistleResampler

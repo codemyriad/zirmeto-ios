@@ -453,6 +453,138 @@
       }
     },
     {
+      "id": "cohere-legacy-batch-restarts-verbatim",
+      "platform": "ios",
+      "description": "An unstyled pre-upgrade batch checkpoint restarts from frame zero with the frozen Verbatim style.",
+      "checkpoint": {
+        "origin": "batch",
+        "version": 1,
+        "source": "recording.caf",
+        "signature": "11526016:1795070000000",
+        "model": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+        "speakers": "d4e5f6a7b8c90123456789abcdef0123456789abcdef0123456789abcdef0123",
+        "doneMs": 120000,
+        "recognitionSampleCount": 1920000,
+        "totalMs": 0,
+        "resumedFromMs": 0,
+        "committedPrefix": null,
+        "workFiles": {
+          "clipsBytes": 64000
+        }
+      },
+      "expectedFile": {
+        "version": 1,
+        "source": "recording.caf",
+        "signature": "11526016:1795070000000",
+        "model": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+        "speakers": "d4e5f6a7b8c90123456789abcdef0123456789abcdef0123456789abcdef0123",
+        "prefixKind": "cafPcm16LeFrames",
+        "sourceSampleRateHz": 48000,
+        "resamplerLookaheadFrames": 48,
+        "finalizedUnitCount": 7200000,
+        "prefixSha256": "40250a3c77d3a1d126734461616db89fcbb096db06512e38cb509fc0e8b2929d",
+        "workFiles": {
+          "clipsBytes": 64000
+        },
+        "transcriptStyle": "verbatim"
+      },
+      "expectedDecision": {
+        "decision": "discardAndFullDecode",
+        "matchMode": null,
+        "reason": "styleMismatch",
+        "failUserJob": false
+      }
+    },
+    {
+      "id": "ios-cohere-batch-style-mismatch",
+      "platform": "ios",
+      "description": "A matching CAF file and bare iOS model revision cannot resume Verbatim words into a Clean job.",
+      "checkpoint": {
+        "origin": "batch",
+        "version": 1,
+        "source": "recording.caf",
+        "signature": "11526016:1795070000000",
+        "model": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+        "speakers": "d4e5f6a7b8c90123456789abcdef0123456789abcdef0123456789abcdef0123",
+        "doneMs": 120000,
+        "recognitionSampleCount": 1920000,
+        "totalMs": 0,
+        "resumedFromMs": 0,
+        "committedPrefix": null,
+        "workFiles": {
+          "clipsBytes": 64000
+        },
+        "transcriptStyle": "verbatim"
+      },
+      "expectedFile": {
+        "version": 1,
+        "source": "recording.caf",
+        "signature": "11526016:1795070000000",
+        "model": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+        "speakers": "d4e5f6a7b8c90123456789abcdef0123456789abcdef0123456789abcdef0123",
+        "prefixKind": "cafPcm16LeFrames",
+        "sourceSampleRateHz": 48000,
+        "resamplerLookaheadFrames": 48,
+        "finalizedUnitCount": 7200000,
+        "prefixSha256": "40250a3c77d3a1d126734461616db89fcbb096db06512e38cb509fc0e8b2929d",
+        "workFiles": {
+          "clipsBytes": 64000
+        },
+        "transcriptStyle": "clean"
+      },
+      "expectedDecision": {
+        "decision": "discardAndFullDecode",
+        "matchMode": null,
+        "reason": "styleMismatch",
+        "failUserJob": false
+      }
+    },
+    {
+      "id": "android-cohere-batch-style-mismatch",
+      "platform": "android",
+      "description": "A matching Opus file and Android engine identity cannot resume Verbatim words into a Clean job.",
+      "checkpoint": {
+        "origin": "batch",
+        "version": 2,
+        "source": "file:///data/user/0/io.codemyriad.zirmeto/files/audio.opus",
+        "signature": "320000:1795070000000",
+        "model": "cohere-nano:transcribe=fcdf11ce393741db1bf7a84c9d3b6d74c6684866;weights=96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81;vad=f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31;decoder=1;align=mixed-script-1",
+        "speakers": "d4e5f6a7b8c90123456789abcdef0123456789abcdef0123456789abcdef0123",
+        "doneMs": 120000,
+        "totalMs": 0,
+        "resumedFromMs": 0,
+        "committedPrefix": null,
+        "workFiles": {
+          "clipsBytes": 64000,
+          "wordLogBytes": 4096,
+          "audioBytes": 318400
+        },
+        "transcriptStyle": "verbatim"
+      },
+      "expectedFile": {
+        "version": 2,
+        "source": "file:///data/user/0/io.codemyriad.zirmeto/files/audio.opus",
+        "signature": "320000:1795070000000",
+        "model": "cohere-nano:transcribe=fcdf11ce393741db1bf7a84c9d3b6d74c6684866;weights=96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81;vad=f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31;decoder=1;align=mixed-script-1",
+        "speakers": "d4e5f6a7b8c90123456789abcdef0123456789abcdef0123456789abcdef0123",
+        "prefixKind": "oggOpusCommittedBytes",
+        "finalizedUnitCount": 412512,
+        "prefixSha256": "8effb37a40fe690d9a5ffc373bf0e03aa7781c44a91c6e426cbfcae8d7046fed",
+        "workFiles": {
+          "clipsBytes": 64000,
+          "wordLogBytes": 4096,
+          "audioBytes": 318400
+        },
+        "transcriptStyle": "clean"
+      },
+      "expectedDecision": {
+        "decision": "discardAndFullDecode",
+        "matchMode": null,
+        "reason": "styleMismatch",
+        "failUserJob": false
+      }
+    },
+    {
       "id": "ios-caf-buggy-16khz-cursor-as-caf-frames-rejected",
       "platform": "ios",
       "description": "Equating 48 kHz CAF committedUnitCount with 16 kHz RecognitionCheckpoint.position (1,920,000 = only 40 s of 48 kHz audio) is rejected with prefixCoverageInsufficient even when those 40 s hash identically.",

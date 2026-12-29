@@ -1,4 +1,4 @@
-// Generated from shared UX revision 610fbf2312cb30b3bc761c205844483fcec3640c; do not edit.
+// Generated from shared UX revision 03bf7f013e169c3898c744297b0218037cd638f0; do not edit.
 import Foundation
 import ZirmetoNotebook
 
