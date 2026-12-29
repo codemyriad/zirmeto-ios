@@ -697,17 +697,21 @@ import ZirmetoWhistle
         #expect(await !transcriber(gpu: false).leavesProcessorFree(url: url, durationMs: 100_000))
         #expect(await !transcriber(preferMetal: false).leavesProcessorFree(url: url, durationMs: 100_000))
 
-        for (followedSeconds, expected) in [(75, true), (76, false), (100, false)] {
+        let rate = CohereFinal.rate
+        // The last three are damaged: negative, past the end of the recording, and too large to turn into a time.
+        let cases = [(75 * rate, true), (76 * rate, false), (100 * rate, false), (101 * rate, false),
+                     (-1, true), (102 * rate, true), (Int.max, true)]
+        for (followedSamples, expected) in cases {
             try CohereCursorCheckpoint(
                 version: CohereCursorCheckpoint.currentVersion, source: "capture.caf", sourceSampleRateHz: 48_000,
-                sourceFrame: Int64(followedSeconds) * 48_000, committedFrames: UInt64(followedSeconds) * 48_000,
+                sourceFrame: 48_000, committedFrames: 48_000,
                 prefixSha256: String(repeating: "a", count: 64), vadModelIdentity: "test",
-                processedSamples: followedSeconds * CohereFinal.rate, gate: WhistleSpeechGate(),
+                processedSamples: followedSamples, gate: WhistleSpeechGate(),
                 fir: try WhistleResampler(rate: 48_000).state, vad: Self.makeZeroVADState(),
-                retainedBase: followedSeconds * CohereFinal.rate, retainedPCM: Data(), closedSpanCount: 0,
+                retainedBase: followedSamples, retainedPCM: Data(), closedSpanCount: 0,
                 closedSpansByteLength: 0
             ).save(to: CohereCursorCheckpoint.defaultURL(forAudioURL: url))
-            #expect(await transcriber().leavesProcessorFree(url: url, durationMs: 100_000) == expected)
+            #expect(await transcriber().leavesProcessorFree(url: url, durationMs: 100_000) == expected, "\(followedSamples)")
         }
     }
 

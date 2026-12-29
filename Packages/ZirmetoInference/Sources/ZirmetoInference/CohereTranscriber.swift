@@ -568,8 +568,11 @@ public struct CohereTranscriber: Transcribing {
     /// it is left: its words are soon ready, and hearing the speakers apart from them reads the audio once more.
     public func leavesProcessorFree(url: URL, durationMs: Int64) async -> Bool {
         guard preferMetal, runtime.usesGPU() else { return false }
-        guard let cursor = CohereCursorCheckpoint.load(from: cursorURLFactory(url)) else { return true }
+        // The checkpoint is fully checked only when the words resume. A position it cannot have counts as none.
+        guard let cursor = CohereCursorCheckpoint.load(from: cursorURLFactory(url)),
+              (0...Limits.maxSamples).contains(cursor.processedSamples) else { return true }
         let followedMs = Int64(cursor.processedSamples) * 1000 / Int64(CohereFinal.rate)
+        guard durationMs == 0 || followedMs <= durationMs + 1000 else { return true }
         return (durationMs - followedMs) * 4 >= durationMs
     }
 
@@ -1153,12 +1156,14 @@ extension CohereTranscriber {
             guard lower >= baseSample else { throw TranscriptionError.failed(.open) }
             try handle.seek(toOffset: UInt64(lower - baseSample) * UInt64(MemoryLayout<Float>.stride))
             let byteCount = count * MemoryLayout<Float>.stride
-            guard let data = try handle.read(upToCount: byteCount), data.count == byteCount else {
-                throw TranscriptionError.failed(.open)
+            return try autoreleasepool {
+                guard let data = try handle.read(upToCount: byteCount), data.count == byteCount else {
+                    throw TranscriptionError.failed(.open)
+                }
+                var out = [Float](repeating: 0, count: count)
+                _ = out.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+                return out
             }
-            var out = [Float](repeating: 0, count: count)
-            _ = out.withUnsafeMutableBytes { data.copyBytes(to: $0) }
-            return out
         }
 
         deinit {
