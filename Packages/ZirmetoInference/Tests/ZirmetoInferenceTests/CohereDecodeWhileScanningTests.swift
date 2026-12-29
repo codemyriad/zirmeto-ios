@@ -1,0 +1,393 @@
+import AVFoundation
+import Foundation
+import Synchronization
+import Testing
+import ZirmetoCore
+import ZirmetoEngine
+@testable import ZirmetoInference
+import ZirmetoNotebook
+
+/// Cohere on the GPU decodes each passage while the rest of the recording is still scanned. The order of the two
+/// threads is forced with latches, never with sleeps.
+///
+/// The recording is 35 s of one tone, all voiced: two passages that the scan closes at the 15 s limit, and a last one
+/// that ends with the audio. The scan reads whole seconds, so the first passage is announced after detector frame 500
+/// and the second after frame 968.
+@Suite struct CohereDecodeWhileScanningTests {
+    private static let frameAfterFirstPassage = 501
+    private static let frameAfterSecondPassage = 969
+
+    private struct ScanBroke: Error {}
+
+    /// Opened once, for every waiter. The time limit only keeps a broken build from hanging.
+    private final class Latch: Sendable {
+        private let semaphore = DispatchSemaphore(value: 0)
+
+        func open() { semaphore.signal() }
+
+        func wait() {
+            guard semaphore.wait(timeout: .now() + 60) == .success else {
+                Issue.record("Nothing opened the latch.")
+                return
+            }
+            semaphore.signal()
+        }
+    }
+
+    private final class Log<Entry: Sendable>: Sendable {
+        private let list = Mutex<[Entry]>([])
+        var entries: [Entry] { list.withLock { $0 } }
+        /// How many entries there are with this one.
+        @discardableResult func add(_ entry: Entry) -> Int {
+            list.withLock { $0.append(entry); return $0.count }
+        }
+    }
+
+    /// Lives as long as a scan holds its detector.
+    private final class Detector: Sendable {
+        private let frames = Mutex(0)
+        private let onEnd: @Sendable () -> Void
+
+        init(onEnd: @escaping @Sendable () -> Void) { self.onEnd = onEnd }
+
+        deinit { onEnd() }
+
+        /// The number of this frame, from 1.
+        func nextFrame() -> Int { frames.withLock { $0 += 1; return $0 } }
+    }
+
+    private final class FakeDecoder: CohereDecoding {
+        let selectedBackend: String
+        private let run: @Sendable ([Float]) throws -> CohereRecognizedWords
+
+        init(backend: String, run: @escaping @Sendable ([Float]) throws -> CohereRecognizedWords) {
+            selectedBackend = backend
+            self.run = run
+        }
+
+        func decode(_ samples: [Float], language: String?) throws -> CohereRecognizedWords { try run(samples) }
+    }
+
+    /// A cache that keeps nothing, as one on a full disk.
+    private struct FullCache: CohereRawCaching {
+        func get(_ key: CohereRawCacheKey) -> CohereRecognizedWords? { nil }
+        func set(_ value: CohereRecognizedWords, for key: CohereRawCacheKey) {}
+    }
+
+    private final class Fixture: Sendable {
+        let root: URL
+        let audio: URL
+        let verifier: ModelVerifier
+        /// The passages given to the GPU's decoder, by their PCM.
+        let decoded = Log<String>()
+        /// `preferMetal` of every decoder opened.
+        let opened = Log<Bool>()
+        let events = Log<TranscriptionEvent>()
+        private let scans = Mutex(0)
+        private let start: [Float]
+
+        /// Whether a scan still holds its detector.
+        var scanning: Bool { scans.withLock { $0 > 0 } }
+
+        init(seconds: Int = 35) throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-overlap-\(UUID().uuidString)", isDirectory: true)
+            audio = root.appendingPathComponent("audio.wav")
+            verifier = ModelVerifier { _, _, _ in String(repeating: "0", count: 64) }
+            for model in [ModelCatalog.cohereNano, ModelCatalog.vad] {
+                try HeadStartPrecomputeTests.installSparseModel(model, in: root)
+                verifier.markVerified(model, in: root)
+            }
+            // The amplitude is this fixture's own, so that its spool file can be told from those of other tests.
+            let amplitude = Float.random(in: 0.2..<0.5)
+            let step: Double = 2 * Double.pi * 440 / 16_000
+            var samples: [Float] = []
+            for index in 0..<(seconds * 16_000) {
+                let value = Float(sin(step * Double(index)))
+                samples.append(amplitude * value)
+            }
+            start = Array(samples.prefix(4_096))
+            let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1,
+                                                    interleaved: false))
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)))
+            buffer.frameLength = AVAudioFrameCount(samples.count)
+            let channel = try #require(buffer.floatChannelData?.pointee)
+            for (index, sample) in samples.enumerated() { channel[index] = sample }
+            let file = try AVAudioFile(forWriting: audio, settings: format.settings, commonFormat: .pcmFormatFloat32,
+                                       interleaved: false)
+            try file.write(from: buffer)
+        }
+
+        deinit { try? FileManager.default.removeItem(at: root) }
+
+        /// This recording's spool files in the temporary folder.
+        func spools() -> Int {
+            let expected = start.withUnsafeBytes { Data($0) }
+            let folder = FileManager.default.temporaryDirectory
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return names.filter { name in
+                guard name.hasPrefix("cohere-pcm-"),
+                      let file = try? FileHandle(forReadingFrom: folder.appendingPathComponent(name)) else { return false }
+                defer { try? file.close() }
+                return (try? file.read(upToCount: expected.count)) == expected
+            }.count
+        }
+
+        /// Two words named after the passage's PCM.
+        static func words(_ samples: [Float], partial: Bool = false) -> CohereRecognizedWords {
+            let tag = String(CohereFinal.pcmSHA256(samples).prefix(8))
+            return CohereRecognizedWords(text: "a\(tag) b\(tag)", words: [
+                CohereRawWord(text: "a\(tag)", startMs: 100, endMs: 400),
+                CohereRawWord(text: "b\(tag)", startMs: 500, endMs: 900),
+            ], partial: partial)
+        }
+
+        /// `onDecode` gets the number of the decode, from 1; `onFrame` the number of the detector's frame.
+        func transcribe(
+            gpu: Bool = true, backend: String = "metal", cache: any CohereRawCaching = CohereRawCache(),
+            speech: Float = 1, memory: @escaping @Sendable () -> Int64? = { 2 << 30 },
+            onOpen: @escaping @Sendable (CohereConfig) throws -> Void = { _ in },
+            onFrame: @escaping @Sendable (Int) throws -> Void = { _ in },
+            onDecode: @escaping @Sendable (Int, [Float]) throws -> CohereRecognizedWords = { Fixture.words($1) }
+        ) async throws -> TranscriptionResult {
+            let runtime = CohereSpeechRuntime(makeDecoder: { config in
+                self.opened.add(config.preferMetal)
+                try onOpen(config)
+                guard config.preferMetal else { return FakeDecoder(backend: "cpu") { Fixture.words($0) } }
+                return FakeDecoder(backend: backend) { samples in
+                    try onDecode(self.decoded.add(CohereFinal.pcmSHA256(samples)), samples)
+                }
+            }, makeDetector: { _ in throw JobFailure.model }, usesGPU: { gpu })
+            let transcriber = CohereTranscriber(
+                models: .init(root: root, verifier: verifier), runtime: runtime, rawCacheFactory: { _ in cache },
+                vadFactory: { _ in
+                    self.scans.withLock { $0 += 1 }
+                    let detector = Detector { self.scans.withLock { $0 -= 1 } }
+                    return { _ in
+                        try onFrame(detector.nextFrame())
+                        return speech
+                    }
+                },
+                languageClassifier: { nil }, availableMemory: memory, physicalCores: { 4 },
+                thread: InferenceThread(name: "test speech"), nanoTime: { 0 }
+            )
+            return try await transcriber.transcribe(
+                TranscriptionRequest(url: audio, language: "", allowDownload: false)
+            ) { self.events.add($0) }
+        }
+    }
+
+    /// Every segment and word gets a new id in every run.
+    private static func withoutIDs(_ result: TranscriptionResult) -> TranscriptionResult {
+        let id = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        var result = result
+        for segment in result.segments.indices {
+            result.segments[segment].id = id
+            for word in result.segments[segment].words.indices { result.segments[segment].words[word].id = id }
+        }
+        return result
+    }
+
+    @Test func passagesAreDecodedWhileTheScanGoesOnWithTheSameResult() async throws {
+        let sequential = try Fixture(), overlapped = try Fixture()
+        let firstDecode = Latch(), secondPassage = Latch()
+        let decoding = Mutex(false)
+        _ = try await overlapped.transcribe(memory: {
+            // A window's own memory is not a shortage for the scan.
+            decoding.withLock { $0 } ? 1 : 2 << 30
+        }, onFrame: { frame in
+            if frame == Self.frameAfterFirstPassage { firstDecode.wait() }
+            if frame == Self.frameAfterSecondPassage { secondPassage.open() }
+        }, onDecode: { number, samples in
+            if number == 1 {
+                #expect(overlapped.scanning)
+                #expect(overlapped.spools() == 1)
+                decoding.withLock { $0 = true }
+                firstDecode.open()
+                secondPassage.wait()
+                decoding.withLock { $0 = false }
+            }
+            return Fixture.words(samples)
+        })
+        #expect(overlapped.decoded.entries.count == 3)
+        #expect(Set(overlapped.decoded.entries).count == 3)
+        #expect(overlapped.opened.entries == [true])
+        #expect(!overlapped.scanning)
+        #expect(overlapped.spools() == 0)
+
+        let progress = overlapped.events.entries.compactMap { event -> (done: Double, total: Double)? in
+            if case .progress(let done, let total) = event { (done, total) } else { nil }
+        }
+        #expect(progress.first?.done == 0)
+        #expect(progress.allSatisfy { $0.total == 35 })
+        #expect(zip(progress, progress.dropFirst()).allSatisfy { $0.done <= $1.done })
+        #expect(progress.last?.done == 35)
+
+        // The same recording, one step after the other and then both at once.
+        let before = try await sequential.transcribe(gpu: false)
+        let after = try await sequential.transcribe()
+        #expect(Self.withoutIDs(before) == Self.withoutIDs(after))
+        #expect(before.segments.flatMap(\.words).count == 6)
+        let passages = sequential.decoded.entries
+        #expect(passages.count == 6)
+        #expect(Array(passages.prefix(3)) == Array(passages.suffix(3)))
+    }
+
+    @Test func aCacheThatKeepsNothingDoesNotCostASecondDecode() async throws {
+        let fixture = try Fixture()
+        let decoded = Latch()
+        let result = try await fixture.transcribe(cache: FullCache(), onFrame: {
+            if $0 == Self.frameAfterFirstPassage { decoded.wait() }
+        }, onDecode: { _, samples in
+            decoded.open()
+            return Fixture.words(samples)
+        })
+        #expect(result.segments.flatMap(\.words).count == 6)
+        #expect(fixture.decoded.entries.count == 3)
+        #expect(Set(fixture.decoded.entries).count == 3)
+    }
+
+    @Test func aCancelEndsBothAndRemovesTheSpool() async throws {
+        let fixture = try Fixture()
+        let started = LiveTranscriptionGuardTests.EventGate(), cancelled = Latch()
+        let task = Task {
+            try await fixture.transcribe(onFrame: {
+                if $0 == Self.frameAfterFirstPassage { cancelled.wait() }
+            }, onDecode: { _, samples in
+                started.signal()
+                cancelled.wait()
+                return Fixture.words(samples)
+            })
+        }
+        await started.wait()
+        #expect(fixture.scanning)
+        #expect(fixture.spools() == 1)
+        task.cancel()
+        cancelled.open()
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        #expect(!fixture.scanning)
+        #expect(fixture.spools() == 0)
+        #expect(fixture.decoded.entries.count == 1)
+    }
+
+    @Test func aScanThatFailsDuringADecodeGivesItsOwnError() async throws {
+        let fixture = try Fixture()
+        let decoding = Latch(), failing = Latch()
+        await #expect(throws: ScanBroke.self) {
+            _ = try await fixture.transcribe(onFrame: {
+                guard $0 == Self.frameAfterFirstPassage else { return }
+                decoding.wait()
+                failing.open()
+                throw ScanBroke()
+            }, onDecode: { _, samples in
+                decoding.open()
+                failing.wait()
+                return Fixture.words(samples)
+            })
+        }
+        #expect(!fixture.scanning)
+        #expect(fixture.spools() == 0)
+        #expect(fixture.decoded.entries.count == 1)
+    }
+
+    @Test func aDecoderThatFailsDuringTheScanGivesTheSameFailureAsAfterIt() async throws {
+        for gpu in [true, false] {
+            let untimed = try Fixture(), decoding = Latch()
+            await #expect(throws: JobFailure.timings) {
+                _ = try await untimed.transcribe(gpu: gpu, onFrame: {
+                    if gpu, $0 == Self.frameAfterFirstPassage { decoding.wait() }
+                }, onDecode: { _, _ in
+                    #expect(untimed.scanning == gpu)
+                    decoding.open()
+                    return CohereRecognizedWords(text: "no times", words: [])
+                })
+            }
+            #expect(untimed.decoded.entries.count == 1)
+            #expect(!untimed.scanning)
+            #expect(untimed.spools() == 0)
+
+            let unopened = try Fixture(), opening = Latch()
+            await #expect(throws: JobFailure.model) {
+                _ = try await unopened.transcribe(gpu: gpu, onOpen: { _ in
+                    #expect(unopened.scanning == gpu)
+                    opening.open()
+                    throw ScanBroke()
+                }, onFrame: {
+                    if gpu, $0 == Self.frameAfterFirstPassage { opening.wait() }
+                })
+            }
+            #expect(!unopened.scanning)
+            #expect(unopened.spools() == 0)
+        }
+    }
+
+    @Test func aPartialPassageIsDecodedOnceAndRecoveredAfterTheScan() async throws {
+        let fixture = try Fixture()
+        let cache = CohereRawCache(), decoding = Latch()
+        let result = try await fixture.transcribe(cache: cache, onOpen: { config in
+            if !config.preferMetal { #expect(!fixture.scanning) }
+        }, onFrame: {
+            if $0 == Self.frameAfterFirstPassage { decoding.wait() }
+        }, onDecode: { number, samples in
+            decoding.open()
+            return number == 1 ? CohereRecognizedWords(text: "again again", words: [], partial: true) : Fixture.words(samples)
+        })
+        #expect(result.segments.flatMap(\.words).count == 6)
+        #expect(fixture.decoded.entries.count == 3)
+        #expect(fixture.opened.entries == [true, false], "the processor recovers the passage")
+
+        // Only the two complete passages are in the cache: the first is decoded again by the next run.
+        _ = try await fixture.transcribe(cache: cache)
+        #expect(fixture.decoded.entries.count == 4)
+        #expect(fixture.decoded.entries.last == fixture.decoded.entries.first)
+    }
+
+    @Test func theProcessorDecodesOnlyAfterTheScan() async throws {
+        // A device without a usable GPU, and a model that the GPU refused.
+        for gpu in [false, true] {
+            let fixture = try Fixture()
+            let result = try await fixture.transcribe(gpu: gpu, backend: "cpu", onDecode: { _, samples in
+                #expect(!fixture.scanning)
+                #expect(fixture.events.entries.contains(.decodingOnProcessor))
+                return Fixture.words(samples)
+            })
+            #expect(result.segments.flatMap(\.words).count == 6)
+            #expect(fixture.decoded.entries.count == 3)
+            #expect(fixture.opened.entries.count == 1)
+            #expect(fixture.events.entries.filter { $0 == .decodingOnProcessor }.count == 1)
+        }
+    }
+
+    @Test func aSilentRecordingNeverOpensTheDecoder() async throws {
+        let fixture = try Fixture(seconds: 20)
+        let result = try await fixture.transcribe(speech: 0)
+        #expect(result.segments.isEmpty)
+        #expect(fixture.opened.entries.isEmpty)
+        #expect(fixture.events.entries.last == .progress(done: 20, total: 20))
+    }
+
+    @Test func cachedPassagesDoNotOpenTheDecoder() async throws {
+        let fixture = try Fixture()
+        let cache = CohereRawCache()
+        let first = try await fixture.transcribe(cache: cache)
+        #expect(fixture.opened.entries.count == 1)
+        let second = try await fixture.transcribe(cache: cache)
+        #expect(Self.withoutIDs(first) == Self.withoutIDs(second))
+        #expect(fixture.opened.entries.count == 1)
+        #expect(fixture.decoded.entries.count == 3)
+    }
+
+    @Test func tooLittleMemoryForTheModelFailsWithoutOpeningIt() async throws {
+        let fixture = try Fixture()
+        let short = Mutex(false)
+        await #expect(throws: JobFailure.memory) {
+            _ = try await fixture.transcribe(memory: {
+                short.withLock { $0 } ? CohereMemory.beforeLoadBytes - 1 : 2 << 30
+            }, onFrame: {
+                // Before the end of the block that closes the first passage.
+                if $0 == Self.frameAfterFirstPassage - 1 { short.withLock { $0 = true } }
+            })
+        }
+        #expect(fixture.opened.entries.isEmpty)
+        #expect(fixture.spools() == 0)
+    }
+}
