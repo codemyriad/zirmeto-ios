@@ -1,5 +1,6 @@
 import XCTest
 import AVFoundation
+import Synchronization
 import ZirmetoNotebook
 import ZirmetoEngine
 import ZirmetoEngineTesting
@@ -113,7 +114,7 @@ import ZirmetoEngineTesting
         XCTAssertFalse(test.graph.processing.state.isQueued(note.id), "recovery never queues")
     }
 
-    func testADirectoryThatKeptItsAudioIsRebuiltBeforeTheLibraryLoads() async throws {
+    func testADirectoryThatKeptItsAudioIsRebuiltBeforeTheLibraryShows() async throws {
         let test = TestGraph(); defer { test.tearDown() }
         let id = UUID()
         let folder = test.root.appendingPathComponent(id.uuidString, isDirectory: true)
@@ -127,6 +128,26 @@ import ZirmetoEngineTesting
         XCTAssertEqual(note.duration, 2, accuracy: 0.01)
         XCTAssertEqual(test.graph.library.unreadableCount, 0)
         XCTAssertEqual(test.graph.recording.recovered.map(\.noteID), [id], "reported as a recovered recording")
+    }
+
+    func testALaunchDecodesEachNoteOnce() async throws {
+        let test = TestGraph(); defer { test.tearDown() }
+        let repository = try NoteRepository(root: test.root)
+        let notes = (0..<3).map { Note(title: "Meeting \($0)") }
+        for note in notes { try repository.save(note) }
+        let bare = UUID()
+        try FileManager.default.createDirectory(at: repository.directory(for: bare), withIntermediateDirectories: true)
+        try writeCapture(to: repository.directory(for: bare).appendingPathComponent("capture.caf"))
+
+        let decodes = Mutex<[UUID: Int]>([:])
+        await Note.$onDecode.withValue({ id in decodes.withLock { $0[id, default: 0] += 1 } }) {
+            _ = await test.graph.start()
+        }
+        let counts = decodes.withLock { $0 }
+        XCTAssertEqual(counts, Dictionary(uniqueKeysWithValues: notes.map { ($0.id, 1) }),
+                       "one decode per note, none for a rebuilt one")
+        XCTAssertEqual(Set(test.graph.library.notes.map(\.id)), Set(notes.map(\.id) + [bare]))
+        XCTAssertEqual(test.graph.library.unreadableCount, 0)
     }
 
     func testFinishingARecordingOpensItsNoteCompressesAndQueuesIt() async throws {

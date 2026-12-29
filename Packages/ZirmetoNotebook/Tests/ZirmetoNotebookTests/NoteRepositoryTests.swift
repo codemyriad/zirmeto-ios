@@ -30,9 +30,14 @@ import Testing
             { let id = UUID(); return try write(note(id: id, audio: "note.json"), id: id) }(),
             write("not json"),
         ]
+        let missing = root.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: missing, withIntermediateDirectories: true)
         let report = try repository.load()
         #expect(report.notes.map(\.id) == [good])
-        #expect(report.unreadableCount == rejected.count)
+        #expect(report.unreadableCount == rejected.count + 1)
+        let damaged = try #require(rejected.last)
+        #expect(Set(report.damaged.map(\.lastPathComponent)) == [damaged.lastPathComponent, missing.lastPathComponent],
+                "only a note.json that is missing or not a note may be rebuilt")
         for folder in rejected {
             #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("note.json").path))
         }

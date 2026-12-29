@@ -135,10 +135,9 @@ import ZirmetoNotebook
 
     // MARK: Launch
 
-    /// Before the notes are read: notes for directories that kept their audio but lost `note.json`.
-    func rebuildBareDirectories() async {
-        guard let root = library.root, let repository = try? NoteRepository(root: root) else { return }
-        rebuilt = await recovery.rebuild(in: repository)
+    /// While the library loads: notes for directories that kept their audio but lost `note.json`.
+    func rebuildBareDirectories(in store: NoteStore) async {
+        rebuilt = await recovery.rebuild(in: store)
     }
 
     /// After: repairs the captures that were live when Zirmeto closed, and reports them with the rebuilt notes.
