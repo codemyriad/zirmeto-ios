@@ -225,7 +225,7 @@ import ZirmetoNotebook
     }
 
     /// The diarizer beside the words and the rest after them find what the whole-file analysis finds, with the same
-    /// windows, turn policy and workers, and the diarizer runs once, off the thread that decodes the words.
+    /// windows and turn policy, with a worker less, and the diarizer runs once, off the thread that decodes the words.
     @Test func listeningBeforeTheWordsAreKnownFindsTheSameSpeakers() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try install(ModelCatalog.diarization)
@@ -254,7 +254,7 @@ import ZirmetoNotebook
             + Array(repeating: "Zirmeto speakers", count: 3)
         #expect(threads.withLock { $0 } == expectedThreads)
         let opens = opened.withLock { $0 }
-        #expect(opens.count == 2 && opens.first == opens.last, "the same workers and turn policy")
+        #expect(opens == ["4 \(whole.turnPolicy)", "3 \(whole.turnPolicy)"], "the same turn policy")
         #expect(fractions.withLock { $0 }.count == 3 && fractions.withLock { $0 }.last == 1)
 
         let wholePrefix = try #require(Self.runPrefix(whole)), splitPrefix = try #require(Self.runPrefix(split))
@@ -270,7 +270,7 @@ import ZirmetoNotebook
         try #require(clips.count == 2)
         #expect(clips[0] == clips[1], "the voice clips are picked with the words")
         #expect(split.elapsedMs == whole.elapsedMs)
-        #expect(split.diarizerThreads == whole.diarizerThreads && split.turnPolicy == whole.turnPolicy)
+        #expect(whole.diarizerThreads == 4 && split.diarizerThreads == 3 && split.turnPolicy == whole.turnPolicy)
         #expect(split.streaming && split.transcript == nil)
     }
 

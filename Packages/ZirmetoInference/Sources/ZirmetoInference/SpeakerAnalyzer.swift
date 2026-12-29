@@ -56,6 +56,9 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         }
     }
 
+    /// The most workers beside the words. On an A14 a fourth took more processor time and the job was no faster.
+    static let threadsBesideWords: Int32 = 3
+
     /// The extra CPU time is worthwhile only on external power, with room for four workers.
     /// Choose once per file before queuing on the inference thread.
     /// The streaming engines used for recording and checkpoint restores keep two workers.
@@ -175,7 +178,8 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         guard runtime.linked, models.diarizerReady,
               try await checkModels(on: listenThread).diarizer == .passed else { return nil }
         let engines = Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint,
-                              thread: listenThread, diarizerThreads: await fileThreads(), turnPolicy: .shortReplies)
+                              thread: listenThread, diarizerThreads: min(Self.threadsBesideWords, await fileThreads()),
+                              turnPolicy: .shortReplies)
         let memory = availableMemory, cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await listenThread.run {
