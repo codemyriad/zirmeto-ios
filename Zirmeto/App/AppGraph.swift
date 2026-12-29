@@ -632,9 +632,8 @@ import ZirmetoWhistle
         }
         #endif
         startup.register(.load) { [backup] in try await backup.start() }
-        startup.register(.load) { [recording] in await recording.rebuildBareDirectories() }
-        startup.register(.load) { [library, voices, noticeCenter] in
-            await library.load()
+        startup.register(.load) { [library, recording, voices, noticeCenter] in
+            await library.load(rebuild: { await recording.rebuildBareDirectories(in: $0) })
             if library.loadFailure == nil { await voices.load() }
             await noticeCenter.refresh()
         }

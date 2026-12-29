@@ -99,8 +99,9 @@ The app is in Swift 6 language mode with strict concurrency.
 `Startup` runs its hooks once, in fixed slots. A failing hook is reported, and the next slot still runs. Screens and
 imports wait for `startup.ready()`.
 
-1. `load`: the UI-test seed (Debug), then rebuilding bare note directories from their audio, then reading the notes,
-   the saved voices and the notice facts.
+1. `load`: the UI-test seed (Debug), then reading the notes, each `note.json` once, then the saved voices and the
+   notice facts. Before the notes show, the directories whose `note.json` was missing or damaged are rebuilt from
+   their audio.
 2. `recover`: repairing captures that were live when Zirmeto closed (`CAFRepair`), sealing them plain or unplayable.
 3. `reconcile`: bringing `jobs.json` in line with the notes. A job that was running is queued again, or paused by the
    system under a stored `system` hold. Notes that claimed a job they do not have are set back.

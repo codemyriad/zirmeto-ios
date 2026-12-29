@@ -3,7 +3,7 @@ import ZirmetoNotebook
 
 /// Finishes the recordings a crash or a kill left open. Runs at launch, before a new recording can begin.
 ///
-/// - `rebuild(in:)`, before the notes are read: a note directory that holds audio but whose `note.json` is missing or
+/// - `rebuild(in:)`, once the notes are read: a note directory that holds audio but whose `note.json` is missing or
 ///   damaged gets a new note, "Recovered recording 8 Oct", origin `recovered`. The damaged file is kept beside it as
 ///   `note.json.corrupt-<ms>`. A `note.json` from a newer Zirmeto, or one that is readable but refused, is left alone.
 /// - `recover(in:activeNoteID:)`, after: every live note except the one recording now gets its capture repaired and
@@ -35,15 +35,14 @@ public struct CaptureRecovery: Sendable {
 
     // MARK: Rebuild
 
-    /// Writes a note for each directory under `repository.root` that has audio and no readable `note.json`. Returns
-    /// them oldest first, for the "recording recovered" notice.
+    /// Writes a note for each directory `store`'s load reported damaged that has audio. The load's report is the check,
+    /// so no `note.json` is decoded again. Returns them oldest first, for the "recording recovered" notice.
     @discardableResult
-    public func rebuild(in repository: NoteRepository) async -> [RecoveredRecording] {
+    public func rebuild(in store: NoteStore) async -> [RecoveredRecording] {
         let fileManager = FileManager.default
-        guard let folders = try? fileManager.contentsOfDirectory(at: repository.root, includingPropertiesForKeys: nil) else { return [] }
         var rebuilt: [RecoveredRecording] = []
-        for folder in folders.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            guard let id = UUID(uuidString: folder.lastPathComponent), needsRebuild(folder),
+        for folder in await store.loadReport.damaged {
+            guard let id = UUID(uuidString: folder.lastPathComponent),
                   let audioFile = Self.audioFile(in: folder) else { continue }
             let metadata = folder.appendingPathComponent(NoteRepository.metadataFilename)
             let now = clock.now
@@ -82,29 +81,13 @@ public struct CaptureRecovery: Sendable {
                 apply(candidate.finished, to: &note)
             }
             do {
-                try repository.save(note)
+                try await store.saveRebuilt(note)
                 rebuilt.append(RecoveredRecording(noteID: id, createdAt: createdAt, recoveredAt: now, duration: note.duration))
             } catch {
                 continue // The files stay; the next launch tries again.
             }
         }
         return rebuilt.sorted { $0.createdAt < $1.createdAt }
-    }
-
-    /// A missing `note.json`, or one that is not a note at all. A note from a newer Zirmeto, or one refused for its
-    /// content, is not damaged and stays as it is.
-    private func needsRebuild(_ folder: URL) -> Bool {
-        let metadata = folder.appendingPathComponent(NoteRepository.metadataFilename)
-        guard FileManager.default.fileExists(atPath: metadata.path) else { return true }
-        guard let data = try? Data(contentsOf: metadata) else { return false }
-        do {
-            _ = try JSONDecoder().decode(Note.self, from: data)
-            return false
-        } catch is DecodingError {
-            return true
-        } catch {
-            return false
-        }
     }
 
     /// The recording's own files first, then any other audio file a note may point at.

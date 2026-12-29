@@ -86,6 +86,11 @@ public struct Note: Identifiable, Hashable, Sendable {
     public var text: String { transcript.map(\.text).joined(separator: " ") }
     public var wordCount: Int { text.split(whereSeparator: \.isWhitespace).count }
     public var isRecording: Bool { audio == .live }
+
+    #if DEBUG
+    /// Hears the id of each note decoded by the task that sets it, so a test can count a launch's decodes.
+    @TaskLocal public static var onDecode: (@Sendable (UUID) -> Void)?
+    #endif
 }
 
 public enum NoteDecodingError: Error, Equatable {
@@ -106,6 +111,9 @@ extension Note: Codable {
         let schema = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         guard (1...Self.schemaVersion).contains(schema) else { throw NoteDecodingError.unsupportedSchema(schema) }
         id = try c.decode(UUID.self, forKey: .id)
+        #if DEBUG
+        Self.onDecode?(id)
+        #endif
         title = try c.decode(String.self, forKey: .title)
         // Missing or unknown provenance protects the title.
         titleSource = (try? c.decodeIfPresent(NoteTitleSource.self, forKey: .titleSource)) ?? .user

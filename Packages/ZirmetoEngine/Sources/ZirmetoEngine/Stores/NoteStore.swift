@@ -75,6 +75,17 @@ public actor NoteStore {
         return report
     }
 
+    /// Saves a note rebuilt for a directory the last load reported damaged, and moves it to the notes of `loadReport`.
+    public func saveRebuilt(_ note: Note) throws {
+        try save(note)
+        let name = note.id.uuidString
+        loadReport.unreadable.removeAll { $0.lastPathComponent == name }
+        loadReport.damaged.removeAll { $0.lastPathComponent == name }
+        loadReport.notes.removeAll { $0.id == note.id }
+        loadReport.notes.append(note)
+        loadReport.notes.sort { $0.sortDate > $1.sortDate }
+    }
+
     /// Whether `root` is eligible for iCloud and computer backups (`false` only when `NSURLIsExcludedFromBackupKey` is set).
     public func isCloudBackupEnabled() -> Bool {
         (try? root.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup != true

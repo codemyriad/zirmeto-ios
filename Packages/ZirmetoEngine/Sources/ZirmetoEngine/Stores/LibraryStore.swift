@@ -50,14 +50,21 @@ import ZirmetoNotebook
 
     /// Reads every note, then follows the changes others write. It subscribes before reading, so a change saved
     /// while the notes are read is applied after them rather than lost; a note placed meanwhile is kept.
-    public func load() async {
+    ///
+    /// `rebuild` runs when the load reports damaged directories, before the notes show, so a note it rebuilds
+    /// (`CaptureRecovery.rebuild(in:)`) appears with the others and is never counted as unreadable.
+    public func load(rebuild: @MainActor (NoteStore) async -> Void = { _ in }) async {
         // A library that cannot be opened is the Library's "Your notes can't be opened" banner (`loadFailure`).
         guard let noteStore else { return }
         let stream = await noteStore.changes()
         do {
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                                                   ofItemAtPath: noteStore.root.path)
-            let report = try await noteStore.load()
+            var report = try await noteStore.load()
+            if !report.damaged.isEmpty {
+                await rebuild(noteStore)
+                report = await noteStore.loadReport
+            }
             let backupEnabled = await noteStore.isCloudBackupEnabled()
             let placedMeanwhile = notes
             notes = report.notes

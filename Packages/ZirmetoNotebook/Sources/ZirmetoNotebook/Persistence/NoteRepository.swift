@@ -6,7 +6,12 @@ import ZirmetoCore
 public struct LoadReport: Sendable, Equatable {
     public var notes: [Note]
     public var unreadable: [URL]
-    public init(notes: [Note] = [], unreadable: [URL] = []) { self.notes = notes; self.unreadable = unreadable }
+    /// The unreadable directories whose `note.json` is missing or is not a note at all, which `CaptureRecovery` may
+    /// rebuild. One from a newer Zirmeto, one refused for its content and one that can't be read now are not among them.
+    public var damaged: [URL]
+    public init(notes: [Note] = [], unreadable: [URL] = [], damaged: [URL] = []) {
+        self.notes = notes; self.unreadable = unreadable; self.damaged = damaged
+    }
     public var unreadableCount: Int { unreadable.count }
 }
 
@@ -40,8 +45,9 @@ public struct NoteRepository: Sendable {
         removeInterruptedDeletes(in: folders)
         var report = LoadReport()
         for folder in folders where UUID(uuidString: folder.lastPathComponent) != nil {
+            let metadataFile = folder.appendingPathComponent(Self.metadataFilename)
             do {
-                let stored = try JSONDecoder().decode(StoredNote.self, from: Data(contentsOf: folder.appendingPathComponent(Self.metadataFilename)))
+                let stored = try JSONDecoder().decode(StoredNote.self, from: Data(contentsOf: metadataFile))
                 var note = stored.note
                 guard note.id.uuidString == folder.lastPathComponent, Self.isValid(note) else { throw RepositoryError.invalidDocument }
                 let needsMeetingTime = note.origin == .importedDocument && !stored.hadMeetingTime
@@ -65,10 +71,14 @@ public struct NoteRepository: Sendable {
                 report.notes.append(note)
             } catch {
                 report.unreadable.append(folder)
+                if error is DecodingError || !FileManager.default.fileExists(atPath: metadataFile.path) {
+                    report.damaged.append(folder)
+                }
             }
         }
         report.notes.sort { $0.sortDate > $1.sortDate }
         report.unreadable.sort { $0.lastPathComponent < $1.lastPathComponent }
+        report.damaged.sort { $0.lastPathComponent < $1.lastPathComponent }
         return report
     }
 
