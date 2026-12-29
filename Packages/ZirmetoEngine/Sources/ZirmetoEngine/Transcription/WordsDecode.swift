@@ -76,8 +76,10 @@ final class WordsDecode: Sendable {
     /// The language the word body is counted with: the one the run's words are written with.
     private let language: String
 
+    /// `passages` is the draft of an attempt before this one, to show until this one has words for them.
     init(base: CheckpointState, noteID: UUID, resumeDoneMs: Int64, finalizedSignature: String? = nil,
-         recognizer: SpeechRecognizer = .appleSpeech, language: String = "", limits: TranscriptionJob.Limits,
+         recognizer: SpeechRecognizer = .appleSpeech, language: String = "", passages: [[DraftWord]] = [],
+         limits: TranscriptionJob.Limits,
          checkpoints: any CheckpointStoring, stop: StopSignal, events: @escaping @Sendable (JobEvent) -> Void,
          uptimeMs: @escaping @Sendable () -> Int64) {
         var resumed = base
@@ -96,9 +98,13 @@ final class WordsDecode: Sendable {
         self.recognizer = recognizer; self.language = language
         self.stop = stop; self.events = events; self.uptimeMs = uptimeMs
         state = Mutex(State(checkpoint: resumed, savedMs: base.doneMs,
-                            savedWhistleSamples: base.whistle?.processedSamples ?? 0, words: base.draftWords, progressMs: base.doneMs,
-                            shownMs: base.doneMs))
+                            savedWhistleSamples: base.whistle?.processedSamples ?? 0,
+                            words: passages.isEmpty ? base.draftWords : Array(passages.joined()), passages: passages,
+                            progressMs: base.doneMs, shownMs: base.doneMs))
     }
+
+    /// Cohere's draft so far; empty once the words are complete.
+    var passages: [[DraftWord]] { state.withLock { $0.passages } }
 
     /// The transcriber's task, cancelled once the step ends early.
     func attach(_ task: Task<TranscriptionResult, any Error>) {

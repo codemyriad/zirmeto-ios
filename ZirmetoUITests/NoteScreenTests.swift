@@ -812,6 +812,33 @@ final class NoteScreenTests: XCTestCase {
                       "Sentence 12 must remain visible across Transcribing -> Completed")
     }
 
+    @MainActor func testAReaderAtTheEndKeepsTheLiveWordsUntilTheDraftReachesThem() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-test-data", "--seed", "recording", "--draft-growing"]
+            + DeviceUnderTest.workingSpeech
+        app.launchAndWait()
+        XCTAssertTrue(app.buttons["recordButton"].waitForExistence(within: 15))
+        app.buttons["recordButton"].tap()
+        XCTAssertTrue(app.buttons["stopRecording"].waitForEnabled(within: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["recordingLiveTranscript"].waitForExistence(within: 15))
+        let follow = app.staticTexts["uiTestState-draftFollow"]
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
+
+        app.buttons["stopRecording"].tap()
+        XCTAssertTrue(app.buttons["transcribingDetails"].waitForExistence(within: 15))
+        let done = app.staticTexts["uiTestState-transcribingAudioDone"]
+        XCTAssertTrue(done.waitForExistence(within: 15))
+        let before = done.value as? String
+        app.appendDraft(sentences: 3)
+        XCTAssertTrue(poll(within: 15) { done.exists && (done.value as? String) != before }, "the short draft arrived")
+        let draft = app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch
+        XCTAssertFalse(draft.exists, "a short draft must not replace the longer live words")
+
+        app.appendDraft(sentences: 21)
+        XCTAssertTrue(poll(within: 15) { draft.exists }, "the draft takes over once it reaches their end")
+        XCTAssertTrue(follow.waitForValue("scrolling=false,following=true"))
+    }
+
     @MainActor func testPendingHandoffAnchorIsInvalidatedByUserInteraction() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--reset-test-data", "--seed", "recording", "--draft-growing"]

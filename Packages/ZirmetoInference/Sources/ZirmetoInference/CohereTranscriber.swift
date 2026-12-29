@@ -260,8 +260,9 @@ public enum CohereFinalPipeline {
 /// When the GPU decodes, a scan from 0:00 runs on a thread of its own (`ScanThread`) and each span is decoded into that
 /// cache as soon as the scan closes it. The pipeline over all spans then finds those results there.
 ///
-/// Both report each span's words for the draft (`TranscriptionEvent.passages`). Words from the cache wait for the next
-/// decoded span, so a resumed run, or one after live words, goes on from all of them at once.
+/// Both report each span's words for the draft (`TranscriptionEvent.passages`). Words from the cache wait for the first
+/// decoded span that can be shown, or for the end of a scan that loaded the model, so a resumed run, or one after live
+/// words, goes on from all of them at once.
 public struct CohereTranscriber: Transcribing {
     public struct Models: Sendable {
         public typealias Install = @Sendable (Set<ModelPart>, @escaping @Sendable (DownloadProgress) -> Void) async throws
@@ -745,11 +746,16 @@ extension CohereTranscriber {
             var uncached: [CohereRawCacheKey: CohereRecognizedWords] = [:]
             /// Placed passages that the draft does not have yet.
             var held: [TranscriptPassage] = []
-            func place(_ number: Int, _ words: [Word], cached: Bool) {
-                held.append(TranscriptPassage(number: number, words: words))
-                guard !cached else { return }
+            var draftBegan = false
+            func sendHeld() {
+                guard !held.isEmpty else { return }
                 events(.passages(held))
                 held = []
+                draftBegan = true
+            }
+            func place(_ number: Int, _ words: [Word], waits: Bool) {
+                held.append(TranscriptPassage(number: number, words: words))
+                if !waits { sendHeld() }
             }
 
             var spansAhead = 0
@@ -773,20 +779,23 @@ extension CohereTranscriber {
                 }
                 // While an earlier run's results cover every span, the model is not needed.
                 var result = decoder == nil && earlierIdentities.count == 1 ? cached(earlierIdentities[0]) : nil
-                let covered = result != nil
-                if !covered {
+                var fromCache = result != nil
+                if !fromCache {
                     // With too little memory beside the scan, the pipeline asks again once the scan is gone.
                     guard decoder != nil || CohereMemory.allows(availableBytes: availableMemory(), loaded: false) else {
                         return false
                     }
+                    let loads = decoder == nil
                     let active = try loadDecoder()
+                    let identity = CohereTranscriber.cacheIdentity(decoder: active)
+                    // Another backend's words are not the final ones: the pipeline decodes those spans again. What is
+                    // held from here on is this backend's.
+                    if loads, earlierIdentities != [identity] { held = [] }
                     guard CohereTranscriber.isMetalBackend(active.selectedBackend),
                           CohereMemory.allows(availableBytes: availableMemory(), loaded: true) else { return false }
                     if samplesAhead == 0 { events(.progress(done: 0, total: duration)) }
-                    let identity = CohereTranscriber.cacheIdentity(decoder: active)
-                    // Another backend's words are not the final ones: the pipeline decodes those spans again.
-                    if earlierIdentities != [identity] { held = [] }
                     result = cached(identity)
+                    fromCache = result != nil
                     if result == nil {
                         let recognized = try recognize(samples, with: active)
                         if !recognized.partial { rawCache.set(recognized, for: key(identity)) }
@@ -797,7 +806,7 @@ extension CohereTranscriber {
                 // A partial result may be recovered after the scan; until then the draft goes on without the span.
                 if let result, !result.partial {
                     place(spansAhead, CohereFinal.placeWords(raw: result, segment: span, sampleCount: samples.count),
-                          cached: covered)
+                          waits: fromCache && !draftBegan)
                 }
                 spansAhead += 1
                 samplesAhead += samples.count
@@ -845,6 +854,9 @@ extension CohereTranscriber {
                 )
                 usedCursorResume = false
             }
+            // After a partial span nothing decoded may have come to send the cached words. With the model loaded they are
+            // this run's own; without it the pipeline still has to find out whether they are.
+            if decoder != nil { sendHeld() }
             events(.progress(done: secondsAhead, total: scan.duration))
 
             func executePipeline(scan: ScanResult, identity: String, verifyBackend: Bool) throws -> CohereFinalPipeline.Output {
@@ -895,7 +907,7 @@ extension CohereTranscriber {
                     rawCache: rawCache,
                     languageClassifier: languageClassifier,
                     checkCancellation: cancel.check,
-                    onPassage: { number, words, cached in place(number, words, cached: cached) },
+                    onPassage: { number, words, cached in place(number, words, waits: cached) },
                     onProgress: { doneSamples, totalSamples in
                         guard totalSamples > 0 else { return }
                         // Goes on from what was decoded during the scan; its spans pass here again as cache hits.

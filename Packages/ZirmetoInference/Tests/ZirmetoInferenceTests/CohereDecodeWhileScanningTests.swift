@@ -94,6 +94,22 @@ import ZirmetoNotebook
         func cachedIdentities(matchingPrefix prefix: String) -> [String] { kept.cachedIdentities(matchingPrefix: prefix) }
     }
 
+    /// A cache that never keeps the first passage it is given.
+    private final class GapCache: CohereRawCaching {
+        private let kept = CohereRawCache()
+        private let missing = Mutex<CohereRawCacheKey?>(nil)
+
+        func get(_ key: CohereRawCacheKey) -> CohereRecognizedWords? { kept.get(key) }
+        func set(_ value: CohereRecognizedWords, for key: CohereRawCacheKey) {
+            let refused = missing.withLock { missing -> Bool in
+                if missing == nil { missing = key }
+                return missing == key
+            }
+            if !refused { kept.set(value, for: key) }
+        }
+        func cachedIdentities(matchingPrefix prefix: String) -> [String] { kept.cachedIdentities(matchingPrefix: prefix) }
+    }
+
     private final class Fixture: Sendable {
         /// The thread that decodes.
         static let speechThread = "test speech"
@@ -287,6 +303,52 @@ import ZirmetoNotebook
         let drafts = Self.drafts(Array(fixture.events.entries.dropFirst(earlierEvents)))
         #expect(drafts == [Self.words(resumed)])
         #expect(Self.withoutIDs(first) == Self.withoutIDs(resumed))
+    }
+
+    /// The live words lack a passage that stays partial: the cached ones after it are not shown one by one.
+    @Test func cachedPassagesAfterAPartialOneAreReportedAtOnceWhenTheScanEnds() async throws {
+        let fixture = try Fixture()
+        let cache = CohereRawCache(), handled = Latch()
+        @Sendable func decode(_ number: Int, _ samples: [Float]) -> CohereRecognizedWords {
+            number == 1 || number == 4 ? CohereRecognizedWords(text: "again again", words: [], partial: true)
+                : Fixture.words(samples)
+        }
+        _ = try await fixture.transcribe(cache: cache, onDecode: { decode($0, $1) })
+        let earlierEvents = fixture.events.entries.count
+        let result = try await fixture.transcribe(cache: cache, onFrame: {
+            if $0 == Self.frameAfterSecondPassage { handled.wait() }
+        }, onDecode: { decode($0, $1) }, onEvent: { event in
+            switch event {
+            case .passages: #expect(!fixture.scanning)
+            // Past the first passage, which ends after 15 s.
+            case .progress(let done, _) where done > 20: handled.open()
+            default: break
+            }
+        })
+        #expect(fixture.decoded.entries.count == 4, "only the partial passage is decoded again")
+        let drafts = Self.drafts(Array(fixture.events.entries.dropFirst(earlierEvents))), words = Self.words(result)
+        #expect(words.count == 6)
+        #expect(drafts == [Array(words[2..<4]), Array(words[0..<4])], "the recovered passage takes its place")
+    }
+
+    @Test func cachedPassagesAfterADecodedOneGoOnGrowingTheDraft() async throws {
+        let fixture = try Fixture()
+        let cache = GapCache(), shown = Latch()
+        _ = try await fixture.transcribe(cache: cache)
+        let earlierEvents = fixture.events.entries.count
+        let result = try await fixture.transcribe(cache: cache, onFrame: {
+            if $0 == Self.frameAfterSecondPassage { shown.wait() }
+        }, onEvent: { event in
+            guard case .passages = event else { return }
+            if Self.drafts(Array(fixture.events.entries.dropFirst(earlierEvents))).count == 2 {
+                #expect(fixture.scanning)
+                shown.open()
+            }
+        })
+        #expect(fixture.decoded.entries.count == 4, "only the first passage is decoded again")
+        let drafts = Self.drafts(Array(fixture.events.entries.dropFirst(earlierEvents))), words = Self.words(result)
+        #expect(Array(drafts.prefix(2)) == [Array(words[0..<2]), Array(words[0..<4])])
+        #expect(zip(drafts, drafts.dropFirst()).allSatisfy { $0.count <= $1.count })
     }
 
     @Test func passagesAreDecodedWhileTheScanGoesOnWithTheSameResult() async throws {

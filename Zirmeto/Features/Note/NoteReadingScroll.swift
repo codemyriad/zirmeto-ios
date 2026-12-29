@@ -295,7 +295,8 @@ struct NoteReadingScroll: View {
                 .onChange(of: pinned) { _, isPinned in
                     if isPinned { titleVisibilityChanged?(true) }
                 }
-                .onChange(of: mode) { old, _ in
+                .onChange(of: mode) { old, new in
+                    handoff.modeChanged(from: old, to: new, shown: activeTranscript, following: draftFollow.sticks)
                     if (old == .recording || old.showsDraft), !draftFollow.sticks, handoff.retentionAnchor == nil {
                         let rawFrames = geometry.frames.mapValues { (minY: Double($0.minY), maxY: Double($0.maxY)) }
                         let liveAnchor = TranscriptScrollAnchor.visibleAnchor(

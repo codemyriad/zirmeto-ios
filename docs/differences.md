@@ -338,9 +338,14 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     (`TranscriptionEvent.passages`). They have no speakers yet, while Android's draft has those of its streaming
     diarizer. They are only for the screen: no checkpoint holds them, and a stopped or failed run leaves none for the
     next time the note is opened. The next run finds its passages in the raw cache. The words of cached passages wait
-    for the first passage that is decoded again, so the draft goes on from all of them at once, also after live words
-    during the recording. A passage that must be recovered after the scan is missing from the draft until then and
-    does not hold back the later ones. The finished words replace the draft.
+    for the first passage that is decoded again, or for the end of the scan when that one is partial, so the draft
+    goes on from all of them at once, also after live words during the recording. When a passage is missing between
+    cached ones, the draft starts with the words up to it and grows with the scan. A passage that must be recovered
+    after the scan is missing from the draft until then and does not hold back the later ones. Words tried again
+    without the diarizer keep the draft they had. The finished words replace the draft.
+  - **From live words to the draft.** With any recognizer, a reader who follows the end of the live words, or of the
+    draft of a paused job, keeps them on screen until the running job's draft reaches that end (`TranscriptHandoff`).
+    One who scrolled away keeps the passage in view, as before.
   - **Memory.** Before the diarizer loads, `os_proc_available_memory()` must leave 400 MiB, and 200 MiB before the
     prints (`SpeakerMemory`, provisional until the device gate). Below that the speakers fail (one voice) rather than
     the job. Android catches an `OutOfMemoryError` instead.
