@@ -250,6 +250,14 @@ extension TranscriptionJobTests {
             #expect(try await calls(status: .notDownloaded) == ["analyze"], "the download waits for the words, as before")
         }
 
+        @Test func coheresInferenceTimeIsItsDecodeNotTheScanAroundIt() async throws {
+            let uptime = ManualUptime()
+            let h = try await Harness(analyzer: ListeningAnalyzer())
+            let transcriber = GPUTranscriber { _ in uptime.advance(60_000) }
+            #expect(await h.run(uptime: { uptime.value }, using: transcriber).outcome == .done)
+            #expect(h.provenance(of: await h.note())?.inferenceMs == 5)
+        }
+
         @Test func bothRunAtOnceOnlyWithPowerHeatAndCoresToSpare() {
             func allows(lowPower: Bool = false, thermal: ProcessInfo.ThermalState = .nominal, processors: Int = 6) -> Bool {
                 SpeakersBesideWords.allows(lowPower: lowPower, thermal: thermal, activeProcessors: processors)

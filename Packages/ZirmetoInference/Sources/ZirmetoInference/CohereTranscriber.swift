@@ -4,6 +4,7 @@ import ZirmetoEngine
 import ZirmetoNotebook
 import ZirmetoWhistle
 import Foundation
+import Synchronization
 
 /// Pure orchestration of the canonical Cohere final transcription contract (`contract/TRANSCRIPTION-PARITY.md` §3.3, D120).
 /// Operates on canonical 16 kHz mono float32 PCM tracks with per-track Silero/SpeechGate segmentation
@@ -251,6 +252,9 @@ public enum CohereFinalPipeline {
 /// through `WhistleSpeechGate` into a temporary PCM spool file, decodes each planned span once with null language /
 /// `VERBATIM` / word timestamps while persisting validated raw span results into the note's `work/` cache for
 /// pause/resume survival, and labels emitted text offline with hash-pinned `lid.176.ftz`.
+///
+/// When the GPU decodes, a scan from 0:00 runs on a thread of its own (`ScanThread`) and each span is decoded into that
+/// cache as soon as the scan closes it. The pipeline over all spans then finds those results there.
 public struct CohereTranscriber: Transcribing {
     public struct Models: Sendable {
         public typealias Install = @Sendable (Set<ModelPart>, @escaping @Sendable (DownloadProgress) -> Void) async throws
@@ -693,7 +697,7 @@ extension CohereTranscriber {
                 throw JobFailure.memory
             }
 
-            let makeVAD: () throws -> ([Float]) throws -> Float = {
+            let makeVAD: @Sendable () throws -> ([Float]) throws -> Float = {
                 guard let detectorURL else {
                     // Fallback when no VAD file is installed on device: mark every frame voiced so the
                     // SpeechGate durationLimit splits long audio deterministically without dropping speech.
@@ -706,44 +710,134 @@ extension CohereTranscriber {
                 .appendingPathComponent("cohere-pcm-\(UUID().uuidString).f32")
             defer { try? FileManager.default.removeItem(at: spoolURL) }
 
-            let scan: ScanResult
-            let usedCursorResume: Bool
-            if let resumed = try tryCursorResume(audioURL: request.url, spoolURL: spoolURL, cancel: cancel) {
-                scan = resumed
-                usedCursorResume = true
-            } else {
-                scan = try streamSpoolAndScan(
-                    audioURL: request.url,
-                    spoolURL: spoolURL,
-                    makeVAD: makeVAD,
-                    cancel: cancel
-                )
-                usedCursorResume = false
-            }
-            events(.progress(done: 0, total: scan.duration))
-
             var decoder: (any CohereDecoding)?
             var inferenceNanoseconds: UInt64 = 0
             func decodeMs() -> Int64 { Int64(inferenceNanoseconds / 1_000_000) }
             struct BackendChanged: Error {}
+            /// Set before the model takes its memory. The scan thread reads it. It stays set when the model is given up:
+            /// a reading taken just before would pass for a shortage.
+            let decoderHeld = Mutex(false)
 
-            let ensureDecoder: () throws -> any CohereDecoding = {
+            let loadDecoder: () throws -> any CohereDecoding = {
                 if let existing = decoder { return existing }
                 try cancel.check()
                 guard CohereMemory.allows(availableBytes: availableMemory(), loaded: false) else {
                     throw JobFailure.memory
                 }
                 let config = CohereConfig(files, physicalCores: physicalCores, language: nil, preferMetal: preferMetal)
+                decoderHeld.withLock { $0 = true }
                 do {
                     let loaded = try runtime.makeDecoder(config)
                     decoder = loaded
-                    // The runtime falls back to the processor when the model does not load on the GPU.
-                    if !CohereTranscriber.isMetalBackend(loaded.selectedBackend) { events(.decodingOnProcessor) }
                     return loaded
                 } catch {
                     throw JobFailure.model
                 }
             }
+            var saidProcessor = false
+            let ensureDecoder: () throws -> any CohereDecoding = {
+                let active = try loadDecoder()
+                // The runtime falls back to the processor when the model does not load on the GPU. Said only once the
+                // words need the processor, after the scan: until then the speakers may go on.
+                if !saidProcessor, !CohereTranscriber.isMetalBackend(active.selectedBackend) {
+                    saidProcessor = true
+                    events(.decodingOnProcessor)
+                }
+                return active
+            }
+
+            func recognize(_ samples: [Float], with active: any CohereDecoding) throws -> CohereRecognizedWords {
+                let began = nanoTime()
+                let recognized = try active.decode(samples, language: nil)
+                inferenceNanoseconds += nanoTime() - began
+                // A partial result can have text but no timings. Validate it after recovery.
+                if !recognized.partial { _ = try CohereWords.decodedWords(recognized) }
+                return recognized
+            }
+
+            /// Results decoded during the scan that the cache does not hold: partial ones, or a write it refused.
+            var uncached: [CohereRawCacheKey: CohereRecognizedWords] = [:]
+            var samplesAhead = 0
+            var secondsAhead: TimeInterval = 0
+            let earlierIdentities = eligibleCachedIdentities()
+
+            /// Decodes a span the running scan has just closed. False leaves it and the later ones to the pipeline.
+            func decodeAhead(_ span: CohereFinal.Span, duration: TimeInterval) throws -> Bool {
+                try cancel.check()
+                let samples = try SpoolPCMReader(url: spoolURL, totalSamples: span.endSample)
+                    .read(span.startSample..<span.endSample)
+                let hash = CohereFinal.pcmSHA256(samples)
+                func key(_ identity: String) -> CohereRawCacheKey {
+                    CohereRawCacheKey(modelIdentity: identity, pcmSha256: hash, sampleCount: samples.count)
+                }
+                func isCached(_ identity: String) -> Bool {
+                    guard let cached = rawCache.get(key(identity)) else { return false }
+                    return CohereRawCache.isValid(cached, key: key(identity))
+                }
+                // While an earlier run's results cover every span, the model is not needed.
+                let covered = decoder == nil && earlierIdentities.count == 1 && isCached(earlierIdentities[0])
+                if !covered {
+                    // With too little memory beside the scan, the pipeline asks again once the scan is gone.
+                    guard decoder != nil || CohereMemory.allows(availableBytes: availableMemory(), loaded: false) else {
+                        return false
+                    }
+                    let active = try loadDecoder()
+                    guard CohereTranscriber.isMetalBackend(active.selectedBackend),
+                          CohereMemory.allows(availableBytes: availableMemory(), loaded: true) else { return false }
+                    if samplesAhead == 0 { events(.progress(done: 0, total: duration)) }
+                    let identity = CohereTranscriber.cacheIdentity(decoder: active)
+                    if !isCached(identity) {
+                        let recognized = try recognize(samples, with: active)
+                        if !recognized.partial { rawCache.set(recognized, for: key(identity)) }
+                        if !isCached(identity) { uncached[key(identity)] = recognized }
+                    }
+                }
+                samplesAhead += samples.count
+                secondsAhead = min(duration, Double(span.endSample) / Double(CohereFinal.rate))
+                events(.progress(done: secondsAhead, total: duration))
+                return true
+            }
+
+            let scan: ScanResult
+            let usedCursorResume: Bool
+            if let resumed = try tryCursorResume(audioURL: request.url, spoolURL: spoolURL, cancel: cancel) {
+                scan = resumed
+                usedCursorResume = true
+            } else if preferMetal, runtime.usesGPU() {
+                scan = try ScanThread.run(
+                    scan: { onSpan in
+                        try streamSpoolAndScan(
+                            audioURL: request.url,
+                            spoolURL: spoolURL,
+                            makeVAD: makeVAD,
+                            decoderHeld: { decoderHeld.withLock { $0 } },
+                            onSpan: onSpan,
+                            checkCancellation: cancel.check
+                        )
+                    },
+                    decode: { span, duration in
+                        do {
+                            return try decodeAhead(span, duration: duration)
+                        } catch {
+                            // Not yet the job's failure: iOS refuses the GPU to an app in the background, which may be
+                            // back when the scan ends. The pipeline tries this span again in its turn, with a new
+                            // session, as this one may stay broken.
+                            decoder = nil
+                            return false
+                        }
+                    }
+                )
+                usedCursorResume = false
+            } else {
+                scan = try streamSpoolAndScan(
+                    audioURL: request.url,
+                    spoolURL: spoolURL,
+                    makeVAD: makeVAD,
+                    checkCancellation: cancel.check
+                )
+                usedCursorResume = false
+            }
+            events(.progress(done: secondsAhead, total: scan.duration))
 
             func executePipeline(scan: ScanResult, identity: String, verifyBackend: Bool) throws -> CohereFinalPipeline.Output {
                 let reader = try SpoolPCMReader(url: spoolURL, baseSample: scan.spoolBase, totalSamples: scan.totalSamples)
@@ -767,15 +861,15 @@ extension CohereTranscriber {
                         if verifyBackend, CohereTranscriber.cacheIdentity(decoder: active) != identity {
                             throw BackendChanged()
                         }
+                        if !uncached.isEmpty {
+                            let key = CohereRawCacheKey(modelIdentity: CohereTranscriber.cacheIdentity(decoder: active),
+                                                        pcm: samples)
+                            if let known = uncached[key] { return known }
+                        }
                         guard CohereMemory.allows(availableBytes: availableMemory(), loaded: true) else {
                             throw JobFailure.memory
                         }
-                        let began = nanoTime()
-                        let recognized = try active.decode(samples, language: nil)
-                        inferenceNanoseconds += nanoTime() - began
-                        // A partial result can have text but no timings. Validate it after recovery.
-                        if !recognized.partial { _ = try CohereWords.decodedWords(recognized) }
-                        return recognized
+                        return try recognize(samples, with: active)
                     },
                     recoverPartial: { samples, original in
                         let active = try ensureDecoder()
@@ -793,8 +887,11 @@ extension CohereTranscriber {
                     checkCancellation: cancel.check,
                     onProgress: { doneSamples, totalSamples in
                         guard totalSamples > 0 else { return }
-                        let fraction = min(1.0, Double(doneSamples) / Double(totalSamples))
-                        events(.progress(done: scan.duration * fraction, total: scan.duration))
+                        // Goes on from what was decoded during the scan; its spans pass here again as cache hits.
+                        let left = totalSamples - samplesAhead
+                        let fraction = left > 0 ? min(1.0, Double(max(0, doneSamples - samplesAhead)) / Double(left)) : 1.0
+                        let done = secondsAhead + (scan.duration - secondsAhead) * fraction
+                        events(.progress(done: min(done, scan.duration), total: scan.duration))
                     }
                 )
             }
@@ -827,7 +924,7 @@ extension CohereTranscriber {
                                 spoolURL: spoolURL,
                                 makeVAD: makeVAD,
                                 decoderLoaded: true,
-                                cancel: cancel
+                                checkCancellation: cancel.check
                             )
                             output = try executePipeline(scan: coldScan, identity: actualIdentity, verifyBackend: false)
                             finalDuration = coldScan.duration
@@ -960,16 +1057,21 @@ extension CohereTranscriber {
         /// Streams canonical 16 kHz mono float32 PCM in 1-second blocks through `WhistleAudioReader` +
         /// `WhistleResampler` (exact GNOME centred FIR97) into `spoolURL` while feeding `WhistleSpeechGate`
         /// block-by-block. Peak RAM is O(1) regardless of recording length.
+        ///
+        /// `onSpan` gets each span closed before the end of the audio, with the recording's duration, once its PCM is in
+        /// the spool. While `decoderHeld`, another thread is loading or using the model and checks the memory itself.
         private func streamSpoolAndScan(
             audioURL: URL,
             spoolURL: URL,
             makeVAD: () throws -> ([Float]) throws -> Float,
             decoderLoaded: Bool = false,
-            cancel: CancelFlag
+            decoderHeld: () -> Bool = { false },
+            onSpan: (CohereFinal.Span, TimeInterval) -> Void = { _, _ in },
+            checkCancellation: () throws -> Void
         ) throws -> ScanResult {
             let reader: WhistleAudioReader
             do {
-                reader = try WhistleAudioReader(url: audioURL, position: 0, onRead: onAudioRead, checkCancellation: cancel.check)
+                reader = try WhistleAudioReader(url: audioURL, position: 0, onRead: onAudioRead, checkCancellation: checkCancellation)
             } catch is CancellationError {
                 throw CancellationError()
             } catch let error as TranscriptionError {
@@ -990,7 +1092,7 @@ extension CohereTranscriber {
 
             let probability = try makeVAD()
             var gate = WhistleSpeechGate()
-            var rawSegments: [WhistleSegment] = []
+            var spans: [CohereFinal.Span] = []
             var totalSamples = 0
 
             func processBlock(_ block: [Float]) throws {
@@ -998,25 +1100,26 @@ extension CohereTranscriber {
                 let bytes = block.withUnsafeBytes { Data($0) }
                 try handle.write(contentsOf: bytes)
                 totalSamples += block.count
-                rawSegments.append(contentsOf: try gate.feed(block, probability: probability))
+                for segment in try gate.feed(block, probability: probability) {
+                    let span = Self.span(segment)
+                    spans.append(span)
+                    onSpan(span, reader.duration)
+                }
             }
 
             while let block = try reader.next() {
-                try cancel.check()
-                guard CohereMemory.allows(availableBytes: availableMemory(), loaded: decoderLoaded) else {
+                try checkCancellation()
+                // The memory is read before the flag: a reading lowered by the model finds the flag set.
+                guard CohereMemory.allows(availableBytes: availableMemory(), loaded: decoderLoaded) || decoderHeld() else {
                     throw JobFailure.memory
                 }
                 let resampled = resampler.feed(block, final: false)
                 try processBlock(resampled)
             }
-            try cancel.check()
+            try checkCancellation()
             let tail = resampler.feed([], final: true)
             try processBlock(tail)
-            rawSegments.append(contentsOf: gate.flush())
-
-            let spans = rawSegments.map {
-                CohereFinal.Span(startSample: $0.startSample, endSample: $0.endSample, reason: $0.reason)
-            }
+            spans.append(contentsOf: gate.flush().map(Self.span))
             let duration = max(reader.duration, Double(totalSamples) / Double(CohereFinal.rate))
             return ScanResult(
                 totalSamples: totalSamples,
@@ -1026,6 +1129,10 @@ extension CohereTranscriber {
                 spoolBase: 0,
                 verifiedIdentity: nil
             )
+        }
+
+        private static func span(_ segment: WhistleSegment) -> CohereFinal.Span {
+            CohereFinal.Span(startSample: segment.startSample, endSample: segment.endSample, reason: segment.reason)
         }
     }
 

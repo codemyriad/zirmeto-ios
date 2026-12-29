@@ -153,7 +153,8 @@ Preferences are in `UserDefaults`, under Android's key names (`SettingsKeys`).
    step depends on the recognizer: a Parakeet run tells each window's speakers apart as it decodes
    (`WindowSpeakers`: streaming Sortformer, then CAM++ prints of the voice clips after the words), with the draft's
    names in `work/names.json` (`DraftNamesStore`, live voice matching after each window); a Cohere run, an Apple Speech
-   run and a speakers-only job stream the whole file through the same `WindowSpeakers` after the words. When Cohere
+   run and a speakers-only job stream the whole file through the same `WindowSpeakers` after the words. On the GPU
+   Cohere decodes each passage while the rest of the recording is still scanned (`ScanThread`). When Cohere
    decodes on the GPU and the phone has room for both (`SpeakersBesideWords`), the diarizer already hears the file
    while the words are decoded. The words are saved without waiting for it, and only the voice clips, the prints and
    the labels are left for afterwards. The job closes naming,

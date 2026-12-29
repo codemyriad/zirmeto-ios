@@ -45,7 +45,7 @@ final class WordsDecode: Sendable {
         var wordsShown = false
         var emittedAt: Int64?
         var finalizedThisRun = false
-        /// Parakeet's decode time this run, from its last window or its result.
+        /// Parakeet's or Cohere's decode time this run, from the last window or the result.
         var decodeMs: Int64 = 0
         var ended: Ending?
         var stopping = false
@@ -316,7 +316,9 @@ final class WordsDecode: Sendable {
         var checkpoint = s.checkpoint
         checkpoint.elapsedMs = base.elapsedMs + analyzed
         // Parakeet counts its windows' decode alone, as Android's `inferenceMs` does; Apple Speech its analyzer's time.
-        checkpoint.inferenceMs = base.inferenceMs + (recognizer == .parakeet ? s.decodeMs : analyzed)
+        // Cohere also counts its decode alone: its first report can come while the recording is still scanned.
+        let countsDecode = recognizer == .parakeet || recognizer == .cohereNano
+        checkpoint.inferenceMs = base.inferenceMs + (countsDecode ? s.decodeMs : analyzed)
         checkpoint.wordsComplete = complete
         do {
             try checkpoints.save(checkpoint, for: noteID)

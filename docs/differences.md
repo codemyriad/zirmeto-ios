@@ -326,6 +326,14 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     when the processor decodes the words, and when less than a quarter of a recording is left to decode at Stop. Heat or
     Low Power Mode that comes later, or a Cohere model that loads on the processor because the GPU refused it, holds the
     diarizer at its next window until the words are done. Words that fail beside the diarizer are tried once more alone.
+  - **Cohere's scan beside its decoder.** When the GPU decodes a recording from its start, the scan that reads the audio
+    and finds the speech runs on a thread of its own (`ScanThread`), and each passage is decoded as soon as the scan
+    closes it. The final pass over all passages reuses those results, so the words are those of one step after the
+    other. A passage that fails meanwhile (iOS refuses the GPU to an app in the background) is decoded again after the
+    scan, and only a failure then is the job's. Cohere's `inferenceMs` is the decode alone, without the scan or the
+    model's loading. The processor then carries the scan's one thread, the diarizer's threads and the little that
+    Cohere leaves it, until the scan is over. The diarizer starts when it did before. When the processor decodes the
+    words, they still wait for the whole scan, and the diarizer goes on until then.
   - **Memory.** Before the diarizer loads, `os_proc_available_memory()` must leave 400 MiB, and 200 MiB before the
     prints (`SpeakerMemory`, provisional until the device gate). Below that the speakers fail (one voice) rather than
     the job. Android catches an `OutOfMemoryError` instead.

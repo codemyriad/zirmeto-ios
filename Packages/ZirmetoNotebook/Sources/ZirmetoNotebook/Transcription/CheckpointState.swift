@@ -36,7 +36,7 @@ public struct CheckpointState: Hashable, Sendable {
     /// The jobs' running time so far, for the time-left estimate.
     public var elapsedMs: Int64
     /// The time spent recognizing so far: for Parakeet each window's decode alone (Android's `recognition.inferenceMs`),
-    /// for Apple Speech the analyzer's running time.
+    /// for Cohere its passages' decode alone, for Apple Speech the analyzer's running time.
     public var inferenceMs: Int64
     /// Where the latest run resumed; 0 when no run resumed.
     public var resumedFromMs: Int64
