@@ -39,7 +39,10 @@ enum ScanThread {
         }
 
         private struct State: Sendable {
+            /// Every passage so far. They stay until the end of the scan, whose result lists them all too: taking the
+            /// first out would move all the others, on a long recording thousands for each passage.
             var closed: [Closed] = []
+            var taken = 0
             var outcome: Result<Scanned, any Error>?
         }
 
@@ -60,8 +63,9 @@ enum ScanThread {
         func next() -> Closed? {
             changed.wait()
             return state.withLock { state -> Closed? in
-                guard state.outcome == nil, !state.closed.isEmpty else { return nil }
-                return state.closed.removeFirst()
+                guard state.outcome == nil, state.taken < state.closed.count else { return nil }
+                defer { state.taken += 1 }
+                return state.closed[state.taken]
             }
         }
 

@@ -511,4 +511,35 @@ import ZirmetoNotebook
             #expect(fixture.opened.entries == [true])
         }
     }
+
+    /// Bug class 1: a long recording can close thousands of passages before the first one is decoded. Eight times as
+    /// many take about eight times as long.
+    @Test func aLongBacklogIsTakenInOrderInLinearTime() throws {
+        func take(_ count: Int) throws -> Duration {
+            let closed = Latch(), taken = Latch()
+            var next = 0, inOrder = true
+            let elapsed = try measureThreadCPU {
+                try ScanThread.run(scan: { onSpan in
+                    for index in 0..<count { onSpan(.init(startSample: index, endSample: index + 1), 1) }
+                    closed.open()
+                    taken.wait()
+                }, decode: { span, _ in
+                    if next == 0 { closed.wait() }
+                    inOrder = inOrder && span.startSample == next
+                    next += 1
+                    if next == count { taken.open() }
+                    return true
+                })
+            }.elapsed
+            #expect(next == count)
+            #expect(inOrder)
+            return elapsed
+        }
+        var small = Duration.seconds(60), large = Duration.seconds(60)
+        for _ in 0..<3 {
+            small = min(small, try take(10_000))
+            large = min(large, try take(80_000))
+        }
+        #expect(large < small * 24, "\(small) for 10,000 passages, \(large) for 80,000")
+    }
 }
