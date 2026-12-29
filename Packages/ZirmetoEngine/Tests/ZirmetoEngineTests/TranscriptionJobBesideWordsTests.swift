@@ -209,7 +209,7 @@ extension TranscriptionJobTests {
             #expect(zip(counts, counts.dropFirst()).allSatisfy { $0 <= $1 }, "no draft is empty or shorter than the one before")
             #expect(counts.uniqued() == [0, 5, 10, 15, 70])
             #expect(counts.filter { $0 == 15 }.count > 2, "the second attempt shows what the first one had")
-            #expect(h.checkpoints.saved.allSatisfy(\.wordsComplete), "the draft is not saved")
+            #expect(h.checkpoints.saved.allSatisfy { $0.wordsComplete }, "the draft is not saved")
             #expect(Self.words(await h.note()).count == 70)
         }
 
