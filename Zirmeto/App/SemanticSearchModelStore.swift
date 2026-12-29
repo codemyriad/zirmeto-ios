@@ -4,11 +4,12 @@ import ZirmetoEngine
 import ZirmetoNotebook
 
 /// Hashes the optional models one at a time on a queue of its own low priority: a transcription may run meanwhile, and
-/// a waiting screen must not raise it.
+/// a waiting screen must not raise it. `run` joins the queue without leaving the caller's actor, so checks started from
+/// the main actor run in the order they were started.
 enum OptionalModelCheck {
     private static let queue = DispatchQueue(label: "io.codemyriad.zirmeto.optional-model-check", qos: .utility)
 
-    static func run(_ verify: @escaping @Sendable () throws -> Bool) async -> Bool {
+    static func run(isolation: isolated (any Actor)? = #isolation, _ verify: @escaping @Sendable () throws -> Bool) async -> Bool {
         await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             queue.async(qos: .utility) { continuation.resume(returning: (try? verify()) ?? false) }
         }
