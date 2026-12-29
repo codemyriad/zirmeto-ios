@@ -200,6 +200,53 @@ import ZirmetoNotebook
         ))
     }
 
+    @Test func aReaderAtTheEndKeepsTheLongerTranscriptUntilTheDraftReachesIt() {
+        let words = (0..<24).map { i in
+            DraftWord(speaker: i.isMultiple(of: 2) ? "s1" : "s2", startMs: Int64(i * 3_000), endMs: Int64(i * 3_000 + 2_000), text: "Live\(i)")
+        }
+        func transcript(_ count: Int) -> NoteTranscript {
+            NoteTranscripts.draft(Array(words.prefix(count)), tentativeFromMs: nil, labels: [:], automatic: [], suggestions: [])
+        }
+        func retains(_ handoff: TranscriptHandoff, _ replacement: NoteTranscript, retained: NoteTranscript,
+                     mode: NoteMode = .processing, search: Bool = false) -> Bool {
+            handoff.shouldRetainPrevious(retained: retained, replacement: replacement, mode: mode,
+                                         isQueuedOrFinishing: false, hasSealedTranscript: false, searchActive: search)
+        }
+        let live = transcript(24), short = transcript(3), paused = NoteMode.paused(doneMs: 0, totalMs: 72_000, hasCheckpoint: false)
+
+        // Stop, or Resume with the note open: the draft starts over below the words on screen.
+        for (old, next) in [(NoteMode.recording, NoteMode.audioOnly), (.recording, .processing), (paused, .processing)] {
+            var handoff = TranscriptHandoff()
+            handoff.modeChanged(from: old, to: next, shown: live, following: true)
+            if next != .processing { handoff.modeChanged(from: next, to: .processing, shown: live, following: true) }
+            #expect(retains(handoff, short, retained: live))
+            #expect(retains(handoff, transcript(20), retained: live))
+            #expect(!retains(handoff, live, retained: live), "the draft reached the end")
+            #expect(!retains(handoff, live, retained: live, search: true), "a search does not bring the old one back")
+            #expect(!retains(handoff, short, retained: short), "nothing longer is left to keep")
+            #expect(!retains(handoff, short, retained: live, mode: paused), "a stopped job shows what it kept")
+            #expect(handoff.pendingRestoration == nil, "following goes on at the end")
+
+            var following = handoff
+            following.followLive()
+            #expect(!retains(following, short, retained: live))
+            var scrolled = handoff
+            scrolled.navigated(to: TranscriptScrollAnchor(turnID: live.turns[1].id, time: live.turns[1].start), retainingPrevious: true)
+            #expect(!retains(scrolled, short, retained: live), "the passage read now counts, not the end")
+            var finished = handoff
+            finished.modeChanged(from: .processing, to: .reading, shown: live, following: true)
+            #expect(finished.followedEnd == nil)
+        }
+
+        // A reader who scrolled away is held by the passage in view, and Transcribe again replaces a finished transcript.
+        var away = TranscriptHandoff()
+        away.modeChanged(from: .recording, to: .processing, shown: live, following: false)
+        #expect(away.followedEnd == nil)
+        var again = TranscriptHandoff()
+        again.modeChanged(from: .reading, to: .processing, shown: live, following: true)
+        #expect(!retains(again, short, retained: live))
+    }
+
     @Test func visibleAnchorScalesWithVisibleFramesRatherThanTotalTurns() throws {
         func makeTranscript(turnCount: Int) -> NoteTranscript {
             let words = (0..<turnCount).map { i in

@@ -334,6 +334,18 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     model's loading. The processor then carries the scan's one thread, the diarizer's threads and the little that
     Cohere leaves it, until the scan is over. The diarizer starts when it did before. When the processor decodes the
     words, they still wait for the whole scan, and the diarizer goes on until then.
+  - **Cohere's draft.** As on Android, the note shows Cohere's words passage by passage, already during the scan
+    (`TranscriptionEvent.passages`). They have no speakers yet, while Android's draft has those of its streaming
+    diarizer. They are only for the screen: no checkpoint holds them, and a stopped or failed run leaves none for the
+    next time the note is opened. The next run finds its passages in the raw cache. The words of cached passages wait
+    for the first passage that is decoded again, or for the end of the scan when that one is partial, so the draft
+    goes on from all of them at once, also after live words during the recording. When a passage is missing between
+    cached ones, the draft starts with the words up to it and grows with the scan. A passage that must be recovered
+    after the scan is missing from the draft until then and does not hold back the later ones. Words tried again
+    without the diarizer keep the draft they had. The finished words replace the draft.
+  - **From live words to the draft.** With any recognizer, a reader who follows the end of the live words, or of the
+    draft of a paused job, keeps them on screen until the running job's draft reaches that end (`TranscriptHandoff`).
+    One who scrolled away keeps the passage in view, as before.
   - **Memory.** Before the diarizer loads, `os_proc_available_memory()` must leave 400 MiB, and 200 MiB before the
     prints (`SpeakerMemory`, provisional until the device gate). Below that the speakers fail (one voice) rather than
     the job. Android catches an `OutOfMemoryError` instead.
@@ -415,9 +427,9 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
   from the checkpoint on a resume; any other run takes a fresh one when it saves the words. So Transcribe again never
   reuses an earlier run's speaker, nor the name or saved voice the user gave it (D56), in the note or in an exported
   document. The job writes it when it saves the words (`TranscriptionJob.saveTranscript`); a run resumed for its
-  speaker step finds those words saved and keeps them. The Apple Speech recognizer and checkpoints without streamed
-  speakers keep words without a speaker until the job saves them. The draft shows those as Speaker 1 too, but its
-  header there is only a label (`NoteTurn.nameableSpeakerID`): that speaker has no id until the words are saved,
+  speaker step finds those words saved and keeps them. Cohere, the Apple Speech recognizer and checkpoints without
+  streamed speakers keep words without a speaker until the job saves them. The draft shows those as Speaker 1 too, but
+  its header there is only a label (`NoteTurn.nameableSpeakerID`): that speaker has no id until the words are saved,
   so it is named in the note once they are. Android's draft words already carry `diar_<run>_1`, so its one voice
   can be named in the draft. The speaker step that follows, or Identify speakers later, replaces the one voice in
   the transcription's own version, as long as it is still a single unnamed speaker linked to no saved voice (a

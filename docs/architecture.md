@@ -154,9 +154,10 @@ Preferences are in `UserDefaults`, under Android's key names (`SettingsKeys`).
    (`WindowSpeakers`: streaming Sortformer, then CAM++ prints of the voice clips after the words), with the draft's
    names in `work/names.json` (`DraftNamesStore`, live voice matching after each window); a Cohere run, an Apple Speech
    run and a speakers-only job stream the whole file through the same `WindowSpeakers` after the words. On the GPU
-   Cohere decodes each passage while the rest of the recording is still scanned (`ScanThread`). When Cohere
-   decodes on the GPU and the phone has room for both (`SpeakersBesideWords`), the diarizer already hears the file
-   while the words are decoded. The words are saved without waiting for it, and only the voice clips, the prints and
+   Cohere decodes each passage while the rest of the recording is still scanned (`ScanThread`). Each passage's words
+   go to the draft as they are placed (`TranscriptionEvent.passages`), and into a checkpoint only once all are done.
+   When Cohere decodes on the GPU and the phone has room for both (`SpeakersBesideWords`), the diarizer already
+   hears the file while the words are decoded. The words are saved without waiting for it, and only the voice clips, the prints and
    the labels are left for afterwards. The job closes naming,
    puts the speakers and the draft's names into the note, and writes the provenance record.
 4. **Stop and keep progress, or iOS taking the time back.** The job pauses with its checkpoint saved, and the row

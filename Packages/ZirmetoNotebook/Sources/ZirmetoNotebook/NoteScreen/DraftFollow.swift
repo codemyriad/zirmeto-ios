@@ -101,6 +101,12 @@ public struct TranscriptScrollAnchor: Equatable, Sendable {
         return TranscriptScrollAnchor(turnID: turn.id, time: turn.start)
     }
 
+    /// The end of `transcript`, up to 5 s early: a replacement's last words need not end at the same millisecond.
+    static func end(of transcript: NoteTranscript) -> TranscriptScrollAnchor? {
+        guard let last = transcript.turns.last else { return nil }
+        return TranscriptScrollAnchor(turnID: last.id, time: max(last.start, (last.words.last?.end ?? last.start) - 5))
+    }
+
     /// Whether a replacement `transcript` has progressed far enough to cover this held passage.
     public func isCovered(by transcript: NoteTranscript) -> Bool {
         guard !transcript.isEmpty else { return false }
@@ -163,6 +169,10 @@ public struct TranscriptHandoff: Equatable, Sendable {
     /// after takeover so a late restoration task never overrides the user's newer position.
     public private(set) var pendingRestoration: TranscriptScrollAnchor?
 
+    /// Where the transcript of a reader who follows its end stopped when a job began to replace it. Until the job's
+    /// draft reaches it, the longer transcript stays on screen. Following goes on, so nothing is restored.
+    public private(set) var followedEnd: TranscriptScrollAnchor?
+
     public init(retentionAnchor: TranscriptScrollAnchor? = nil, pendingRestoration: TranscriptScrollAnchor? = nil) {
         self.retentionAnchor = retentionAnchor
         self.pendingRestoration = pendingRestoration
@@ -172,6 +182,16 @@ public struct TranscriptHandoff: Equatable, Sendable {
     public mutating func begin(at anchor: TranscriptScrollAnchor) {
         retentionAnchor = anchor
         pendingRestoration = anchor
+        followedEnd = nil
+    }
+
+    /// The mode changed with `shown` on screen. A recording that stopped, or a job that goes on, starts its draft over.
+    public mutating func modeChanged(from old: NoteMode, to new: NoteMode, shown: NoteTranscript, following: Bool) {
+        if new.showsReading {
+            followedEnd = nil
+        } else if following, old == .recording || (old.showsDraft && new == .processing) {
+            followedEnd = TranscriptScrollAnchor.end(of: shown)
+        }
     }
 
     /// The reader navigated to `anchor` (by scrolling, revealing a bookmark, or navigating search).
@@ -184,10 +204,12 @@ public struct TranscriptHandoff: Equatable, Sendable {
             if let anchor {
                 retentionAnchor = anchor
                 pendingRestoration = anchor
+                followedEnd = nil
             }
         } else {
             retentionAnchor = nil
             pendingRestoration = nil
+            followedEnd = nil
         }
     }
 
@@ -196,12 +218,14 @@ public struct TranscriptHandoff: Equatable, Sendable {
     public mutating func followLive() {
         retentionAnchor = nil
         pendingRestoration = nil
+        followedEnd = nil
     }
 
     /// Restoration completed (or could not resolve a target in the replacement transcript).
     public mutating func finishRestoration() {
         retentionAnchor = nil
         pendingRestoration = nil
+        followedEnd = nil
     }
 
     /// Whether the view should retain `retained` instead of switching to `replacement` yet.
@@ -214,7 +238,11 @@ public struct TranscriptHandoff: Equatable, Sendable {
         userScrolling: Bool = false,
         searchActive: Bool = false
     ) -> Bool {
-        TranscriptScrollAnchor.shouldRetainPrevious(
+        if mode == .processing, let followedEnd, followedEnd.isCovered(by: retained),
+           !followedEnd.isCovered(by: replacement) {
+            return true
+        }
+        return TranscriptScrollAnchor.shouldRetainPrevious(
             retained: retained,
             replacement: replacement,
             mode: mode,

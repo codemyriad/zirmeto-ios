@@ -221,10 +221,17 @@ import ZirmetoWhistle
         // 3. Warm Stop-time transcription: must seek directly to 3.0 s, never read frame 0, and only decode span 2.
         let warmCounters = Counters()
         let warmTranscriber = Self.makeTranscriber(root: modelsRoot, verifier: verifier, counters: warmCounters)
+        let reported = Mutex<[[TranscriptPassage]]>([])
         let warmResult = try await warmTranscriber.transcribe(
             TranscriptionRequest(url: captureURL, language: "", allowDownload: false),
-            events: { _ in }
+            events: { event in
+                if case .passages(let passages) = event { reported.withLock { $0.append(passages) } }
+            }
         )
+        // The draft takes over from the live words with all of them, not with the first passage alone.
+        let reports = reported.withLock { $0 }
+        #expect(reports.map { $0.map(\.number) } == [[0, 1]])
+        #expect(reports.joined().flatMap(\.words).map(\.text) == warmResult.segments.flatMap(\.words).map(\.text))
 
         // 4. Cold 0:00 transcription on an identical copy with no work/ directory.
         let coldDir = tmp.appendingPathComponent("cold", isDirectory: true)

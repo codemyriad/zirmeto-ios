@@ -163,8 +163,8 @@ struct NoteDetailView: View {
             .empty
         }
         // Retain the last rendered transcript across Recording -> Queued/Transcribing (until the replacement draft
-        // covers any held scroll passage) and Transcribing -> Completed (while prepareSealed runs off-main) so the
-        // reader's passage never collapses or jumps away.
+        // covers any held scroll passage, or the end for a reader who follows it) and Transcribing -> Completed (while
+        // prepareSealed runs off-main) so the reader's passage never collapses or jumps away.
         let retainsPrevious = handoff.shouldRetainPrevious(
             retained: retainedTranscript,
             replacement: primaryTranscript,

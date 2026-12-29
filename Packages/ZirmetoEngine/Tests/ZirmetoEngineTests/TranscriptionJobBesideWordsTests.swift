@@ -187,6 +187,32 @@ extension TranscriptionJobTests {
             #expect(failing.attempts == 1)
         }
 
+        @Test func wordsTriedAgainKeepTheDraftOnScreen() async throws {
+            let speakersBegan = Latch()
+            let analyzer = ListeningAnalyzer(began: speakersBegan) { _ in try await holdUntilTheJobCancels() }
+            let h = try await Harness(analyzer: analyzer)
+            // The second attempt reports none of the passages, as while it finds them in its cache.
+            let transcriber = GPUTranscriber(passages: 3) { attempt in
+                guard attempt == 1 else { return }
+                await speakersBegan.wait()
+                throw JobFailure.memory
+            }
+            let (outcome, events) = await h.run(using: transcriber)
+            #expect(outcome == .done)
+            #expect(transcriber.attempts == 2)
+            let counts = events.compactMap { event -> Int? in
+                switch event {
+                case .windowDone(_, _, let words), .draft(let words, _): words.count
+                default: nil
+                }
+            }
+            #expect(zip(counts, counts.dropFirst()).allSatisfy { $0 <= $1 }, "no draft is empty or shorter than the one before")
+            #expect(counts.uniqued() == [0, 5, 10, 15, 70])
+            #expect(counts.filter { $0 == 15 }.count > 2, "the second attempt shows what the first one had")
+            #expect(h.checkpoints.saved.allSatisfy { $0.wordsComplete }, "the draft is not saved")
+            #expect(Self.words(await h.note()).count == 70)
+        }
+
         @Test func wordsTriedAgainKeepThePassThatWasAlreadyOver() async throws {
             let analyzer = ListeningAnalyzer()
             let h = try await Harness(analyzer: analyzer)
@@ -297,18 +323,20 @@ private final class Latch: Sendable {
 }
 
 /// A Cohere run over the 70 s script that leaves the processor `free`, unless its model `fallsBack` to it. `decoding`
-/// runs in each attempt before its words.
+/// runs in each attempt before its words; the first attempt reports `passages` for the draft before that.
 private final class GPUTranscriber: Transcribing {
     let recognizer = SpeechRecognizer.cohereNano
     private let free: Bool
     private let fallsBack: Bool
+    private let passages: Int
     private let began: Latch
     private let decoding: @Sendable (_ attempt: Int) async throws -> Void
     private let count = Mutex(0)
 
-    init(free: Bool = true, fallsBack: Bool = false, began: Latch = Latch(),
+    init(free: Bool = true, fallsBack: Bool = false, passages: Int = 0, began: Latch = Latch(),
          decoding: @escaping @Sendable (_ attempt: Int) async throws -> Void = { _ in }) {
-        self.free = free; self.fallsBack = fallsBack; self.began = began; self.decoding = decoding
+        self.free = free; self.fallsBack = fallsBack; self.passages = passages; self.began = began
+        self.decoding = decoding
     }
 
     var attempts: Int { count.withLock { $0 } }
@@ -324,6 +352,13 @@ private final class GPUTranscriber: Transcribing {
         began.open()
         events(.progress(done: 0, total: 70))
         if fallsBack { events(.decodingOnProcessor) }
+        for number in 0..<(attempt == 1 ? passages : 0) {
+            let words = TranscriptionJobTests.ScriptedTranscriber.seventySeconds[number].draftWords.map {
+                Word($0.speaker, $0.startMs, $0.endMs, $0.text)
+            }
+            events(.passages([TranscriptPassage(number: number, words: words)]))
+            events(.progress(done: Double(number * 5 + 5), total: 70))
+        }
         try await decoding(attempt)
         try Task.checkCancellation()
         events(.progress(done: 70, total: 70))

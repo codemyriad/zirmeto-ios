@@ -311,19 +311,24 @@ public struct TranscriptionJob: TranscriptionJobRunning {
             var words = checkpoint
             if words?.wordsComplete != true {
                 var window = plan.windowSpeakers(context, restored: checkpoint?.speakers)
-                var decodeResult = await decodeWords(context, from: checkpoint, speakers: window?.speakers, beside: pass)
+                var passages: [[DraftWord]] = []
+                var decodeResult = await decodeWords(context, from: checkpoint, speakers: window?.speakers, beside: pass,
+                                                     passages: &passages)
                 if case .ended(.failed(.checkpointMismatch)) = decodeResult, checkpoint?.isPrecompute == true {
                     try? checkpoints.discard(job.noteID)
                     checkpoint = nil
                     window = plan.windowSpeakers(context, restored: nil)
-                    decodeResult = await decodeWords(context, from: nil, speakers: window?.speakers, beside: pass)
+                    decodeResult = await decodeWords(context, from: nil, speakers: window?.speakers, beside: pass,
+                                                     passages: &passages)
                 }
                 if let beside = pass, case .ended(.failed(let failure)) = decodeResult,
                    [JobFailure.memory, .model, .timings, .unknown].contains(failure) {
                     // The diarizer's memory may be what was missing; a native decode that fails for it is `.unknown`.
-                    // Passages already decoded are not decoded again, nor is a pass that was over made again.
+                    // Passages already decoded are not decoded again and stay in the draft, nor is a pass that was over
+                    // made again.
                     if await beside.cancel() == nil { pass = nil }
-                    decodeResult = await decodeWords(context, from: checkpoint, speakers: nil, beside: nil)
+                    decodeResult = await decodeWords(context, from: checkpoint, speakers: nil, beside: nil,
+                                                     passages: &passages)
                 }
                 switch decodeResult {
                 case .complete(let state, let segmentation): words = state; context.segmentation = segmentation
@@ -420,8 +425,10 @@ public struct TranscriptionJob: TranscriptionJobRunning {
         case ended(JobOutcome)
     }
 
+    /// `passages` is Cohere's draft: what an earlier attempt showed, then what this one did.
     private func decodeWords(_ context: Context, from checkpoint: CheckpointState?,
-                             speakers: WindowSpeakers?, beside pass: SpeakerPass?) async -> WordsResult {
+                             speakers: WindowSpeakers?, beside pass: SpeakerPass?,
+                             passages: inout [[DraftWord]]) async -> WordsResult {
         let resumeDoneMs = checkpoint?.doneMs ?? 0
         let parakeet = context.recognizer == .parakeet
         // Apple Speech starts again 1 s before the checkpoint; Parakeet reads up to its window and goes on from there.
@@ -433,7 +440,7 @@ public struct TranscriptionJob: TranscriptionJobRunning {
                                                 model: context.recognizer.checkpointModel(language: context.language),
                                                 segments: [], doneMs: 0, totalMs: context.knownMs, elapsedMs: 0),
             noteID: context.noteID, resumeDoneMs: resumeDoneMs, finalizedSignature: context.signature,
-            recognizer: context.recognizer, language: context.wordsLanguage, limits: limits,
+            recognizer: context.recognizer, language: context.wordsLanguage, passages: passages, limits: limits,
             checkpoints: checkpoints, stop: context.stop, events: context.events, uptimeMs: uptimeMs)
         context.events(.stageChanged(.reading, startMs: 0, endMs: startMs))
         context.events(.stageChanged(.preparing))
@@ -454,7 +461,9 @@ public struct TranscriptionJob: TranscriptionJobRunning {
         let watch = StopWatch.start(context.stop) { decode.stopRequested($0) }
         let result = await task.result
         watch.cancel()
-        switch decode.finish(result) {
+        let ending = decode.finish(result)
+        passages = decode.passages
+        switch ending {
         case .complete(let state): return .complete(state, segmentation: try? result.get().segmentation)
         case .stopped(let request): return .ended(Self.outcome(of: request))
         case .failed(let failure): return .ended(.failed(failure))

@@ -61,6 +61,14 @@ public struct WhistleBatch: Hashable, Sendable {
     }
 }
 
+/// The words of one Cohere passage, placed on the recording clock as the finished transcript has them.
+public struct TranscriptPassage: Hashable, Sendable {
+    /// Its place among the recording's passages, from 0, in time order.
+    public var number: Int
+    public var words: [Word]
+    public init(number: Int, words: [Word]) { self.number = number; self.words = words }
+}
+
 public enum TranscriptionEvent: Hashable, Sendable {
     /// The speech model is being downloaded or checked, retaining verification separately from unknown byte progress.
     case preparingModel(InstallProgress)
@@ -73,6 +81,9 @@ public enum TranscriptionEvent: Hashable, Sendable {
     /// Parakeet decoded a window; it replaces every word before it. Apple Speech never sends it.
     case window(TranscriptWindow)
     case whistleBatch(WhistleBatch)
+    /// Cohere's words of these passages, for the draft only: nothing is saved before the result. They replace what the
+    /// same passages said before, a missing passage may still come, and the next `progress` shows them.
+    case passages([TranscriptPassage])
     /// Cohere's model loaded on the processor instead of the GPU, so the processor is not free after all.
     case decodingOnProcessor
 }
