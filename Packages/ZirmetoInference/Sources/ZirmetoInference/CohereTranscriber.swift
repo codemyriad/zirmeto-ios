@@ -1035,12 +1035,14 @@ extension CohereTranscriber {
             guard lower >= baseSample else { throw TranscriptionError.failed(.open) }
             try handle.seek(toOffset: UInt64(lower - baseSample) * UInt64(MemoryLayout<Float>.stride))
             let byteCount = count * MemoryLayout<Float>.stride
-            guard let data = try handle.read(upToCount: byteCount), data.count == byteCount else {
-                throw TranscriptionError.failed(.open)
+            return try autoreleasepool {
+                guard let data = try handle.read(upToCount: byteCount), data.count == byteCount else {
+                    throw TranscriptionError.failed(.open)
+                }
+                var out = [Float](repeating: 0, count: count)
+                _ = out.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+                return out
             }
-            var out = [Float](repeating: 0, count: count)
-            _ = out.withUnsafeMutableBytes { data.copyBytes(to: $0) }
-            return out
         }
 
         deinit {
