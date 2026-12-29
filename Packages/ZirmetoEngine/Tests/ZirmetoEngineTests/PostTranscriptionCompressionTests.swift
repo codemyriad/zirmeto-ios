@@ -1114,15 +1114,16 @@ import ZirmetoNotebook
         let recovery = CaptureRecovery(audio: audio, repairer: FakeCaptureRepairer(), clock: FakeClock(),
                                        recoveredTitle: { _ in "Recovered" })
 
-        // Stage 1: Rebuild missing/corrupt note.json.
-        let rebuilt = await recovery.rebuild(in: repository)
+        let background = FakeBackgroundRunner()
+        let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+
+        // Stage 1: As at launch, read the notes, then rebuild the missing/corrupt note.json.
+        _ = try await notes.load()
+        let rebuilt = await recovery.rebuild(in: notes)
         #expect(rebuilt.map(\.noteID) == [id])
         #expect(rebuilt.first?.duration == 1800.0, "rebuild must derive duration from the longer valid audio.m4a")
 
-        // Stage 2 & 3: Load store, run CaptureRecovery.recover, then reconcileOnStart + compression worker.
-        let background = FakeBackgroundRunner()
-        let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
-        _ = try await notes.load()
+        // Stage 2 & 3: Run CaptureRecovery.recover, then reconcileOnStart + compression worker.
         await recovery.recover(in: notes, activeNoteID: nil)
         try await coordinator.reconcileOnStart()
         await coordinator.awaitPostTranscriptionCompressions()
