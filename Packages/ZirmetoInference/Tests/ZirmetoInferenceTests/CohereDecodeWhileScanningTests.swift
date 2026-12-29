@@ -75,6 +75,25 @@ import ZirmetoNotebook
         func set(_ value: CohereRecognizedWords, for key: CohereRawCacheKey) {}
     }
 
+    /// A cache with room for the first results only, as a run that was stopped leaves it.
+    private final class StoppedCache: CohereRawCaching {
+        private let kept = CohereRawCache()
+        private let room: Mutex<Int>
+
+        init(room: Int) { self.room = Mutex(room) }
+
+        func get(_ key: CohereRawCacheKey) -> CohereRecognizedWords? { kept.get(key) }
+        func set(_ value: CohereRecognizedWords, for key: CohereRawCacheKey) {
+            let fits = room.withLock { room -> Bool in
+                guard room > 0 else { return false }
+                room -= 1
+                return true
+            }
+            if fits { kept.set(value, for: key) }
+        }
+        func cachedIdentities(matchingPrefix prefix: String) -> [String] { kept.cachedIdentities(matchingPrefix: prefix) }
+    }
+
     private final class Fixture: Sendable {
         /// The thread that decodes.
         static let speechThread = "test speech"
@@ -193,6 +212,81 @@ import ZirmetoNotebook
             for word in result.segments[segment].words.indices { result.segments[segment].words[word].id = id }
         }
         return result
+    }
+
+    /// The draft after each report of passages, put together as the job does.
+    private static func drafts(_ events: [TranscriptionEvent]) -> [[Word]] {
+        var passages: [Int: [Word]] = [:]
+        var drafts: [[Word]] = []
+        for case .passages(let placed) in events {
+            for passage in placed { passages[passage.number] = passage.words }
+            drafts.append(passages.keys.sorted().flatMap { passages[$0] ?? [] })
+        }
+        return drafts
+    }
+
+    private static func words(_ result: TranscriptionResult) -> [Word] {
+        result.segments.flatMap(\.draftWords).map { Word($0.speaker, $0.startMs, $0.endMs, $0.text) }
+    }
+
+    @Test func theDraftGrowsDuringTheScanAndAfterItIntoTheResult() async throws {
+        for gpu in [true, false] {
+            let fixture = try Fixture(), placed = Latch()
+            let result = try await fixture.transcribe(gpu: gpu, onFrame: {
+                if gpu, $0 == Self.frameAfterSecondPassage { placed.wait() }
+            }, onEvent: { event in
+                guard case .passages = event else { return }
+                // The first passage is there while the scan is held.
+                if gpu, Self.drafts(fixture.events.entries).count == 1 { #expect(fixture.scanning) }
+                placed.open()
+            })
+            let events = fixture.events.entries
+            let drafts = Self.drafts(events)
+            #expect(drafts.map(\.count) == [2, 4, 6])
+            #expect(zip(drafts, drafts.dropFirst()).allSatisfy { Array($1.prefix($0.count)) == $0 })
+            #expect(drafts.last == Self.words(result))
+            // Progress follows every report: it shows the draft.
+            for (event, next) in zip(events, events.dropFirst()) {
+                guard case .passages = event else { continue }
+                guard case .progress = next else {
+                    Issue.record("No progress after the passages")
+                    continue
+                }
+            }
+        }
+    }
+
+    @Test func aPartialPassageIsLeftOutOfTheDraftUntilItIsRecovered() async throws {
+        let fixture = try Fixture(), placed = Latch()
+        let result = try await fixture.transcribe(onFrame: {
+            if $0 == Self.frameAfterSecondPassage { placed.wait() }
+        }, onDecode: { number, samples in
+            guard number == 1 else { return Fixture.words(samples) }
+            return CohereRecognizedWords(text: "again again", words: [
+                CohereRawWord(text: "again", startMs: 500, endMs: 100),
+            ], partial: true)
+        }, onEvent: { event in
+            guard case .passages = event else { return }
+            placed.open()
+        })
+        let drafts = Self.drafts(fixture.events.entries), words = Self.words(result)
+        #expect(drafts.map(\.count) == [2, 4, 6])
+        #expect(drafts.first == Array(words[2..<4]), "the second passage does not wait for the first")
+        #expect(drafts.dropFirst().first == Array(words[0..<4]), "the first takes its place before it")
+        #expect(drafts.last == words)
+        #expect(!drafts.joined().contains { $0.text == "again" })
+    }
+
+    @Test func aResumedRunReportsTheCachedPassagesAtOnceWithTheNextOne() async throws {
+        let fixture = try Fixture()
+        let cache = StoppedCache(room: 2)
+        let first = try await fixture.transcribe(cache: cache)
+        let earlierEvents = fixture.events.entries.count
+        let resumed = try await fixture.transcribe(cache: cache)
+        #expect(fixture.decoded.entries.count == 4, "only the third passage is decoded again")
+        let drafts = Self.drafts(Array(fixture.events.entries.dropFirst(earlierEvents)))
+        #expect(drafts == [Self.words(resumed)])
+        #expect(Self.withoutIDs(first) == Self.withoutIDs(resumed))
     }
 
     @Test func passagesAreDecodedWhileTheScanGoesOnWithTheSameResult() async throws {
@@ -354,6 +448,9 @@ import ZirmetoNotebook
             #expect(fixture.decoded.entries.count == 4, "only the failed passage is decoded twice")
             #expect(Set(fixture.decoded.entries).count == 3)
             #expect(fixture.opened.entries == [true, true], "a new session after the failure")
+            let drafts = Self.drafts(fixture.events.entries)
+            #expect(drafts.map(\.count) == [2, 4, 6], "nothing is lost or said twice")
+            #expect(drafts.last == Self.words(result))
         }
 
         let fixture = try Fixture(), refused = Latch()
@@ -466,6 +563,7 @@ import ZirmetoNotebook
             if case .progress(let done, _) = $0, done > 0 { handled.open() }
         })
         #expect(Self.withoutIDs(first) == Self.withoutIDs(second))
+        #expect(Self.drafts(fixture.events.entries).count == 3, "the second run has its result at once")
         #expect(fixture.opened.entries.count == 1)
         #expect(fixture.decoded.entries.count == 3)
     }

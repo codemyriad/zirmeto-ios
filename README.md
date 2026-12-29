@@ -310,9 +310,9 @@ TestFlight still need.
   recording. Losing the input pauses it too. A Live Activity replaces Android's ongoing notification, and recovery
   repairs CAF files. The Recording screen has Android's controls (All meetings, Stop in the centre, Pause or Resume)
   on the always-dark night ground; iOS adds "Mark a moment" above them.
-- **Transcription.** A Parakeet run tells speakers apart as it decodes, as on Android. On the Apple Speech fallback,
-  and for Identify speakers, the same streaming pipeline runs over the whole file after the words, so that draft has
-  one voice.
+- **Transcription.** A Parakeet run tells speakers apart as it decodes, as on Android. With Cohere, on the
+  Apple Speech fallback and for Identify speakers, the same streaming pipeline runs over the whole file after the
+  words, so that draft has one voice.
   Android's foreground service becomes a `BGContinuedProcessingTask` on iOS 26, and the finite `beginBackgroundTask`
   time on iOS 18, which has no continued processing. When iOS takes the time back, the queue is held and "Paused by
   iOS" is shown. The stepper reads Words, then Speakers & matching.

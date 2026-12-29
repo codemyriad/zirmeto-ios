@@ -15,6 +15,8 @@ import ZirmetoNotebook
 /// Parakeet sends a `TranscriptWindow` after each 28 s window holding every word so far and where to go on from, which
 /// replaces the checkpoint's words; a checkpoint follows each window (at most every 10 s), and the words must fit the
 /// word body at every window. Its inference time is the windows' decode alone, not the step's running time.
+/// Cohere sends the words of each passage for the draft alone: no checkpoint holds them, as a resumed run finds its
+/// passages in the raw cache, and the result replaces them.
 final class WordsDecode: Sendable {
     enum Ending: Sendable {
         case complete(CheckpointState)
@@ -39,6 +41,10 @@ final class WordsDecode: Sendable {
         var savedWhistleSamples: Int = 0
         var words: [DraftWord]
         var volatile: [DraftWord] = []
+        /// Cohere's draft, by the number of the passage. `words` takes it over only when it is shown, so that the cost
+        /// of joining it follows the draft events and not the passages.
+        var passages: [[DraftWord]] = []
+        var passagesChanged = false
         /// Transcribed audio as the transcriber reports it; at least `checkpoint.doneMs`.
         var progressMs: Int64
         var shownMs: Int64
@@ -130,6 +136,8 @@ final class WordsDecode: Sendable {
                 windowDone(window, &s)
             case .whistleBatch(let batch):
                 whistleDone(batch, &s)
+            case .passages(let passages):
+                passagesPlaced(passages, &s)
             case .decodingOnProcessor:
                 break // For the speaker pass (`SpeakerPass.hold`).
             }
@@ -188,6 +196,8 @@ final class WordsDecode: Sendable {
             if s.checkpoint.totalMs == 0 { s.checkpoint.totalMs = s.checkpoint.doneMs }
             s.progressMs = s.checkpoint.doneMs
             s.volatile = []
+            s.passages = []
+            s.passagesChanged = false
             guard s.checkpoint.totalMs >= limits.minDurationMs else { return .failed(.short) }
             guard fits(s) else { return .failed(.long) }
             if let request = stop.request {
@@ -275,6 +285,19 @@ final class WordsDecode: Sendable {
         emit(&s, force: false)
     }
 
+    /// Cohere's passages for the draft; the progress that follows them shows it.
+    private func passagesPlaced(_ passages: [TranscriptPassage], _ s: inout State) {
+        for passage in passages {
+            while s.passages.count <= passage.number { s.passages.append([]) }
+            s.passages[passage.number] = passage.words.map {
+                DraftWord(speaker: $0.speaker, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
+            }
+        }
+        s.passagesChanged = true
+        // The first words do not wait for the interval.
+        if s.words.isEmpty, passages.contains(where: { !$0.words.isEmpty }) { s.emittedAt = nil }
+    }
+
     /// False, and the step ends with `LONG`, when the audio is longer than the limit.
     private func accept(total: Int64, _ s: inout State) -> Bool {
         guard total <= limits.maxDurationMs else { end(.failed(.long), &s); return false }
@@ -343,6 +366,10 @@ final class WordsDecode: Sendable {
         let interval = max(Self.minimumEmitIntervalMs, Int64(s.words.count / Self.wordsPerEmitMs))
         guard force || s.emittedAt.map({ now - $0 >= interval }) ?? true else { return }
         s.emittedAt = now
+        if s.passagesChanged {
+            s.words = Array(s.passages.joined())
+            s.passagesChanged = false
+        }
         if s.progressMs > s.shownMs || !s.wordsShown {
             // The headline shows the audio transcribed since the last update.
             s.outbox.append(.stageChanged(.words, startMs: s.shownMs, endMs: s.progressMs))
@@ -353,6 +380,10 @@ final class WordsDecode: Sendable {
         if !s.volatile.isEmpty {
             s.outbox.append(.draft(words: s.words + s.volatile,
                                    tentativeFromMs: s.checkpoint.doneMs - ProgressTracker.settleMs))
+        } else if !s.passages.isEmpty, let last = s.words.last {
+            // After the scan Cohere's progress is a share of the speech left, which can be behind its words.
+            s.outbox.append(.draft(words: s.words,
+                                   tentativeFromMs: max(s.progressMs, last.endMs) - ProgressTracker.settleMs))
         }
     }
 

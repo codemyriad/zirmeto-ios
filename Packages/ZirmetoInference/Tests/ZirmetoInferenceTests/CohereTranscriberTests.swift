@@ -369,6 +369,43 @@ import ZirmetoWhistle
         #expect(out.words.map(\.text) == ["Buongiorno", "a", "tutti.", "Oggi", "parliamo", "della", "nostra"])
     }
 
+    /// About as many passages as three hours have: each one's words are handed on once, never those before it.
+    @Test func eachPassageIsReportedOnceWithItsOwnWords() throws {
+        let count = 2_000, length = 160
+        let spans = (0..<count).map {
+            CohereFinal.Span(startSample: $0 * length, endSample: ($0 + 1) * length, reason: "silence")
+        }
+        let track = CohereFinalPipeline.TrackInput(
+            pcmCount: count * length,
+            readSlice: { range in [Float](repeating: Float(range.lowerBound), count: range.count) },
+            precomputedSpans: spans
+        )
+        let cache = CohereRawCache()
+        for cached in [false, true] {
+            var numbers: [Int] = [], words: [Word] = [], hits = 0
+            let out = try CohereFinalPipeline.run(
+                tracks: [track],
+                modelIdentity: CohereTranscriber.modelIdentity,
+                makeVAD: { { _ in 1 } },
+                decode: { slice in
+                    let text = "w\(Int(slice[0]) / length)"
+                    return CohereRecognizedWords(text: text, words: [CohereRawWord(text: text, startMs: 0, endMs: 10)])
+                },
+                rawCache: cache,
+                languageClassifier: { nil },
+                onPassage: { number, placed, hit in
+                    numbers.append(number)
+                    words += placed
+                    if hit { hits += 1 }
+                }
+            )
+            #expect(numbers == Array(0..<count))
+            #expect(words.count == count)
+            #expect(words == out.words)
+            #expect(hits == (cached ? count : 0))
+        }
+    }
+
     @Test func cacheEquivalenceAcrossEmptyPartialWarmStaleAndSuspendedResume() throws {
         let (pcm, makeVAD) = makeTwoSpanPCM()
         let track = CohereFinalPipeline.TrackInput(id: "t1", speaker: "source", pcm16k: pcm)
@@ -968,9 +1005,17 @@ import ZirmetoWhistle
             physicalCores: { 4 },
             preferMetal: true
         )
+        let draft = Mutex<[Int: [String]]>([:])
         let result = try await transcriber.transcribe(
             TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)
-        ) { _ in }
+        ) { event in
+            guard case .passages(let passages) = event else { return }
+            for passage in passages {
+                let shown = draft.withLock { $0.updateValue(passage.words.map(\.text), forKey: passage.number) }
+                #expect(shown == nil, "the Metal words were never shown")
+            }
+        }
+        #expect(draft.withLock { $0 } == [0: ["Cpu1"], 1: ["Cpu2"]])
         #expect(run2Loads.withLock { $0 } == 1, "decoder is loaded once on span 2 miss and reused for consistent re-run")
         #expect(run2Decodes.withLock { $0 } == 2)
         #expect(result.segments.flatMap(\.words).map(\.text) == ["Cpu1", "Cpu2"])
