@@ -74,13 +74,14 @@ extension TranscriptionJobTests {
         /// Runs a job over the note; `using` runs it with that transcriber in place of the harness's (a later run of
         /// another recognizer, say).
         func run(kind: JobKind = .transcribe, language: String = "it-IT", stop: StopSignal = StopSignal(),
-                 uptime: (@Sendable () -> Int64)? = nil, availableMemory: Int64? = nil, using: (any Transcribing)? = nil,
+                 uptime: (@Sendable () -> Int64)? = nil, availableMemory: Int64? = nil,
+                 besideWords: @escaping @Sendable () -> Bool = { true }, using: (any Transcribing)? = nil,
                  observe: @escaping @Sendable (JobEvent) -> Void = { _ in }) async -> (outcome: JobOutcome, events: [JobEvent]) {
             let ticking = FakeUptime()
             let job = TranscriptionJob(notes: notes, transcriber: using ?? engine ?? transcriber, analyzer: analyzer, checkpoints: checkpoints,
                                        provenance: provenanceFiles, host: host, clock: FakeClock(), limits: limits, budget: budget,
                                        drafts: drafts, uptimeMs: uptime ?? { ticking.next() },
-                                       availableMemory: { availableMemory })
+                                       availableMemory: { availableMemory }, besideWords: besideWords)
             let record = Job(noteID: noteID, seq: 1, kind: kind, state: .running, language: language, enqueuedAt: Date())
             let events = Mutex<[JobEvent]>([])
             let outcome = await job.run(record, stop: stop) { event in

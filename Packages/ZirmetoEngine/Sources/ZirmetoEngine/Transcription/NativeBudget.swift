@@ -7,6 +7,7 @@ import Synchronization
 ///
 /// A job holds it for its decode, during which Parakeet and the streaming diarizer are loaded together as on Android
 /// (the voiceprint model loads only after the decode, under a hold of its own), and for a whole-file speaker analysis.
+/// When the speakers are told apart beside Cohere's words, one hold covers both and ends once both models are gone.
 /// While another holds it the job shows "Finishing the previous note…" (`JobEvent.waitingForPrevious`). Waiting can be
 /// cancelled: the waiter then stops with `CancellationError` and takes nothing.
 public final class NativeBudget: Sendable {

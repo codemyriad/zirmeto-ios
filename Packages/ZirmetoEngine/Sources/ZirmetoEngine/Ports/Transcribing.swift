@@ -73,6 +73,8 @@ public enum TranscriptionEvent: Hashable, Sendable {
     /// Parakeet decoded a window; it replaces every word before it. Apple Speech never sends it.
     case window(TranscriptWindow)
     case whistleBatch(WhistleBatch)
+    /// Cohere's model loaded on the processor instead of the GPU, so the processor is not free after all.
+    case decodingOnProcessor
 }
 
 public struct TranscriptionResult: Hashable, Sendable {
@@ -142,6 +144,9 @@ public protocol Transcribing: Sendable {
     /// locale, such as `it-IT` for `it`); nil when the recognizer does not say which language it heard (Parakeet).
     /// The run's words are written in it (`TranscriptLanguage.ofRun`).
     func runLanguage(requested: String) async -> String?
+    /// Whether decoding the recording at `url` will leave the processor mostly idle for long enough to tell the
+    /// speakers apart meanwhile (`SpeakersBesideWords`).
+    func leavesProcessorFree(url: URL, durationMs: Int64) async -> Bool
 }
 
 extension Transcribing {
@@ -156,6 +161,7 @@ extension Transcribing {
     }
     public func unavailability(locale: Locale) async -> JobFailure? { await availability(locale: locale).failure }
     public func modelName(locale: Locale) async -> String? { nil }
+    public func leavesProcessorFree(url: URL, durationMs: Int64) async -> Bool { false }
     /// The requested language for a recognizer that is given one, else nil.
     public func runLanguage(requested: String) async -> String? {
         recognizer.usesLanguage && !requested.isEmpty ? requested : nil

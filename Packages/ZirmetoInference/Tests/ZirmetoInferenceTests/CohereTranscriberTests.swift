@@ -862,14 +862,17 @@ import ZirmetoWhistle
         }
 
         // Run 1: earlier Metal fallback writes `backend=cpu` into CohereDiskRawCache.
-        let run1Loads = Mutex(0), run1Decodes = Mutex(0)
+        let run1Loads = Mutex(0), run1Decodes = Mutex(0), run1Events = Mutex<[TranscriptionEvent]>([])
         let cpuResult = try await makeTranscriber(
             backend: "cpu", text: "CPU",
             onLoad: { run1Loads.withLock { $0 += 1 } },
             onDecode: { run1Decodes.withLock { $0 += 1 } }
-        ).transcribe(TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)) { _ in }
+        ).transcribe(TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)) { event in
+            run1Events.withLock { $0.append(event) }
+        }
         #expect(run1Loads.withLock { $0 } == 1)
         #expect(run1Decodes.withLock { $0 } == 1)
+        #expect(run1Events.withLock { $0.contains(.decodingOnProcessor) }, "the speakers have to wait")
         #expect(cpuResult.segments.flatMap(\.words).map(\.text) == ["CPU"])
 
         // Run 2: Metal is still unavailable (fallback returns `cpu`); loader verifies backend, then reuses CPU cache.
@@ -884,14 +887,17 @@ import ZirmetoWhistle
         #expect(stillCpu.segments.flatMap(\.words).map(\.text) == ["CPU"])
 
         // Run 3: Metal becomes available again (`metal`); must NOT return stale CPU words.
-        let run3Loads = Mutex(0), run3Decodes = Mutex(0)
+        let run3Loads = Mutex(0), run3Decodes = Mutex(0), run3Events = Mutex<[TranscriptionEvent]>([])
         let metalResult = try await makeTranscriber(
             backend: "metal", text: "Metal",
             onLoad: { run3Loads.withLock { $0 += 1 } },
             onDecode: { run3Decodes.withLock { $0 += 1 } }
-        ).transcribe(TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)) { _ in }
+        ).transcribe(TranscriptionRequest(url: audioURL, language: "en-US", allowDownload: false)) { event in
+            run3Events.withLock { $0.append(event) }
+        }
         #expect(run3Loads.withLock { $0 } == 1)
         #expect(run3Decodes.withLock { $0 } == 1)
+        #expect(run3Events.withLock { !$0.contains(.decodingOnProcessor) })
         #expect(metalResult.segments.flatMap(\.words).map(\.text) == ["Metal"])
     }
 

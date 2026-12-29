@@ -60,7 +60,8 @@ public enum CohereRuntime {
 
     /// Native recognizer factory using the bundled private framework; Silero VAD detector comes from `makeDetector`.
     public static func speech(makeDetector: @escaping @Sendable (SileroConfig) throws -> any SpeechDetecting) -> CohereSpeechRuntime {
-        CohereSpeechRuntime(makeDecoder: { try CohereDecoder(config: $0) }, makeDetector: makeDetector)
+        CohereSpeechRuntime(makeDecoder: { try CohereDecoder(config: $0) }, makeDetector: makeDetector,
+                            usesGPU: { CohereDecoder.shouldUseMetal(preferred: true) })
     }
 }
 

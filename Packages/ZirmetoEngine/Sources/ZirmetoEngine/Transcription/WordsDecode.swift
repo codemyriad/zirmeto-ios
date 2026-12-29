@@ -130,6 +130,8 @@ final class WordsDecode: Sendable {
                 windowDone(window, &s)
             case .whistleBatch(let batch):
                 whistleDone(batch, &s)
+            case .decodingOnProcessor:
+                break // For the speaker pass (`SpeakerPass.hold`).
             }
         }
     }

@@ -67,6 +67,11 @@ extension TranscriptionJobHost {
 /// - **Speakers after the words.** A speakers-only job (Identify speakers), an Apple Speech transcription, and a
 ///   Parakeet run resumed from a checkpoint that did not stream speakers analyse the whole file after the words are in
 ///   the note (`SpeakerAnalyzing.analyze`). A failure leaves every word one voice and the job still succeeds.
+/// - **Speakers beside the words.** Cohere decodes on the GPU and leaves the processor mostly idle, so the diarizer
+///   hears the whole file meanwhile (`SpeakerPass`) when `SpeakersBesideWords` allows it. The words are saved as soon as
+///   they are ready; what needs both, the voice clips and the labels, follows. A pass that fails is made again after
+///   the words, and words that fail beside a pass are tried once more alone. A stop ends both, and a resumed run
+///   starts the pass again.
 /// - **One voice (D59, amended after Android R9).** The words go into the note with one speaker whose id is new to
 ///   the run, `<prefix>1` (`NoteSpeaker.oneVoice`), labelled "Speaker 1" in the user's language, as Android writes
 ///   `diar_<run>_1`. The prefix is the streaming speakers' (restored from the checkpoint on a resume), else a fresh
@@ -118,21 +123,25 @@ public struct TranscriptionJob: TranscriptionJobRunning {
     private let availableMemory: @Sendable () -> Int64?
     private let device: @Sendable () -> RunDevice
     private let drafts: DraftNamesStore?
+    private let besideWords: @Sendable () -> Bool
 
     /// `availableMemory` is the memory left to Zirmeto, for the memory check at the start (`MemoryPreflight`) and the
     /// speaker models' (`SpeakerMemory`); `device` the device and OS the provenance names; `budget` the native budget
-    /// the decode and the speaker models hold; `drafts` the draft names (nil: the draft has no names).
+    /// the decode and the speaker models hold; `drafts` the draft names (nil: the draft has no names); `besideWords`
+    /// whether the device can tell speakers apart while it decodes words, read again before every window.
     public init(notes: NoteStore, transcriber: any Transcribing, analyzer: any SpeakerAnalyzing,
                 checkpoints: any CheckpointStoring, provenance: any ProvenanceStoring, host: any TranscriptionJobHost,
                 clock: any AppClock, limits: Limits = Limits(), budget: NativeBudget = .shared,
                 drafts: DraftNamesStore? = nil,
                 uptimeMs: @escaping @Sendable () -> Int64 = TranscriptionJob.uptimeMs,
                 availableMemory: @escaping @Sendable () -> Int64? = TranscriptionJob.availableMemory,
-                device: @escaping @Sendable () -> RunDevice = RunDevice.current, diagnostics: Diagnostics? = nil) {
+                device: @escaping @Sendable () -> RunDevice = RunDevice.current,
+                besideWords: @escaping @Sendable () -> Bool = SpeakersBesideWords.deviceAllows,
+                diagnostics: Diagnostics? = nil) {
         self.notes = notes; self.transcriber = transcriber; self.analyzer = analyzer; self.checkpoints = checkpoints
         self.provenance = provenance; self.host = host; self.clock = clock; self.limits = limits; self.budget = budget
         self.uptimeMs = uptimeMs; self.availableMemory = availableMemory; self.device = device
-        self.drafts = drafts; self.diagnostics = diagnostics
+        self.drafts = drafts; self.besideWords = besideWords; self.diagnostics = diagnostics
     }
 
     /// `os_proc_available_memory()`: what Zirmeto can still allocate before iOS ends it; nil where the system does not
@@ -294,27 +303,40 @@ public struct TranscriptionJob: TranscriptionJobRunning {
         if plan.failedBeforeDecode { events(.speakersUnavailable) }
 
         var streamed: StreamedSpeakers?
+        // While it is set the budget stays held, and every way out waits for it to end first.
+        var pass: SpeakerPass?
+        if holdsBudget { pass = await speakerPass(plan, context) }
+        var heard: HeardSpeakers?
         if transcribes {
             var words = checkpoint
             if words?.wordsComplete != true {
                 var window = plan.windowSpeakers(context, restored: checkpoint?.speakers)
-                var decodeResult = await decodeWords(context, from: checkpoint, speakers: window?.speakers)
+                var decodeResult = await decodeWords(context, from: checkpoint, speakers: window?.speakers, beside: pass)
                 if case .ended(.failed(.checkpointMismatch)) = decodeResult, checkpoint?.isPrecompute == true {
                     try? checkpoints.discard(job.noteID)
                     checkpoint = nil
                     window = plan.windowSpeakers(context, restored: nil)
-                    decodeResult = await decodeWords(context, from: nil, speakers: window?.speakers)
+                    decodeResult = await decodeWords(context, from: nil, speakers: window?.speakers, beside: pass)
+                }
+                if let beside = pass, case .ended(.failed(let failure)) = decodeResult,
+                   [JobFailure.memory, .model, .timings, .unknown].contains(failure) {
+                    // The diarizer's memory may be what was missing; a native decode that fails for it is `.unknown`.
+                    // Passages already decoded are not decoded again, nor is a pass that was over made again.
+                    if await beside.cancel() == nil { pass = nil }
+                    decodeResult = await decodeWords(context, from: checkpoint, speakers: nil, beside: nil)
                 }
                 switch decodeResult {
                 case .complete(let state, let segmentation): words = state; context.segmentation = segmentation
-                case .ended(let outcome): return outcome
+                case .ended(let outcome):
+                    await pass?.cancel()
+                    return outcome
                 }
                 streamed = window.map { StreamedSpeakers(window: $0.speakers, engines: $0.engines, printsReady: $0.printsReady) }
             } else if case .streaming(let engines, let printsReady) = plan, let saved = checkpoint?.speakers {
                 // Stopped after the words: the speakers go on from the complete checkpoint.
                 streamed = StreamedSpeakers(saved: saved, engines: engines, printsReady: printsReady, context, checkpoints)
             }
-            if holdsBudget {
+            if holdsBudget, pass == nil {
                 budget.release()
                 released = true
             }
@@ -323,18 +345,26 @@ public struct TranscriptionJob: TranscriptionJobRunning {
             let prefix = streamed?.prefix ?? checkpoint?.speakers?.prefix ?? WindowSpeakers.freshPrefix()
             guard let words, await saveTranscript(words, resumed: checkpoint?.wordsComplete == true, prefix: prefix,
                                                   normalizeQuotes: !plan.runs, context) else {
+                await pass?.cancel()
                 return .failed(.save)
             }
             context.totalMs = words.totalMs
             context.attributed = words.segments
+            if let pass {
+                heard = await finish(pass, context)
+                budget.release()
+                released = true
+            }
         } else {
             events(.namingClosed(matching: speakers))
         }
         if plan.runs {
-            let outcome = if let streamed {
+            let outcome: JobOutcome? = if let streamed {
                 await streamedSpeakers(streamed, context)
+            } else if pass != nil, let request = stop.request {
+                Self.outcome(of: request)
             } else {
-                await identifySpeakers(context, modelsRequired: !transcribes)
+                await identifySpeakers(context, modelsRequired: !transcribes, heard: heard)
             }
             if let outcome {
                 if case .cancelled = outcome { await finalizeOneVoiceQuotes(context) }
@@ -391,7 +421,7 @@ public struct TranscriptionJob: TranscriptionJobRunning {
     }
 
     private func decodeWords(_ context: Context, from checkpoint: CheckpointState?,
-                             speakers: WindowSpeakers?) async -> WordsResult {
+                             speakers: WindowSpeakers?, beside pass: SpeakerPass?) async -> WordsResult {
         let resumeDoneMs = checkpoint?.doneMs ?? 0
         let parakeet = context.recognizer == .parakeet
         // Apple Speech starts again 1 s before the checkpoint; Parakeet reads up to its window and goes on from there.
@@ -414,7 +444,12 @@ public struct TranscriptionJob: TranscriptionJobRunning {
                                            speakers: parakeet ? speakers : nil,
                                            whistleResume: context.recognizer == .whistle ? checkpoint?.whistle : nil)
         let transcriber = context.transcriber ?? transcriber
-        let task = Task { try await transcriber.transcribe(request) { decode.handle($0) } }
+        let task = Task {
+            try await transcriber.transcribe(request) { event in
+                if event == .decodingOnProcessor { pass?.hold() }
+                decode.handle(event)
+            }
+        }
         decode.attach(task)
         let watch = StopWatch.start(context.stop) { decode.stopRequested($0) }
         let result = await task.result
@@ -684,13 +719,41 @@ public struct TranscriptionJob: TranscriptionJobRunning {
         return await applyAnalysis(analysis, context)
     }
 
-    /// The speaker step after the words: the whole file. Nil when the job goes on to save, else how it ended. The
-    /// speaker models are best effort for a transcription (every word stays one voice without them); a speakers-only
-    /// job, which has nothing else to do, ends with their download failure or missing consent instead.
-    private func identifySpeakers(_ context: Context, modelsRequired: Bool) async -> JobOutcome? {
+    /// Starts telling the speakers apart beside the words; nil when they follow the words. The budget is held.
+    private func speakerPass(_ plan: SpeakerPlan, _ context: Context) async -> SpeakerPass? {
+        guard case .afterWords = plan, SpeakersBesideWords.fits(availableBytes: availableMemory()), besideWords(),
+              let transcriber = context.transcriber,
+              await transcriber.leavesProcessorFree(url: context.url, durationMs: context.knownMs),
+              await analyzer.modelStatus() == .ready else { return nil }
+        return SpeakerPass(analyzer: analyzer, url: context.url, stop: context.stop, mayRun: besideWords)
+    }
+
+    /// Waits for the pass once the words are in the note, showing how far it has got.
+    private func finish(_ pass: SpeakerPass, _ context: Context) async -> HeardSpeakers? {
+        let events = context.events, totalMs = max(context.totalMs, context.knownMs)
+        let watch = StopWatch.start(context.stop) { _ in events(.stopping) }
+        defer { watch.cancel() }
+        let from = Mutex<Int64?>(nil)
+        return await pass.finish { fraction in
+            let heardMs = Int64(Double(totalMs) * min(max(fraction, 0), 1))
+            // The step begins at what was heard beside the words, so its time left follows from its own pace.
+            let startMs = from.withLock { from -> Int64 in
+                let first = from ?? heardMs
+                from = first
+                return first
+            }
+            events(.stageChanged(.speakers, startMs: startMs, endMs: heardMs))
+        }
+    }
+
+    /// The speaker step after the words: the whole file, or what is left of it once a pass beside the words has
+    /// `heard` the turns. Nil when the job goes on to save, else how it ended. The speaker models are best effort for a
+    /// transcription (every word stays one voice without them); a speakers-only job, which has nothing else to do, ends
+    /// with their download failure or missing consent instead.
+    private func identifySpeakers(_ context: Context, modelsRequired: Bool, heard: HeardSpeakers?) async -> JobOutcome? {
         let events = context.events
         let totalMs = max(context.totalMs, context.knownMs)
-        events(.stageChanged(.speakers, startMs: 0, endMs: 0))
+        if heard == nil { events(.stageChanged(.speakers, startMs: 0, endMs: 0)) }
         let analyzer = analyzer, url = context.url, allowDownload = context.settings.allowSpeakerDownload
         let words = await notes.note(context.noteID).map { Self.words(of: $0.transcript) } ?? []
         let report: @Sendable (SpeakerAnalysisEvent) -> Void = { event in
@@ -706,6 +769,9 @@ public struct TranscriptionJob: TranscriptionJobRunning {
         // The models are installed before the budget is taken, so a download never holds it.
         let budget = budget
         let task = Task { () throws -> SpeakerAnalysis in
+            if let heard {
+                return try await budget.withBudget { try await analyzer.analyze(url: url, words: words, heard: heard) }
+            }
             if await analyzer.modelStatus() != .ready {
                 guard allowDownload else { throw SpeakerAnalysisError.needsConsent }
                 try await analyzer.installModels { report(.preparingModels($0)) }

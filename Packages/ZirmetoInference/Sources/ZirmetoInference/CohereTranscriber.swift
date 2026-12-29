@@ -560,6 +560,18 @@ public struct CohereTranscriber: Transcribing {
 
     public func runLanguage(requested: String) async -> String? { nil }
 
+    /// Not when the processor decodes the words, nor when the recording was followed so far that under a quarter of
+    /// it is left: its words are soon ready, and hearing the speakers apart from them reads the audio once more.
+    public func leavesProcessorFree(url: URL, durationMs: Int64) async -> Bool {
+        guard preferMetal, runtime.usesGPU() else { return false }
+        // The checkpoint is fully checked only when the words resume. A position it cannot have counts as none.
+        guard let cursor = CohereCursorCheckpoint.load(from: cursorURLFactory(url)),
+              (0...Limits.maxSamples).contains(cursor.processedSamples) else { return true }
+        let followedMs = Int64(cursor.processedSamples) * 1000 / Int64(CohereFinal.rate)
+        guard durationMs == 0 || followedMs <= durationMs + 1000 else { return true }
+        return (durationMs - followedMs) * 4 >= durationMs
+    }
+
     public func installAssets(locale: Locale, progress: @escaping @Sendable (InstallProgress) -> Void) async throws {
         guard !models.speechReady, models.install != nil else { return }
         try await install(progress)
@@ -674,7 +686,7 @@ extension CohereTranscriber {
         }
 
         func transcribe(_ request: TranscriptionRequest, cancel: CancelFlag,
-                        events: @Sendable (TranscriptionEvent) -> Void) throws -> TranscriptionResult {
+                        events: @escaping @Sendable (TranscriptionEvent) -> Void) throws -> TranscriptionResult {
             try cancel.check()
             // Enforce memory headroom before reading/spooling audio so low-memory devices fail cleanly.
             guard CohereMemory.allows(availableBytes: availableMemory(), loaded: false) else {
@@ -725,6 +737,8 @@ extension CohereTranscriber {
                 do {
                     let loaded = try runtime.makeDecoder(config)
                     decoder = loaded
+                    // The runtime falls back to the processor when the model does not load on the GPU.
+                    if !CohereTranscriber.isMetalBackend(loaded.selectedBackend) { events(.decodingOnProcessor) }
                     return loaded
                 } catch {
                     throw JobFailure.model
