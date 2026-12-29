@@ -564,8 +564,11 @@ public struct CohereTranscriber: Transcribing {
     /// it is left: its words are soon ready, and hearing the speakers apart from them reads the audio once more.
     public func leavesProcessorFree(url: URL, durationMs: Int64) async -> Bool {
         guard preferMetal, runtime.usesGPU() else { return false }
-        guard let cursor = CohereCursorCheckpoint.load(from: cursorURLFactory(url)) else { return true }
+        // The checkpoint is fully checked only when the words resume. A position it cannot have counts as none.
+        guard let cursor = CohereCursorCheckpoint.load(from: cursorURLFactory(url)),
+              (0...Limits.maxSamples).contains(cursor.processedSamples) else { return true }
         let followedMs = Int64(cursor.processedSamples) * 1000 / Int64(CohereFinal.rate)
+        guard durationMs == 0 || followedMs <= durationMs + 1000 else { return true }
         return (durationMs - followedMs) * 4 >= durationMs
     }
 
