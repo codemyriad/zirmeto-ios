@@ -143,8 +143,33 @@ public final class TranscriptionCoordinator {
     /// stored as running until its run's own outcome is stored. Meanwhile an activation keeps the system hold, which
     /// is what makes a later one resume the job.
     @ObservationIgnored var unresolvedSystemStops: Set<UUID> = []
-    /// Background post-transcription M4A compressions for notes whose `capture.caf` was preserved for resume.
-    @ObservationIgnored var postTranscriptionCompressions: [UUID: Task<Void, Never>] = [:]
+    /// Pending note IDs waiting in the bounded (serial, max concurrency = 1) post-transcription and
+    /// launch-recovery M4A compression queue, in FIFO order without duplicates.
+    struct PendingCompression {
+        let noteID: UUID
+        let drainGeneration: UInt64?
+    }
+    @ObservationIgnored var pendingCompressionQueue: [PendingCompression] = []
+    /// Monotonic generation counter incremented whenever `drain()` starts or re-arms a drain cycle.
+    @ObservationIgnored var drainGeneration: UInt64 = 0
+    /// Highest drain generation whose post-transcription compressions have been suppressed (by drain
+    /// background expiration, `systemStop()`, or `stopAll()`). Any drain-scheduled compression with
+    /// `generation <= drainCompressionSuppressedGeneration` is skipped without starting or acquiring
+    /// background time.
+    @ObservationIgnored var drainCompressionSuppressedGeneration: UInt64 = 0
+    /// The single worker task draining `pendingCompressionQueue` one note at a time (nil when idle).
+    @ObservationIgnored var compressionWorkerTask: Task<Void, Never>?
+    /// The note ID currently being inspected or compressed by `compressionWorkerTask` (nil when idle).
+    @ObservationIgnored var activeCompressionNoteID: UUID?
+    /// Cancels the currently running off-main inspection or export when background time expires.
+    @ObservationIgnored var activeCompressionCancel: (@MainActor () -> Void)?
+    /// Set when the active compression's background time expires so publication is skipped even if export finishes.
+    @ObservationIgnored var activeCompressionCancelled = false
+    /// True while `drainLoop` has finished transcribing and is only awaiting post-transcription compressions.
+    @ObservationIgnored var awaitingPostTranscriptionCompressions = false
+    /// Continuation woken when `drainLoop` is waiting on post-transcription compressions and either
+    /// new queue work arrives (`drain()`) or the compression worker finishes.
+    @ObservationIgnored var compressionWaitContinuation: CheckedContinuation<Void, Never>?
     @ObservationIgnored let log = Logger(subsystem: "io.codemyriad.zirmeto", category: "queue")
 
     /// How an interrupted job ends: `discard` (Start over) drops its work, `keep` pauses it with its progress, and
@@ -155,6 +180,7 @@ public final class TranscriptionCoordinator {
     final class Active {
         let job: Job
         let title: String
+        let drainGeneration: UInt64
         let stop = StopSignal()
         let finished = OneShot()
         var cancel: CancelMode?
@@ -167,7 +193,11 @@ public final class TranscriptionCoordinator {
 
         var noteID: UUID { job.noteID }
 
-        init(job: Job, title: String) { self.job = job; self.title = title }
+        init(job: Job, title: String, drainGeneration: UInt64) {
+            self.job = job
+            self.title = title
+            self.drainGeneration = drainGeneration
+        }
     }
 
     public init(_ parts: Parts, settings: SettingsStore) {
@@ -231,6 +261,7 @@ public final class TranscriptionCoordinator {
     /// Stop from outside the note: holds the queue, then stops the running note with its progress.
     public func stopAll() {
         setHold(.user)
+        suppressDrainCompressions()
         if let current = active { stop(current.noteID) }
     }
 

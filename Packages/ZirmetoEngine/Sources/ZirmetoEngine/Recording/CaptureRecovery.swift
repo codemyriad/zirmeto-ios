@@ -77,7 +77,9 @@ public struct CaptureRecovery: Sendable {
                     sha256: "", importedAt: createdAt, audio: importedAudio, document: portable)
                 note.sourceSha256 = nil
             } else {
-                apply(await finish(url), to: &note)
+                let candidate = await bestRecordingCandidate(in: folder, defaultFile: audioFile)
+                note.audioFilename = candidate.filename
+                apply(candidate.finished, to: &note)
             }
             do {
                 try repository.save(note)
@@ -113,6 +115,41 @@ public struct CaptureRecovery: Sendable {
         return recordingFiles.first(where: present.contains) ?? names.sorted().first
     }
 
+    /// When both `capture.caf` and `audio.m4a` exist in a directory being rebuilt, inspect both and preserve the
+    /// longer valid recording so a readable but truncated `capture.caf` never wins over a complete `audio.m4a`.
+    /// Ties (or differences within framing tolerance) keep `capture.caf`.
+    private func bestRecordingCandidate(in folder: URL, defaultFile: String) async -> (filename: String, finished: Finished) {
+        let defaultURL = folder.appendingPathComponent(defaultFile)
+        let primary = await finish(defaultURL)
+        guard defaultFile == RecordingController.captureFilename else {
+            return (defaultFile, primary)
+        }
+        let m4aName = RecordingController.compressedFilename
+        let m4aURL = folder.appendingPathComponent(m4aName)
+        guard FileManager.default.fileExists(atPath: m4aURL.path) else {
+            return (defaultFile, primary)
+        }
+        let secondary: Finished
+        if let summary = try? await audio.inspect(m4aURL), summary.duration.isFinite, summary.duration > 0 {
+            secondary = .playable(summary)
+        } else {
+            secondary = .unplayable
+        }
+        switch (primary, secondary) {
+        case (.playable(let caf), .playable(let m4a)):
+            if !AudioSummary.isDurationConsistent(caf.duration, withPersisted: m4a.duration) {
+                return (m4aName, .playable(m4a))
+            }
+            return (defaultFile, .playable(caf))
+        case (.unplayable, .playable(let m4a)):
+            return (m4aName, .playable(m4a))
+        case (.playable(let caf), .unplayable):
+            return (defaultFile, .playable(caf))
+        case (.unplayable, .unplayable):
+            return (defaultFile, .unplayable)
+        }
+    }
+
     // MARK: Recover
 
     /// Repairs the live notes other than `activeNoteID`, oldest first, and returns them for the "recording
@@ -122,6 +159,8 @@ public struct CaptureRecovery: Sendable {
         var recovered: [RecoveredRecording] = []
         let notes = await store.all().filter { $0.id != activeNoteID }.sorted { $0.createdAt < $1.createdAt }
         for note in notes {
+            let folder = store.directory(for: note.id)
+            removeAbandonedCompressionTemps(in: folder)
             let isLive = note.audio == .live
             let lacksDuration = note.audio == .plain && note.duration <= 0 && note.audioFilename == RecordingController.captureFilename
             if isLive || lacksDuration {
@@ -132,16 +171,57 @@ public struct CaptureRecovery: Sendable {
                                                         duration: saved.duration))
                 }
             }
-            removeLeftovers(of: await store.note(note.id) ?? note, in: store.directory(for: note.id))
+            await removeLeftovers(of: await store.note(note.id) ?? note, in: folder)
         }
         return recovered
     }
 
+    /// Removes abandoned `.audio-tmp-*.m4a` temporaries left behind when a post-transcription export was killed.
+    /// Runs at launch before new exports start, for all non-active notes (including plain and trashed notes),
+    /// without touching `capture.caf` or `audio.m4a`.
+    private func removeAbandonedCompressionTemps(in folder: URL) {
+        let fileManager = FileManager.default
+        guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where RecordingController.isCompressedTempFilename(name) {
+            try? fileManager.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
     /// Deletes a recording's files the note does not use: a half-written M4A, or the capture after its M4A was kept.
-    private func removeLeftovers(of note: Note, in folder: URL) {
+    /// Never deletes a leftover unless both the note's referenced audio file and the candidate leftover are present
+    /// and readable with valid positive durations, the referenced file is consistent with the persisted
+    /// `note.duration` (within framing tolerance), and the referenced file is not shorter than the leftover beyond
+    /// tolerance, so a missing, damaged, truncated, or transiently unreadable recording file never causes a surviving
+    /// full-length recording to be lost.
+    ///
+    /// Trashed notes and notes eligible for post-transcription compression
+    /// (`TranscriptionCoordinator.isEligibleForPostTranscriptionCompression`) are deferred: trashed notes keep both
+    /// files intact until restored or permanently purged (so restoring a trashed note with a truncated CAF still
+    /// preserves a complete M4A), and eligible live notes are handled by the coordinator's bounded serial worker so
+    /// launch never serially awaits CAF inspection before recording becomes available.
+    private func removeLeftovers(of note: Note, in folder: URL) async {
         let kept = [note.audioFilename, note.originalAudioFilename].compactMap { $0 }
-        for name in Self.recordingFiles where !kept.contains(name) {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        let fileManager = FileManager.default
+        let leftovers = Self.recordingFiles.filter { name in
+            !kept.contains(name) && fileManager.fileExists(atPath: folder.appendingPathComponent(name).path)
+        }
+        guard !leftovers.isEmpty else { return }
+        guard note.trashedAt == nil, note.audio == .plain else { return }
+        guard NoteRepository.isAllowedFilename(note.audioFilename) else { return }
+        guard !TranscriptionCoordinator.isEligibleForPostTranscriptionCompression(note) else { return }
+        let referenced = folder.appendingPathComponent(note.audioFilename)
+        guard fileManager.fileExists(atPath: referenced.path),
+              let summary = try? await audio.inspect(referenced),
+              summary.duration.isFinite, summary.duration > 0,
+              AudioSummary.isDurationConsistent(summary.duration, withPersisted: note.duration) else { return }
+        for name in leftovers {
+            let leftoverURL = folder.appendingPathComponent(name)
+            guard let leftoverSummary = try? await audio.inspect(leftoverURL),
+                  leftoverSummary.duration.isFinite, leftoverSummary.duration > 0,
+                  AudioSummary.isDurationConsistent(summary.duration, withPersisted: leftoverSummary.duration) else {
+                continue
+            }
+            try? fileManager.removeItem(at: leftoverURL)
         }
     }
 

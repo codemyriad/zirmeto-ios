@@ -45,6 +45,14 @@ import ZirmetoEngine
         }
     }
 
+    /// Takes a single token's background time back, as iOS does: its work learns of it and the token ends right
+    /// after, before this returns.
+    public func expire(_ token: BackgroundToken) {
+        guard let onExpire = active[token] else { return }
+        onExpire()
+        end(token)
+    }
+
     /// Takes the background time back, as iOS does: each token's work learns of it and the token ends right after,
     /// before this returns. Nothing the work started from its handler has run yet, as when iOS suspends or kills the
     /// app at that point.

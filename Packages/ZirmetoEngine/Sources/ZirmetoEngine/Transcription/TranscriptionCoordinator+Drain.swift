@@ -23,7 +23,12 @@ extension TranscriptionCoordinator {
     /// Starts the drain loop, or makes the running one look at the queue again before it ends.
     public func drain() {
         guard isReady else { return }
-        if drainTask != nil { rerun = true; return }
+        drainGeneration &+= 1
+        if drainTask != nil {
+            rerun = true
+            wakeCompressionWait()
+            return
+        }
         drainTask = Task { await drainLoop() }
     }
 
@@ -32,9 +37,13 @@ extension TranscriptionCoordinator {
         while let task = drainTask { await task.value }
     }
 
+    var hasPendingOrActiveCompressions: Bool {
+        compressionWorkerTask != nil || !pendingCompressionQueue.isEmpty
+    }
+
     /// Waits until any scheduled post-transcription `capture.caf` -> `audio.m4a` compressions finish.
     public func awaitPostTranscriptionCompressions() async {
-        while let task = postTranscriptionCompressions.values.first { await task.value }
+        while let task = compressionWorkerTask { await task.value }
     }
 
     /// Runs `work` exclusively against queue claims and enqueue transitions when no job is active (`active == nil`),
@@ -65,11 +74,31 @@ extension TranscriptionCoordinator {
             while settings.queueHold == nil, let next = await lock.run({ await claim() }) {
                 await runOne(next)
             }
+            allowRecordingWork(.queue)
+            if !rerun, hasPendingOrActiveCompressions {
+                awaitingPostTranscriptionCompressions = true
+                await awaitPostTranscriptionCompressionsOrNewWork()
+                awaitingPostTranscriptionCompressions = false
+            }
         } while rerun
         if let background { parts.background.end(background) }
         background = nil
         drainTask = nil
         allowRecordingWork(.queue)
+    }
+
+    private func awaitPostTranscriptionCompressionsOrNewWork() async {
+        while !rerun, hasPendingOrActiveCompressions {
+            await withCheckedContinuation { continuation in
+                compressionWaitContinuation = continuation
+            }
+        }
+    }
+
+    private func wakeCompressionWait() {
+        guard let continuation = compressionWaitContinuation else { return }
+        compressionWaitContinuation = nil
+        continuation.resume()
     }
 
     func holdBackgroundTime(for current: Active) {
@@ -84,9 +113,26 @@ extension TranscriptionCoordinator {
         background = parts.background.begin(title: title, subtitle: parts.backgroundSubtitle,
                                             progress: backgroundProgress) { [weak self] in
             // The runner ends the token right after this; an ended token never expires, so this is the drain's.
-            self?.background = nil
-            self?.systemStop()
+            guard let self else { return }
+            self.background = nil
+            self.suppressDrainCompressions()
+            let onlyCompressing = self.active == nil
+                && ((self.awaitingPostTranscriptionCompressions && !self.rerun) || self.state.queue.isEmpty)
+            if !onlyCompressing {
+                self.systemStop()
+            }
         }
+    }
+
+    func suppressDrainCompressions() {
+        drainCompressionSuppressedGeneration = max(drainCompressionSuppressedGeneration, drainGeneration)
+        cancelPostTranscriptionCompressions()
+    }
+
+    func cancelPostTranscriptionCompressions() {
+        pendingCompressionQueue.removeAll()
+        activeCompressionCancelled = true
+        activeCompressionCancel?()
     }
 
     /// The next queued job of a live note becomes running and `active`; nil when there is none or the queue cannot be
@@ -123,7 +169,7 @@ extension TranscriptionCoordinator {
                     job = migrated
                 }
             }
-            let current = Active(job: job, title: note.title)
+            let current = Active(job: job, title: note.title, drainGeneration: drainGeneration)
             holdBackgroundTime(for: current)
             start(current)
             await mirror(job.noteID)
@@ -167,7 +213,8 @@ extension TranscriptionCoordinator {
         await current.events?.value
         var handOver: HandOver?
         await lock.run {
-            handOver = await record(current, outcome)
+            let recorded = await record(current, outcome)
+            handOver = recorded.handOver
             if unresolvedSystemStops.contains(current.noteID), await parts.jobs.job(current.noteID)?.state != .running {
                 unresolvedSystemStops.remove(current.noteID)
             }
@@ -185,6 +232,11 @@ extension TranscriptionCoordinator {
             active = nil
             setRunning(nil)
             parts.progress?.end()
+            // Schedule post-transcription compression only after `active` is cleared so the compression worker
+            // cannot observe `active?.noteID == noteID` during `await refresh()` and bail out early.
+            if let compressNoteID = recorded.compressNoteID {
+                schedulePostTranscriptionCompression(compressNoteID, drainGeneration: current.drainGeneration)
+            }
         }
         current.finished.signal()
         // A job handed to another recognizer has not ended: its result is announced when that run ends.
@@ -215,15 +267,50 @@ extension TranscriptionCoordinator {
         }
     }
 
-    /// Schedules background M4A compression for a note whose uncompressed `capture.caf` was preserved
-    /// for Stop-time checkpoint reuse. Atomic swap updates `note.audioFilename` only after verified M4A export;
-    /// leaves `capture.caf` untouched if compression fails, a new job starts, the note is trashed, or audio is in use.
-    func schedulePostTranscriptionCompression(_ noteID: UUID) {
-        guard let audio = parts.audio, postTranscriptionCompressions[noteID] == nil else { return }
-        postTranscriptionCompressions[noteID] = Task { [weak self] in
-            guard let self else { return }
-            defer { postTranscriptionCompressions[noteID] = nil }
-            await compressPreservedCAFIfNeeded(noteID, audio: audio)
+    /// Enqueues a note whose uncompressed `capture.caf` was preserved for Stop-time checkpoint reuse
+    /// onto the bounded (serial, max concurrency = 1) background compression worker. Inspection and
+    /// M4A export run asynchronously one note at a time with dedicated `BackgroundRunner` protection
+    /// per export; expiration cancels the active export cleanly. Atomic swap updates `note.audioFilename`
+    /// only after verified M4A export; leaves `capture.caf` (and any surviving `audio.m4a` on duration
+    /// mismatch) untouched if inspection or compression fails, a new job starts, the note is trashed,
+    /// or audio is in use.
+    func schedulePostTranscriptionCompression(_ noteID: UUID, drainGeneration: UInt64? = nil) {
+        guard parts.audio != nil else { return }
+        if let drainGeneration, drainGeneration <= drainCompressionSuppressedGeneration {
+            return
+        }
+        guard activeCompressionNoteID != noteID,
+              !pendingCompressionQueue.contains(where: { $0.noteID == noteID }) else { return }
+        pendingCompressionQueue.append(PendingCompression(noteID: noteID, drainGeneration: drainGeneration))
+        startCompressionWorkerIfNeeded()
+    }
+
+    private func startCompressionWorkerIfNeeded() {
+        guard compressionWorkerTask == nil, let audio = parts.audio, !pendingCompressionQueue.isEmpty else { return }
+        compressionWorkerTask = Task { [weak self] in
+            defer {
+                self?.compressionWorkerTask = nil
+                self?.activeCompressionNoteID = nil
+                self?.activeCompressionCancel = nil
+                self?.activeCompressionCancelled = false
+                if self?.hasPendingOrActiveCompressions == false {
+                    self?.wakeCompressionWait()
+                }
+            }
+            while let self, !self.pendingCompressionQueue.isEmpty {
+                let item = self.pendingCompressionQueue.removeFirst()
+                if let generation = item.drainGeneration,
+                   generation <= self.drainCompressionSuppressedGeneration {
+                    continue
+                }
+                self.activeCompressionNoteID = item.noteID
+                self.activeCompressionCancel = nil
+                self.activeCompressionCancelled = false
+                await self.compressPreservedCAFIfNeeded(item.noteID, audio: audio, drainGeneration: item.drainGeneration)
+                self.activeCompressionNoteID = nil
+                self.activeCompressionCancel = nil
+                self.activeCompressionCancelled = false
+            }
         }
     }
 
@@ -237,53 +324,166 @@ extension TranscriptionCoordinator {
     /// Rejects non-finite/non-positive durations or any M4A shorter than the CAF by more than `min(0.5 s, max(0.05 s, 1%))`.
     nonisolated static func isCompressedDurationAcceptable(source: TimeInterval, compressed: TimeInterval) -> Bool {
         guard source.isFinite, source > 0, compressed.isFinite, compressed > 0 else { return false }
-        let tolerance = min(0.5, max(0.05, source * 0.01))
-        return compressed + tolerance >= source
+        return compressed + AudioSummary.durationTolerance(for: source) >= source
     }
 
-    private func compressPreservedCAFIfNeeded(_ noteID: UUID, audio: any AudioProcessing) async {
-        guard !trashed.contains(noteID), !trashing.contains(noteID),
+    /// Whether a note's preserved `capture.caf` may be compressed to `audio.m4a` and swapped in place.
+    /// Never eligible when `originalAudioFilename == audio.m4a`, so an original M4A file is never overwritten.
+    nonisolated static func isEligibleForPostTranscriptionCompression(_ note: Note) -> Bool {
+        note.audioFilename == RecordingController.captureFilename
+            && note.originalAudioFilename != RecordingController.compressedFilename
+            && note.audio == .plain
+            && note.trashedAt == nil
+    }
+
+    private func compressPreservedCAFIfNeeded(_ noteID: UUID, audio: any AudioProcessing, drainGeneration: UInt64?) async {
+        let isSuppressed: @MainActor () -> Bool = {
+            self.activeCompressionCancelled
+                || (drainGeneration.map { $0 <= self.drainCompressionSuppressedGeneration } ?? false)
+        }
+        guard !isSuppressed(),
+              active?.noteID != noteID,
+              !trashed.contains(noteID), !trashing.contains(noteID),
               parts.audioLeases?.isLeased(noteID) != true,
               parts.isAudioInUse?(noteID) != true,
+              await parts.jobs.job(noteID) == nil,
               let note = await parts.notes.note(noteID),
-              note.audioFilename == RecordingController.captureFilename,
-              note.audio == .plain,
-              note.trashedAt == nil else { return }
+              !isSuppressed(),
+              Self.isEligibleForPostTranscriptionCompression(note) else { return }
         let capture = parts.notes.audioURL(for: note)
-        let compressed = capture.deletingLastPathComponent()
-            .appendingPathComponent(RecordingController.compressedFilename)
+        let directory = capture.deletingLastPathComponent()
+        let compressed = directory.appendingPathComponent(RecordingController.compressedFilename)
+        let persistedDuration = note.duration
 
-        // All filesystem checks, M4A export, duration verification, and failure cleanup run off `@MainActor`.
-        let stored: AudioSummary? = await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: capture.path) else { return nil }
+        // Stage 1: Inspect the source CAF once off `@MainActor` and verify its duration matches the
+        // persisted `note.duration` within framing tolerance. If `audio.m4a` already exists at the
+        // destination, allow replacing a conclusively empty (0-byte) file after validating the CAF,
+        // but for any non-empty existing `audio.m4a` inspect it too and bail out on any inspection
+        // error (never treating an inconclusive read/decoder failure as permission to delete or
+        // overwrite it) or if it is longer than the source CAF.
+        let inspectTask: Task<AudioSummary?, Never> = Task.detached(priority: .utility) {
+            guard !Task.isCancelled, FileManager.default.fileExists(atPath: capture.path) else { return nil }
+            guard let source = try? await audio.inspect(capture),
+                  !Task.isCancelled,
+                  AudioSummary.isDurationConsistent(source.duration, withPersisted: persistedDuration) else {
+                return nil
+            }
+            if FileManager.default.fileExists(atPath: compressed.path) {
+                let values = try? compressed.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                let isEmptyFile = values?.isRegularFile == true && values?.fileSize == 0
+                if !isEmptyFile {
+                    guard let existing = try? await audio.inspect(compressed),
+                          !Task.isCancelled else {
+                        return nil
+                    }
+                    if existing.duration.isFinite, existing.duration > 0,
+                       !AudioSummary.isDurationConsistent(source.duration, withPersisted: existing.duration) {
+                        return nil
+                    }
+                }
+            }
+            return source
+        }
+        activeCompressionCancel = { [weak self] in
+            self?.activeCompressionCancelled = true
+            inspectTask.cancel()
+        }
+        if isSuppressed() {
+            inspectTask.cancel()
+        }
+        let source: AudioSummary? = await withTaskCancellationHandler {
+            await inspectTask.value
+        } onCancel: {
+            inspectTask.cancel()
+        }
+        activeCompressionCancel = nil
+        guard let source, !isSuppressed(), !inspectTask.isCancelled else { return }
+
+        // Re-check eligibility and persisted cancellation on `@MainActor` after inspection before
+        // acquiring background time or touching disk.
+        guard !isSuppressed(),
+              active?.noteID != noteID,
+              !trashed.contains(noteID), !trashing.contains(noteID),
+              parts.audioLeases?.isLeased(noteID) != true,
+              parts.isAudioInUse?(noteID) != true,
+              await parts.jobs.job(noteID) == nil,
+              let refreshedNote = await parts.notes.note(noteID),
+              !isSuppressed(),
+              Self.isEligibleForPostTranscriptionCompression(refreshedNote),
+              AudioSummary.isDurationConsistent(source.duration, withPersisted: refreshedNote.duration) else { return }
+
+        // Stage 2: Acquire dedicated background time before spawning the detached export so the token
+        // is guaranteed active when `audio.compress` begins, and reuse `source` without re-inspecting.
+        let background = parts.background
+        let token = background.begin(title: "Compressing audio") { [weak self] in
+            self?.activeCompressionCancelled = true
+            self?.activeCompressionCancel?()
+        }
+        defer {
+            activeCompressionCancel = nil
+            background.end(token)
+        }
+        guard !isSuppressed() else { return }
+
+        let refreshedDuration = refreshedNote.duration
+        let tempCompressed = directory.appendingPathComponent(
+            "\(RecordingController.compressedTempPrefix)\(UUID().uuidString)\(RecordingController.compressedTempSuffix)"
+        )
+        let work: Task<AudioSummary?, Never> = Task.detached(priority: .utility) {
+            guard !Task.isCancelled, FileManager.default.fileExists(atPath: capture.path) else { return nil }
             do {
-                let source = try await audio.inspect(capture)
-                try await audio.compress(capture, to: compressed)
-                let candidate = try await audio.inspect(compressed)
-                guard Self.isCompressedDurationAcceptable(source: source.duration, compressed: candidate.duration) else {
-                    try? FileManager.default.removeItem(at: compressed)
+                try Task.checkCancellation()
+                try await audio.compress(capture, to: tempCompressed)
+                try Task.checkCancellation()
+                let fileSize = (try? tempCompressed.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                guard fileSize > 0 else {
+                    try? FileManager.default.removeItem(at: tempCompressed)
+                    return nil
+                }
+                let candidate = try await audio.inspect(tempCompressed)
+                try Task.checkCancellation()
+                guard Self.isCompressedDurationAcceptable(source: source.duration, compressed: candidate.duration),
+                      AudioSummary.isDurationConsistent(candidate.duration, withPersisted: refreshedDuration) else {
+                    try? FileManager.default.removeItem(at: tempCompressed)
                     return nil
                 }
                 return candidate
             } catch {
-                try? FileManager.default.removeItem(at: compressed)
+                try? FileManager.default.removeItem(at: tempCompressed)
                 return nil
             }
-        }.value
-        guard let stored else { return }
+        }
+        activeCompressionCancel = { [weak self] in
+            self?.activeCompressionCancelled = true
+            work.cancel()
+        }
+        if isSuppressed() {
+            work.cancel()
+        }
+        let stored: AudioSummary? = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+        guard let stored, !isSuppressed(), !work.isCancelled else {
+            await Self.removeItemOffMain(tempCompressed)
+            return
+        }
 
         enum PublicationCleanup {
             case removeCapture(AudioSourceLeases.Token?)
+            case removeTemp(AudioSourceLeases.Token?)
             case removeCompressed(AudioSourceLeases.Token?)
+            case releaseOnly(AudioSourceLeases.Token?)
         }
 
         // Serialize metadata publication with queue transitions under `lock`, while holding the exclusive
-        // `audioLeases` writer reservation across both publication AND the off-main deletion below.
+        // `audioLeases` writer reservation across atomic replacement, publication, AND off-main deletion below.
         let cleanup: PublicationCleanup = await lock.run {
             let writerLease: AudioSourceLeases.Token?
             if let leases = parts.audioLeases {
                 guard let token = leases.tryAcquireWriter(noteID) else {
-                    return .removeCompressed(nil)
+                    return .removeTemp(nil)
                 }
                 writerLease = token
             } else {
@@ -291,20 +491,67 @@ extension TranscriptionCoordinator {
             }
 
             guard !Task.isCancelled,
+                  !isSuppressed(),
+                  !work.isCancelled,
                   active?.noteID != noteID,
                   !trashed.contains(noteID),
                   !trashing.contains(noteID),
                   parts.isAudioInUse?(noteID) != true,
-                  await parts.jobs.job(noteID) == nil else {
-                return .removeCompressed(writerLease)
+                  await parts.jobs.job(noteID) == nil,
+                  let currentNote = await parts.notes.note(noteID),
+                  !Task.isCancelled,
+                  !isSuppressed(),
+                  !work.isCancelled,
+                  active?.noteID != noteID,
+                  !trashed.contains(noteID),
+                  !trashing.contains(noteID),
+                  parts.isAudioInUse?(noteID) != true,
+                  Self.isEligibleForPostTranscriptionCompression(currentNote),
+                  AudioSummary.isDurationConsistent(stored.duration, withPersisted: currentNote.duration) else {
+                return .removeTemp(writerLease)
+            }
+
+            // Perform existence check, atomic replacement/move, and failure temp cleanup off `@MainActor`
+            // while holding both `lock` and `writerLease` through metadata publication below.
+            enum ReplacementOutcome: Sendable {
+                case replaced(hadExistingCompressed: Bool)
+                case failed
+            }
+            let replacement: ReplacementOutcome = await Task.detached(priority: .utility) {
+                let fileManager = FileManager.default
+                let hadExistingCompressed = fileManager.fileExists(atPath: compressed.path)
+                do {
+                    if hadExistingCompressed {
+                        _ = try fileManager.replaceItemAt(compressed, withItemAt: tempCompressed)
+                    } else {
+                        try fileManager.moveItem(at: tempCompressed, to: compressed)
+                    }
+                    return .replaced(hadExistingCompressed: hadExistingCompressed)
+                } catch {
+                    try? fileManager.removeItem(at: tempCompressed)
+                    return .failed
+                }
+            }.value
+
+            guard case .replaced(let hadExistingCompressed) = replacement else {
+                return .releaseOnly(writerLease)
+            }
+
+            guard !Task.isCancelled,
+                  !isSuppressed(),
+                  !work.isCancelled,
+                  active?.noteID != noteID,
+                  !trashed.contains(noteID),
+                  !trashing.contains(noteID),
+                  parts.isAudioInUse?(noteID) != true else {
+                return hadExistingCompressed ? .releaseOnly(writerLease) : .removeCompressed(writerLease)
             }
 
             do {
                 let swapped = Mutex(false)
                 try await parts.notes.mutate(noteID) { note in
-                    guard note.audioFilename == RecordingController.captureFilename,
-                          note.audio == .plain,
-                          note.trashedAt == nil else { return }
+                    guard Self.isEligibleForPostTranscriptionCompression(note),
+                          AudioSummary.isDurationConsistent(stored.duration, withPersisted: note.duration) else { return }
                     note.audioFilename = RecordingController.compressedFilename
                     note.duration = stored.duration
                     swapped.withLock { $0 = true }
@@ -312,10 +559,10 @@ extension TranscriptionCoordinator {
                 if swapped.withLock({ $0 }) {
                     return .removeCapture(writerLease)
                 } else {
-                    return .removeCompressed(writerLease)
+                    return hadExistingCompressed ? .releaseOnly(writerLease) : .removeCompressed(writerLease)
                 }
             } catch {
-                return .removeCompressed(writerLease)
+                return hadExistingCompressed ? .releaseOnly(writerLease) : .removeCompressed(writerLease)
             }
         }
 
@@ -325,9 +572,14 @@ extension TranscriptionCoordinator {
         case .removeCapture(let writerLease):
             defer { writerLease?.release() }
             await Self.removeItemOffMain(capture)
+        case .removeTemp(let writerLease):
+            defer { writerLease?.release() }
+            await Self.removeItemOffMain(tempCompressed)
         case .removeCompressed(let writerLease):
             defer { writerLease?.release() }
             await Self.removeItemOffMain(compressed)
+        case .releaseOnly(let writerLease):
+            writerLease?.release()
         }
     }
 
@@ -338,9 +590,10 @@ extension TranscriptionCoordinator {
     }
 
     /// Writes the job for `outcome`; runs inside the serial section. Returns the hand-over when the job was queued
-    /// again for another recognizer instead of failing (`fallBack`).
+    /// again for another recognizer instead of failing (`fallBack`), and any note ID eligible for post-transcription
+    /// compression once `active` is cleared.
     @discardableResult
-    func record(_ current: Active, _ outcome: JobOutcome) async -> HandOver? {
+    func record(_ current: Active, _ outcome: JobOutcome) async -> (handOver: HandOver?, compressNoteID: UUID?) {
         let id = current.noteID
         // One read: the mode does not change between the checks below.
         let cancel = current.cancel
@@ -348,7 +601,7 @@ extension TranscriptionCoordinator {
         if cancel == .discard, !sealed {
             await discardWork(id)
             await mirror(id)
-            return nil
+            return (nil, nil)
         }
         if cancel == .restore, Self.isStop(outcome) {
             if case .saved = await parts.checkpoints.status(of: id) {
@@ -357,22 +610,27 @@ extension TranscriptionCoordinator {
                 await write { try await $0.remove(id) }
             }
             await mirror(id)
-            return nil
+            return (nil, nil)
         }
         switch outcome {
         case .done, .adoptPending:
             await write { try await $0.remove(id) }
             await mirror(id, clearingFailure: true)
-            if current.job.kind != .speakersOnly {
-                schedulePostTranscriptionCompression(id)
+            let compressNoteID: UUID?
+            if current.job.kind != .speakersOnly,
+               let note = await parts.notes.note(id),
+               Self.isEligibleForPostTranscriptionCompression(note) {
+                compressNoteID = id
+            } else {
+                compressNoteID = nil
             }
-            return nil
+            return (nil, compressNoteID)
         case .paused(let reason):
             await markPaused(id, reason)
         case .failed(let failure):
             if let handOver = await fallBack(current, after: failure) {
                 await mirror(id)
-                return handOver
+                return (handOver, nil)
             }
             await markFailed(id, failure)
             await endFallback(current.job)
@@ -385,7 +643,7 @@ extension TranscriptionCoordinator {
             await markPaused(id, cancel == .keep ? .user : .interrupted)
         }
         await mirror(id)
-        return nil
+        return (nil, nil)
     }
 
     /// A run that its recognizer could not hold in memory or could not load goes back to the front of the queue for
@@ -457,6 +715,7 @@ extension TranscriptionCoordinator {
     /// and pauses the job by the system itself.
     @discardableResult
     public func systemStop() -> Task<Void, Never>? {
+        suppressDrainCompressions()
         let current = active
         current?.stop.stop(.pause(.system))
         setHold(.system)

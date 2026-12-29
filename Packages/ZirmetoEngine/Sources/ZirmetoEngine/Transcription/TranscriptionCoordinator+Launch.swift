@@ -72,7 +72,29 @@ extension TranscriptionCoordinator {
             if let note = await parts.notes.note(id) { await notifyHidden(id, note.title, .pausedBySystem) }
         }
         if let loadFailure { throw loadFailure }
+        await enqueueStrandedCaptures(activeNoteID: activeNoteID, storedJobs: stored)
         return plan.report
+    }
+
+    /// Enqueues completed notes still backed by uncompressed `capture.caf` with no pending job onto the
+    /// bounded serial background compression worker. Does not perform disk inspection during launch so
+    /// `reconcileOnStart` signals recording readiness immediately; each note's `capture.caf` is inspected
+    /// once inside the bounded worker after startup readiness.
+    private func enqueueStrandedCaptures(activeNoteID: UUID?, storedJobs: [UUID: Job]) async {
+        guard parts.audio != nil else { return }
+        let candidates = await parts.notes.all()
+            .filter { note in
+                note.id != activeNoteID
+                    && !finalizing.contains(note.id)
+                    && note.duration > 0
+                    && Self.isEligibleForPostTranscriptionCompression(note)
+                    && (note.status == .ready || note.status == .audioOnly)
+                    && storedJobs[note.id] == nil
+            }
+            .sorted { $0.createdAt < $1.createdAt }
+        for note in candidates {
+            schedulePostTranscriptionCompression(note.id)
+        }
     }
 
     /// Zirmeto came to the screen on `platform`: when `EnqueueRules.resumesOnActivation` allows it, each job the system
@@ -156,7 +178,7 @@ extension TranscriptionCoordinator {
 
     func startWaitingQueue() async {
         await readiness.wait()
-        guard visible, active == nil, drainTask == nil, settings.queueHold == nil,
+        guard visible, active == nil, (drainTask == nil || awaitingPostTranscriptionCompressions), settings.queueHold == nil,
               let head = await parts.jobs.all().first(where: { $0.state == .queued && !trashed.contains($0.noteID) }),
               await consent(for: head.noteID).allows(head.kind, head.language) else { return }
         drain()
