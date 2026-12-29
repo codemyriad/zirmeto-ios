@@ -263,6 +263,27 @@ import Testing
         #expect(provider.embedQueryCalls == 0)
     }
 
+    /// The launch shows the notes before the model's check ends.
+    @Test(.timeLimit(.minutes(1))) func notesListedBeforeTheModelIsReadyAreIndexedOnceItIs() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let vector = basisVector(index: 3)
+        let provider = MockEmbeddingProvider(revision: nil, vectorsByKeyword: ["delivery": vector, "shipping": vector])
+        let service = try SemanticSearchService(cache: SemanticSearchCache(directory: dir), embedder: provider)
+        let note = makeNote(
+            title: "Standup",
+            segments: [TranscriptSegment(text: "delivery slips to Thursday", start: 0, end: 2, speakerID: "spk_1")]
+        )
+        await service.indexNow([note])
+        #expect(await service.searchPassages(query: "shipping", notes: [note]).isEmpty)
+        #expect(provider.embedPassageCalls == 0 && provider.embedQueryCalls == 0)
+
+        provider.setRevision(ModelCatalog.semanticSearchRevision)
+        await service.modelAvailabilityChanged()
+        while await service.searchPassages(query: "shipping", notes: [note]).isEmpty { await Task.yield() }
+        #expect(provider.embedPassageCalls == 1)
+    }
+
     @Test func preemptionAndThermalPressureSuspendAndReleaseSessionMemory() async throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

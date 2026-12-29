@@ -19,7 +19,7 @@ import ZirmetoEngineTesting
 
     init(root: URL? = nil, suite: String? = nil, clock: FakeClock = FakeClock(),
          transcriber: any Transcribing = FakeTranscriber(.returns([], total: 1)), analyzer: any SpeakerAnalyzing = FakeAnalyzer(), speechModels: SpeechModelsStore? = nil,
-         localLLMModels: LocalLLMModelStore? = nil,
+         semanticSearchModels: SemanticSearchModelStore? = nil, localLLMModels: LocalLLMModelStore? = nil,
          downloadTranscriber: (any Transcribing)? = nil, modelRoot: URL? = nil, platform: PlatformFacts = .iOS26,
          audio: any AudioProcessing = LocalAudioProcessing(), timeChanges: NotificationCenter = NotificationCenter(),
          appleTitleModel: AppleTitleModel? = nil) {
@@ -37,6 +37,7 @@ import ZirmetoEngineTesting
         environment.timeChanges = timeChanges
         environment.exports = self.root.appendingPathComponent("tmp/Exports", isDirectory: true)
         environment.speechModels = speechModels
+        environment.semanticSearchModels = semanticSearchModels
         environment.localLLMModels = localLLMModels
         environment.downloadTranscriber = downloadTranscriber
         environment.appleTitleModel = appleTitleModel

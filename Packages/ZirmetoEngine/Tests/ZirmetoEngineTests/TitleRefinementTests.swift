@@ -162,6 +162,22 @@ import ZirmetoNotebook
         #expect(backend.loads.withLock { $0 } == 0)
     }
 
+    /// A note transcribed before Zirmeto was closed gets its title once the launch has checked the model.
+    @Test func aDraftFromBeforeTheModelWasCheckedIsRefinedOnceItIs() async throws {
+        let h = try Harness(), backend = Backend(), checked = SuspendedFlag()
+        defer { try? FileManager.default.removeItem(at: h.root) }
+        let id = try await h.add()
+        let model = TitleRefinementModel(id: "tiny", path: .titleOnly, additionalBytes: 229_000_000, consented: true,
+                                         installed: true, pinned: true, fits: true, contextSize: 8192) { backend }
+        let service = TitleRefinementService(notes: h.notes, models: { checked.value ? [model] : [] },
+                                             isSuspended: { false }, budget: h.budget)
+        await service.conditionsChanged(); await service.settle()
+        #expect(await h.title(id) == "Harbor rollout")
+        checked.set(true)
+        await service.conditionsChanged(); await service.settle()
+        #expect(await h.title(id) == "Harbor Rollout Plan")
+    }
+
     @Test func aRenameWhileTheModelWritesWins() async throws {
         let h = try Harness()
         defer { try? FileManager.default.removeItem(at: h.root) }

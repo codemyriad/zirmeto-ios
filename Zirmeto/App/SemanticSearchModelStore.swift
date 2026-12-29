@@ -3,6 +3,18 @@ import Observation
 import ZirmetoEngine
 import ZirmetoNotebook
 
+/// Hashes the optional models one at a time on a queue of its own low priority: a transcription may run meanwhile, and
+/// a waiting screen must not raise it.
+enum OptionalModelCheck {
+    private static let queue = DispatchQueue(label: "io.codemyriad.zirmeto.optional-model-check", qos: .utility)
+
+    static func run(_ verify: @escaping @Sendable () throws -> Bool) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            queue.async(qos: .utility) { continuation.resume(returning: (try? verify()) ?? false) }
+        }
+    }
+}
+
 /// Live installation, download, verification and removal state for the optional on-device Semantic Search model
 /// (`embeddinggemma-2-text-int8`, D119.1 / D-1398). Disk hashing and deletion always stay off the main actor.
 @MainActor @Observable final class SemanticSearchModelStore {
@@ -154,9 +166,7 @@ import ZirmetoNotebook
         installation = .checking
         let verify = self.verify
         verificationTask = Task { [weak self] in
-            let ok = await Task.detached(priority: .utility) {
-                (try? verify()) ?? false
-            }.value
+            let ok = await OptionalModelCheck.run(verify)
             guard let self, !Task.isCancelled, self.installationRevision == revision else { return }
             self.verificationTask = nil
             self.installation = ok ? .verified : .unavailable
