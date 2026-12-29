@@ -176,11 +176,19 @@ import ZirmetoNotebook
     @Test func theLeftoversOfAnUnfinishedFinishAreDeleted() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try NoteStore(root: root)
-        // Compression stopped halfway: the half-written M4A goes, the capture stays.
+        // Compression stopped halfway on an eligible plain capture.caf: launch recovery defers inspection and
+        // leftover M4A cleanup to the bounded serial worker so recording readiness is never blocked.
         var halfway = Note(title: "Halfway", audioFilename: "capture.caf"); halfway.duration = 3
         try await store.save(halfway)
         try Data([1]).write(to: file(store, halfway.id, "capture.caf"))
         try Data([2]).write(to: file(store, halfway.id, "audio.m4a"))
+        // A non-eligible capture.caf (e.g. trashed) still has its half-written M4A removed directly.
+        var trashedHalfway = Note(title: "Trashed Halfway", audioFilename: "capture.caf")
+        trashedHalfway.duration = 3
+        trashedHalfway.trashedAt = clock.now
+        try await store.save(trashedHalfway)
+        try Data([1]).write(to: file(store, trashedHalfway.id, "capture.caf"))
+        try Data([2]).write(to: file(store, trashedHalfway.id, "audio.m4a"))
         // Compression finished but the capture was not removed yet.
         var compressed = Note(title: "Compressed", audioFilename: "audio.m4a"); compressed.duration = 3
         try await store.save(compressed)
@@ -195,9 +203,11 @@ import ZirmetoNotebook
 
         await recovery.recover(in: store, activeNoteID: nil)
         let exists = { (id: UUID, name: String) in FileManager.default.fileExists(atPath: file(store, id, name).path) }
-        #expect(exists(halfway.id, "capture.caf") && !exists(halfway.id, "audio.m4a"))
+        #expect(exists(halfway.id, "capture.caf") && exists(halfway.id, "audio.m4a"))
+        #expect(exists(trashedHalfway.id, "capture.caf") && !exists(trashedHalfway.id, "audio.m4a"))
         #expect(!exists(compressed.id, "capture.caf") && exists(compressed.id, "audio.m4a"))
         #expect(exists(imported.id, "capture.caf") && exists(imported.id, "audio.m4a"))
+        #expect(audio.inspections == 2, "only non-eligible notes with leftovers should be inspected during launch recovery")
     }
 
     @MainActor @Test func leftoverM4ASurvivesWhenReferencedCAFIsMissingOrUnreadable() async throws {

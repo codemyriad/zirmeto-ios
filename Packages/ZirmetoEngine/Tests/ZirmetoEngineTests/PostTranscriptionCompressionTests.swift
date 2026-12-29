@@ -977,9 +977,11 @@ import ZirmetoNotebook
         #expect(updated.duration == 1800.0, "persisted 30-minute duration must not be overwritten")
     }
 
-    /// Event-gated regression test (Major 2): a blocked `inspect(capture)` must NOT delay `reconcileOnStart()`
-    /// from returning and signaling recording readiness, multiple stranded recordings must be inspected/compressed
-    /// sequentially with max concurrent exports == 1, and each stranded `capture.caf` must be inspected only once.
+    /// Event-gated regression test (Major 2): a blocked `inspect(capture)` must NOT delay `CaptureRecovery.recover`
+    /// OR `reconcileOnStart()` from returning and signaling recording readiness even when leftover `audio.m4a` files
+    /// exist beside stranded CAFs; multiple stranded recordings must be inspected/compressed sequentially with max
+    /// concurrent exports == 1, each stranded `capture.caf` must be inspected only once across both launch stages +
+    /// compression, and leftover `audio.m4a` files must be cleanly replaced once the bounded worker finishes.
     @Test func launchRecoveryDoesNotBlockReadinessAndBoundsConcurrentExportsToOne() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("launch-bounded-recovery-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1013,10 +1015,21 @@ import ZirmetoNotebook
             let cafURL = dir.appendingPathComponent(RecordingController.captureFilename)
             let m4aURL = dir.appendingPathComponent(RecordingController.compressedFilename)
             try Data("caf-\(idx)".utf8).write(to: cafURL)
+            try Data("leftover-partial-m4a-\(idx)".utf8).write(to: m4aURL)
             noteInfos.append((note.id, cafURL, m4aURL))
         }
 
-        // (a) `reconcileOnStart()` must return immediately and mark readiness while `inspect(capture)` is blocked.
+        // (a) Both launch stages (`CaptureRecovery.recover` -> `reconcileOnStart()`) must return immediately
+        // and mark readiness while `inspect(capture)` is blocked, even with leftover `audio.m4a` files present.
+        let recovery = CaptureRecovery(audio: audio, repairer: FakeCaptureRepairer(), clock: FakeClock(),
+                                       recoveredTitle: { _ in "Recovered" })
+        await recovery.recover(in: notes, activeNoteID: nil)
+        #expect(audio.captureInspectCallCount == 0, "CaptureRecovery.recover must defer eligible stranded CAF inspection")
+        for (idx, info) in noteInfos.enumerated() {
+            #expect(try Data(contentsOf: info.m4a) == Data("leftover-partial-m4a-\(idx + 1)".utf8),
+                    "CaptureRecovery.recover must defer leftover M4A cleanup to the bounded worker")
+        }
+
         try await coordinator.reconcileOnStart()
         #expect(coordinator.isReady, "recording readiness must not wait for stranded CAF inspection")
         #expect(audio.compressCallCount == 0, "no export may start while first inspection is blocked")
@@ -1027,7 +1040,7 @@ import ZirmetoNotebook
         #expect(audio.captureInspectCallCount == 1, "bounded serial worker must inspect only one stranded CAF at a time")
         #expect(audio.compressCallCount == 0)
 
-        // Release inspections for all 3 stranded notes and verify exports run strictly serially (max concurrency == 1).
+        // (b) Release inspections for all 3 stranded notes and verify exports run strictly serially (max concurrency == 1).
         audio.inspectStepGate = nil
         inspectGate.releaseOne()
 
@@ -1043,16 +1056,17 @@ import ZirmetoNotebook
 
         await coordinator.awaitPostTranscriptionCompressions()
 
+        // (c) & (d) Each `capture.caf` inspected once across both launch stages + compression, and leftover M4As replaced.
         #expect(audio.activeCompressions == 0)
         #expect(audio.maxConcurrentCompressions == 1)
         #expect(audio.compressCallCount == 3)
-        #expect(audio.captureInspectCallCount == 3, "each stranded capture.caf must be inspected only once")
+        #expect(audio.captureInspectCallCount == 3, "each stranded capture.caf must be inspected only once across both launch stages")
         #expect(background.activeCount == 0)
         #expect(background.endedCount == 3)
         for info in noteInfos {
             let updated = try #require(await notes.note(info.id))
             #expect(updated.audioFilename == RecordingController.compressedFilename)
-            #expect(FileManager.default.fileExists(atPath: info.m4a.path))
+            #expect(try Data(contentsOf: info.m4a) == Data("m4a-bytes".utf8), "leftover audio.m4a must be cleanly replaced")
             #expect(!FileManager.default.fileExists(atPath: info.caf.path))
         }
     }
