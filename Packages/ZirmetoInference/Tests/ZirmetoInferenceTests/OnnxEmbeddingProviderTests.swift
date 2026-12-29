@@ -112,6 +112,34 @@ import ZirmetoWhistle
         #expect(loadCount.withLock { $0 } == 2)
     }
 
+    /// Search may ask while the launch still checks the files, which are not used before that.
+    @Test func aRevisionIsNotInstalledUntilItsFilesAreVerified() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zirmeto-ort-verified-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = root
+            .appendingPathComponent(ModelDescriptor.modelsDirectory, isDirectory: true)
+            .appendingPathComponent(SemanticSearchContract.mobileModelDistID, isDirectory: true)
+        let pinned = String(repeating: "a", count: 64), other = String(repeating: "b", count: 64)
+        for revision in [pinned, other] {
+            let directory = base.appendingPathComponent(revision, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            for name in ["tokenizer.model", "model_quantized.onnx", "model_quantized.onnx_data", ModelDescriptor.noticeFile] {
+                try Data("stub".utf8).write(to: directory.appendingPathComponent(name))
+            }
+        }
+        let checked = Mutex<Set<String>>([])
+        let isVerified: @Sendable (String) -> Bool = { revision in checked.withLock { $0.contains(revision) } }
+        let locator = EmbeddingModelLocator(modelsRoot: root, isVerified: isVerified)
+        let provider = OnnxEmbeddingProvider(modelsRoot: root, isVerified: isVerified)
+        #expect(locator.locate() == nil)
+        #expect(await provider.modelRevision() == nil)
+        #expect(try await provider.embedQuery("budget") == nil, "the stub files are not loaded")
+
+        checked.withLock { _ = $0.insert(pinned) }
+        #expect(locator.locate()?.revision == pinned, "another revision beside it stays unused")
+    }
+
     @Test func precomputerAcquiresAndReleasesAudioWorkLeaseOnRunOnce() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("zirmeto-precomp-lease-\(UUID().uuidString)", isDirectory: true)

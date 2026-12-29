@@ -109,8 +109,11 @@ imports wait for `startup.ready()`.
 5. `purge`: deleting notes whose 30 days in Recently Deleted are over (also on each activation).
 6. `sweep`: removing `tmp/Exports`, stale `*.tmp` files and empty leftovers of crashed imports.
 
-After `start()` returns, the model status is refreshed in the background, and a notification tap that arrived during
-launch is opened.
+After these steps, the model status is refreshed in the background, and a notification tap that arrived during launch
+is opened. The optional downloaded models (semantic search, titles, summaries) are then checked one after another on a
+utility queue: their files are hashed once per process, and until that ends each reads as checking. Search stays
+word-only and drafted titles stay, then `onModelReady` starts the indexing and the title refinement. The speech models
+are checked before the notes load, since the queue, Record and imports choose a recognizer from them.
 
 ## Persistence
 

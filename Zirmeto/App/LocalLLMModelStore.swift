@@ -153,9 +153,7 @@ import ZirmetoNotebook
         installation = .checking
         let verify = self.verify
         verificationTask = Task { [weak self] in
-            let ok = await Task.detached(priority: .utility) {
-                (try? verify()) ?? false
-            }.value
+            let ok = await OptionalModelCheck.run(verify)
             guard let self, !Task.isCancelled, self.installationRevision == revision else { return }
             self.verificationTask = nil
             self.installation = ok ? .verified : .unavailable

@@ -134,6 +134,8 @@ enum ModelGuideFactsLoader {
             case .verifying:
                 return .downloading(percent: 100)
             case .idle, .failed:
+                // The files are here and being checked, as after a download.
+                if semanticStore.installation == .checking { return .downloading(percent: 100) }
                 return semanticStore.isInstalled
                     ? .downloaded
                     : .notDownloaded(remainingBytes: remaining.semanticSearch)
@@ -154,6 +156,7 @@ enum ModelGuideFactsLoader {
             case .verifying:
                 return .downloading(percent: 100)
             case .idle, .failed:
+                if titleStore.installation == .checking { return .downloading(percent: 100) }
                 return titleStore.isInstalled
                     ? .downloaded
                     : .notDownloaded(remainingBytes: remaining.titleRefinement)

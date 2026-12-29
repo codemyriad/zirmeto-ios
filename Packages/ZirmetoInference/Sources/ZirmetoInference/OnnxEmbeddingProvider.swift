@@ -24,10 +24,14 @@ public struct EmbeddingModelLocator: Sendable {
 
     public let modelsRoot: URL
     public let distID: String
+    private let isVerified: @Sendable (String) -> Bool
 
-    public init(modelsRoot: URL, distID: String = SemanticSearchContract.mobileModelDistID) {
+    /// `isVerified` tells whether a revision's files were checked; the others read as not installed.
+    public init(modelsRoot: URL, distID: String = SemanticSearchContract.mobileModelDistID,
+                isVerified: @escaping @Sendable (_ revision: String) -> Bool = { _ in true }) {
         self.modelsRoot = modelsRoot
         self.distID = distID
+        self.isVerified = isVerified
     }
 
     public func locate() -> InstalledModel? {
@@ -47,7 +51,8 @@ public struct EmbeddingModelLocator: Sendable {
         for dir in sorted {
             let revision = dir.lastPathComponent
             guard revision.count == 64,
-                  revision.allSatisfy({ $0.isHexDigit }) else { continue }
+                  revision.allSatisfy({ $0.isHexDigit }),
+                  isVerified(revision) else { continue }
             let tokenizer = dir.appendingPathComponent("tokenizer.model")
             let notice = dir.appendingPathComponent(ModelDescriptor.noticeFile)
             let modelURL = dir.appendingPathComponent("model_quantized.onnx")
@@ -104,8 +109,8 @@ public final class OnnxEmbeddingProvider: TextEmbeddingProvider, Sendable {
     private let thread = InferenceThread(name: "Zirmeto embedding")
     private let box = SessionBox()
 
-    public init(modelsRoot: URL) {
-        self.locator = EmbeddingModelLocator(modelsRoot: modelsRoot)
+    public init(modelsRoot: URL, isVerified: @escaping @Sendable (_ revision: String) -> Bool) {
+        self.locator = EmbeddingModelLocator(modelsRoot: modelsRoot, isVerified: isVerified)
         self.loadTokenizer = { try SentencePieceTokenizer(contentsOf: $0) }
     }
 

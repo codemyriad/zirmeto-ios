@@ -88,7 +88,11 @@ import ZirmetoWhistle
         let semanticSearch: SemanticSearchService? = (try? SemanticSearchCache(libraryRoot: environment.root)).map { cache in
             SemanticSearchService(
                 cache: cache,
-                embedder: OnnxEmbeddingProvider(modelsRoot: environment.models),
+                // The Library offers its notes for indexing before the model's check ends (`checkOptionalModels`).
+                embedder: OnnxEmbeddingProvider(modelsRoot: environment.models, isVerified: { [root = environment.models] in
+                    $0 == ModelCatalog.semanticSearch.sourceSha256
+                        && ModelVerifier.shared.isChecked(ModelCatalog.semanticSearch, in: root)
+                }),
                 pressure: pressure
             )
         }
@@ -477,6 +481,7 @@ import ZirmetoWhistle
     /// Runs the launch steps once; the app is ready when it returns.
     @discardableResult func start() async -> StartupReport {
         let report = await startup.run()
+        checkOptionalModels()
         #if ZIRMETO_INTERNAL_TESTFLIGHT
         if environment.launch.whistleLab, ProcessInfo.processInfo.arguments.contains("--internal-whistle-lab-soak") {
             Task { await InternalWhistle.runLabSoak() }
@@ -576,25 +581,16 @@ import ZirmetoWhistle
         }
     }
 
+    /// Starts the checks of the optional downloaded models after the launch work; `OptionalModelCheck` runs them one at
+    /// a time, as each reads the whole file. Until its check ends a model reads as checking, not as ready; then
+    /// `onModelReady` tells the feature that uses it.
+    private func checkOptionalModels() {
+        environment.semanticSearchModels?.refresh()
+        environment.localLLMModels?.refresh()
+        environment.summaryModels?.refresh()
+    }
+
     private func registerStartup() {
-        if let semanticModels = environment.semanticSearchModels {
-            startup.register(.load) {
-                semanticModels.refresh()
-                await semanticModels.settleVerification()
-            }
-        }
-        if let localLLMModels = environment.localLLMModels {
-            startup.register(.load) {
-                localLLMModels.refresh()
-                await localLLMModels.settleVerification()
-            }
-        }
-        if let summaryModels = environment.summaryModels {
-            startup.register(.load) {
-                summaryModels.refresh()
-                await summaryModels.settleVerification()
-            }
-        }
         if let localLLMModels = environment.localLLMModels {
             localLLMModels.onModelReady = { [titles] in
                 await titles?.conditionsChanged()
