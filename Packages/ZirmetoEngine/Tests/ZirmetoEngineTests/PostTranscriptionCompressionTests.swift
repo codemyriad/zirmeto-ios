@@ -1334,6 +1334,46 @@ import ZirmetoNotebook
         #expect(updated.audioFilename == RecordingController.captureFilename)
     }
 
+    /// Regression test (Major 1): when an interrupted export leaves a conclusively empty (0-byte) `audio.m4a`
+    /// beside a valid `capture.caf`, recovery must allow replacing the empty destination (even though
+    /// `audio.inspect(audio.m4a)` would throw on a 0-byte file) so the valid CAF is not permanently stranded.
+    @Test func emptyZeroByteExistingM4AIsReplacedByCompression() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("empty-m4a-replace-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audio = ScriptedAudio()
+        audio.sourceDuration = 12.0
+        audio.compressedDuration = 12.0
+        audio.existingM4ADuration = nil // throws TestError() if inspect() is called on pre-existing audio.m4a
+        let background = FakeBackgroundRunner()
+        let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+
+        var note = Note(title: "Empty Leftover M4A", audioFilename: RecordingController.captureFilename)
+        note.duration = 12.0
+        note.status = .ready
+        try await notes.create(note)
+        let dir = notes.directory(for: note.id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cafURL = dir.appendingPathComponent(RecordingController.captureFilename)
+        let m4aURL = dir.appendingPathComponent(RecordingController.compressedFilename)
+        try Data("valid-12s-caf".utf8).write(to: cafURL)
+        try Data().write(to: m4aURL) // 0-byte empty destination file
+
+        try await coordinator.reconcileOnStart()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.compressCallCount == 1, "valid CAF beside 0-byte audio.m4a must be compressed")
+        #expect(background.begunCount == 1)
+        #expect(background.activeCount == 0)
+        #expect(try Data(contentsOf: m4aURL) == Data("m4a-bytes".utf8), "0-byte audio.m4a must be replaced with valid export")
+        #expect(!FileManager.default.fileExists(atPath: cafURL.path), "capture.caf should be removed after atomic swap")
+        let updated = try #require(await notes.note(note.id))
+        #expect(updated.audioFilename == RecordingController.compressedFilename)
+        #expect(updated.duration == 12.0)
+    }
+
     /// Deterministic event-gated regression test (Major 3): expiring the drain background token between successful
     /// transcription completion (`record()` / `refresh()`) and post-transcription compression scheduling must suppress
     /// scheduling for that drain generation so no compression is scheduled, no export runs, and no replacement

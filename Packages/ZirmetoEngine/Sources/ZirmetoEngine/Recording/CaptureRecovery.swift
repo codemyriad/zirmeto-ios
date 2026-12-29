@@ -159,6 +159,8 @@ public struct CaptureRecovery: Sendable {
         var recovered: [RecoveredRecording] = []
         let notes = await store.all().filter { $0.id != activeNoteID }.sorted { $0.createdAt < $1.createdAt }
         for note in notes {
+            let folder = store.directory(for: note.id)
+            removeAbandonedCompressionTemps(in: folder)
             let isLive = note.audio == .live
             let lacksDuration = note.audio == .plain && note.duration <= 0 && note.audioFilename == RecordingController.captureFilename
             if isLive || lacksDuration {
@@ -169,9 +171,20 @@ public struct CaptureRecovery: Sendable {
                                                         duration: saved.duration))
                 }
             }
-            await removeLeftovers(of: await store.note(note.id) ?? note, in: store.directory(for: note.id))
+            await removeLeftovers(of: await store.note(note.id) ?? note, in: folder)
         }
         return recovered
+    }
+
+    /// Removes abandoned `.audio-tmp-*.m4a` temporaries left behind when a post-transcription export was killed.
+    /// Runs at launch before new exports start, for all non-active notes (including plain and trashed notes),
+    /// without touching `capture.caf` or `audio.m4a`.
+    private func removeAbandonedCompressionTemps(in folder: URL) {
+        let fileManager = FileManager.default
+        guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where RecordingController.isCompressedTempFilename(name) {
+            try? fileManager.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 
     /// Deletes a recording's files the note does not use: a half-written M4A, or the capture after its M4A was kept.

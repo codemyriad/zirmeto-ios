@@ -357,9 +357,10 @@ extension TranscriptionCoordinator {
 
         // Stage 1: Inspect the source CAF once off `@MainActor` and verify its duration matches the
         // persisted `note.duration` within framing tolerance. If `audio.m4a` already exists at the
-        // destination, inspect it too and bail out on any inspection error (never treating an
-        // inconclusive read/decoder failure as permission to delete or overwrite it) or if it is
-        // longer than the source CAF.
+        // destination, allow replacing a conclusively empty (0-byte) file after validating the CAF,
+        // but for any non-empty existing `audio.m4a` inspect it too and bail out on any inspection
+        // error (never treating an inconclusive read/decoder failure as permission to delete or
+        // overwrite it) or if it is longer than the source CAF.
         let inspectTask: Task<AudioSummary?, Never> = Task.detached(priority: .utility) {
             guard !Task.isCancelled, FileManager.default.fileExists(atPath: capture.path) else { return nil }
             guard let source = try? await audio.inspect(capture),
@@ -368,13 +369,17 @@ extension TranscriptionCoordinator {
                 return nil
             }
             if FileManager.default.fileExists(atPath: compressed.path) {
-                guard let existing = try? await audio.inspect(compressed),
-                      !Task.isCancelled else {
-                    return nil
-                }
-                if existing.duration.isFinite, existing.duration > 0,
-                   !AudioSummary.isDurationConsistent(source.duration, withPersisted: existing.duration) {
-                    return nil
+                let values = try? compressed.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                let isEmptyFile = values?.isRegularFile == true && values?.fileSize == 0
+                if !isEmptyFile {
+                    guard let existing = try? await audio.inspect(compressed),
+                          !Task.isCancelled else {
+                        return nil
+                    }
+                    if existing.duration.isFinite, existing.duration > 0,
+                       !AudioSummary.isDurationConsistent(source.duration, withPersisted: existing.duration) {
+                        return nil
+                    }
                 }
             }
             return source
@@ -421,7 +426,9 @@ extension TranscriptionCoordinator {
         guard !isSuppressed() else { return }
 
         let refreshedDuration = refreshedNote.duration
-        let tempCompressed = directory.appendingPathComponent(".audio-tmp-\(UUID().uuidString).m4a")
+        let tempCompressed = directory.appendingPathComponent(
+            "\(RecordingController.compressedTempPrefix)\(UUID().uuidString)\(RecordingController.compressedTempSuffix)"
+        )
         let work: Task<AudioSummary?, Never> = Task.detached(priority: .utility) {
             guard !Task.isCancelled, FileManager.default.fileExists(atPath: capture.path) else { return nil }
             do {

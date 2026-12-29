@@ -414,6 +414,62 @@ import ZirmetoNotebook
         #expect(FileManager.default.fileExists(atPath: file(store, note.id, "audio.m4a").path))
     }
 
+    /// Regression test (Major 2): launch recovery removes abandoned `.audio-tmp-*.m4a` compression temporaries
+    /// across non-active notes (plain `capture.caf`, finalized `audio.m4a`, and trashed notes) while preserving
+    /// both `capture.caf` and finalized `audio.m4a`.
+    @Test func launchRecoveryRemovesAbandonedCompressionTempsWhilePreservingRecordings() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try NoteStore(root: root)
+
+        // 1. Plain capture.caf note (eligible for post-transcription compression) with two abandoned temp exports.
+        var plain = Note(title: "Plain CAF", audioFilename: RecordingController.captureFilename)
+        plain.duration = 42
+        plain.status = .ready
+        try await store.save(plain)
+        let plainCAF = file(store, plain.id, RecordingController.captureFilename)
+        let plainTemp1 = file(store, plain.id, "\(RecordingController.compressedTempPrefix)\(UUID().uuidString)\(RecordingController.compressedTempSuffix)")
+        let plainTemp2 = file(store, plain.id, "\(RecordingController.compressedTempPrefix)\(UUID().uuidString)\(RecordingController.compressedTempSuffix)")
+        try Data("plain-caf".utf8).write(to: plainCAF)
+        try Data("abandoned-tmp-1".utf8).write(to: plainTemp1)
+        try Data("abandoned-tmp-2".utf8).write(to: plainTemp2)
+
+        // 2. Finalized audio.m4a note with an abandoned temp export.
+        var finalized = Note(title: "Finalized M4A", audioFilename: RecordingController.compressedFilename)
+        finalized.duration = 42
+        finalized.status = .ready
+        try await store.save(finalized)
+        let finalizedM4A = file(store, finalized.id, RecordingController.compressedFilename)
+        let finalizedTemp = file(store, finalized.id, "\(RecordingController.compressedTempPrefix)\(UUID().uuidString)\(RecordingController.compressedTempSuffix)")
+        try Data("finalized-m4a".utf8).write(to: finalizedM4A)
+        try Data("abandoned-tmp-finalized".utf8).write(to: finalizedTemp)
+
+        // 3. Trashed note with both capture.caf, audio.m4a, and an abandoned temp export.
+        var trashed = Note(title: "Trashed Note", audioFilename: RecordingController.captureFilename)
+        trashed.duration = 42
+        trashed.status = .ready
+        trashed.trashedAt = clock.now
+        try await store.save(trashed)
+        let trashedCAF = file(store, trashed.id, RecordingController.captureFilename)
+        let trashedM4A = file(store, trashed.id, RecordingController.compressedFilename)
+        let trashedTemp = file(store, trashed.id, "\(RecordingController.compressedTempPrefix)\(UUID().uuidString)\(RecordingController.compressedTempSuffix)")
+        try Data("trashed-caf".utf8).write(to: trashedCAF)
+        try Data("trashed-m4a".utf8).write(to: trashedM4A)
+        try Data("abandoned-tmp-trashed".utf8).write(to: trashedTemp)
+
+        await recovery.recover(in: store, activeNoteID: nil)
+
+        #expect(!FileManager.default.fileExists(atPath: plainTemp1.path))
+        #expect(!FileManager.default.fileExists(atPath: plainTemp2.path))
+        #expect(try Data(contentsOf: plainCAF) == Data("plain-caf".utf8))
+
+        #expect(!FileManager.default.fileExists(atPath: finalizedTemp.path))
+        #expect(try Data(contentsOf: finalizedM4A) == Data("finalized-m4a".utf8))
+
+        #expect(!FileManager.default.fileExists(atPath: trashedTemp.path))
+        #expect(try Data(contentsOf: trashedCAF) == Data("trashed-caf".utf8))
+        #expect(try Data(contentsOf: trashedM4A) == Data("trashed-m4a".utf8))
+    }
+
     // ports: CatalogueRebuildTest#rebuildRecreatesRowsJobsAndLinks (a bare audio directory)
     @Test func aDirectoryWithAudioAndNoNoteIsRebuilt() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

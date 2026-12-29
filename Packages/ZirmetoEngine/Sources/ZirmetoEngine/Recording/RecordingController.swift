@@ -75,6 +75,15 @@ public final class RecordingController {
 
     nonisolated public static let captureFilename = "capture.caf"
     nonisolated public static let compressedFilename = "audio.m4a"
+    nonisolated public static let compressedTempPrefix = ".audio-tmp-"
+    nonisolated public static let compressedTempSuffix = ".m4a"
+
+    /// Whether `filename` is a temporary M4A written by post-transcription compression.
+    nonisolated public static func isCompressedTempFilename(_ filename: String) -> Bool {
+        filename.hasPrefix(compressedTempPrefix)
+            && filename.hasSuffix(compressedTempSuffix)
+            && filename.count > compressedTempPrefix.count + compressedTempSuffix.count
+    }
 
     enum Stop { case user, space, microphone }
 
