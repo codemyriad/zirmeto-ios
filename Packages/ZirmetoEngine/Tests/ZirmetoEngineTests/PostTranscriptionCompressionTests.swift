@@ -740,6 +740,7 @@ import ZirmetoNotebook
         let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
         let (gateStream, gateCont) = AsyncStream<Void>.makeStream()
         let audio = ScriptedAudio()
+        audio.existingM4ADuration = 6.0
         audio.onCompressStarted = {
             startedCont.yield()
             startedCont.finish()
@@ -750,7 +751,7 @@ import ZirmetoNotebook
         let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
         _ = try await notes.load()
 
-        // Completed note stranded on capture.caf with an orphaned partial audio.m4a beside it.
+        // Completed note stranded on capture.caf with a readable shorter leftover audio.m4a beside it.
         var note = Note(title: "Stranded CAF", audioFilename: RecordingController.captureFilename)
         note.duration = 12.0
         note.status = .ready
@@ -761,12 +762,13 @@ import ZirmetoNotebook
         let cafURL = dir.appendingPathComponent(RecordingController.captureFilename)
         let m4aURL = dir.appendingPathComponent(RecordingController.compressedFilename)
         try Data("caf-pcm".utf8).write(to: cafURL)
-        try Data("partial-corrupt".utf8).write(to: m4aURL)
+        try Data("partial-short-m4a".utf8).write(to: m4aURL)
 
         try await coordinator.reconcileOnStart()
         for await _ in startedStream { break }
 
-        #expect(!FileManager.default.fileExists(atPath: m4aURL.path), "orphaned partial audio.m4a must be removed before compression")
+        #expect(try Data(contentsOf: m4aURL) == Data("partial-short-m4a".utf8),
+                "export must target a temporary file and leave existing audio.m4a untouched until atomic swap")
         #expect(background.activeCount == 1, "launch-recovered compression must hold a dedicated background token")
 
         gateCont.yield()
@@ -1002,6 +1004,7 @@ import ZirmetoNotebook
         let compressGate = StepGate()
 
         let audio = ScriptedAudio()
+        audio.existingM4ADuration = 6.0
         audio.onInspectCaptureStarted = { inspectStartedCont.yield() }
         audio.inspectStepGate = inspectGate
         audio.onCompressStarted = { compressStartedCont.yield() }
@@ -1290,5 +1293,144 @@ import ZirmetoNotebook
         #expect(!FileManager.default.fileExists(atPath: firstM4A.path))
         #expect(FileManager.default.fileExists(atPath: secondCAF.path))
         #expect(!FileManager.default.fileExists(atPath: secondM4A.path))
+    }
+
+    /// Regression test (Major 2): when `audio.m4a` already exists at the destination and `audio.inspect(audio.m4a)`
+    /// throws an error (e.g. a transient read or decoder failure), compression must NOT treat the error as permission
+    /// to delete or overwrite `audio.m4a` — it must bail out with 0 exports, 0 background tokens, and exact bytes preserved.
+    @Test func inspectionErrorOnExistingM4APreservesFileWithoutExportOrDeletion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("inspect-m4a-error-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audio = ScriptedAudio()
+        audio.sourceDuration = 10.0
+        audio.existingM4ADuration = nil // throws TestError() when inspecting pre-existing audio.m4a
+        let background = FakeBackgroundRunner()
+        let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+
+        var note = Note(title: "Transient Read Failure", audioFilename: RecordingController.captureFilename)
+        note.duration = 10.0
+        note.status = .ready
+        try await notes.create(note)
+        let dir = notes.directory(for: note.id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cafURL = dir.appendingPathComponent(RecordingController.captureFilename)
+        let m4aURL = dir.appendingPathComponent(RecordingController.compressedFilename)
+        let cafBytes = Data("truncated-10s-caf".utf8)
+        let existingM4ABytes = Data("complete-30-minute-m4a-transient-error".utf8)
+        try cafBytes.write(to: cafURL)
+        try existingM4ABytes.write(to: m4aURL)
+
+        try await coordinator.reconcileOnStart()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.compressCallCount == 0, "inconclusive M4A inspection error must never trigger export")
+        #expect(background.begunCount == 0, "inconclusive M4A inspection error must not acquire background time")
+        #expect(try Data(contentsOf: m4aURL) == existingM4ABytes, "existing audio.m4a must be preserved untouched")
+        #expect(try Data(contentsOf: cafURL) == cafBytes)
+        let updated = try #require(await notes.note(note.id))
+        #expect(updated.audioFilename == RecordingController.captureFilename)
+    }
+
+    /// Deterministic event-gated regression test (Major 3): expiring the drain background token between successful
+    /// transcription completion (`record()` / `refresh()`) and post-transcription compression scheduling must suppress
+    /// scheduling for that drain generation so no compression is scheduled, no export runs, and no replacement
+    /// background token is acquired.
+    @Test func drainTokenExpirationBetweenTranscriptionCompletionAndCompressionSchedulingSuppressesCompression() async throws {
+        final class RecordMirrorGatedPersistence: NotePersisting, @unchecked Sendable {
+            private let base: NoteRepository
+            private let onMirrorSave: @Sendable () -> Void
+            private let allowMirrorSave: DispatchSemaphore
+            private let state = Mutex<(armed: Bool, triggered: Bool)>((false, false))
+
+            var root: URL { base.root }
+
+            init(base: NoteRepository, onMirrorSave: @escaping @Sendable () -> Void, allowMirrorSave: DispatchSemaphore) {
+                self.base = base
+                self.onMirrorSave = onMirrorSave
+                self.allowMirrorSave = allowMirrorSave
+            }
+
+            func arm() {
+                state.withLock { $0.armed = true }
+            }
+
+            func load() throws -> LoadReport { try base.load() }
+
+            func save(_ note: Note) throws {
+                // Trigger on the `record(.done)` -> `mirror(id, clearingFailure: true)` save after `arm()`.
+                let shouldGate = state.withLock { s -> Bool in
+                    guard s.armed, !s.triggered else { return false }
+                    s.triggered = true
+                    return true
+                }
+                if shouldGate {
+                    onMirrorSave()
+                    allowMirrorSave.wait()
+                }
+                try base.save(note)
+            }
+
+            func delete(_ id: UUID) throws { try base.delete(id) }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("drain-expire-record-gap-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (enteredRecordStream, enteredRecordCont) = AsyncStream<Void>.makeStream()
+        let allowRecordSave = DispatchSemaphore(value: 0)
+        let gatedPersistence = RecordMirrorGatedPersistence(
+            base: try NoteRepository(root: root),
+            onMirrorSave: {
+                enteredRecordCont.yield()
+                enteredRecordCont.finish()
+            },
+            allowMirrorSave: allowRecordSave
+        )
+        let audio = ScriptedAudio()
+        let background = FakeBackgroundRunner()
+        let (notes, runner, coordinator) = try makeCoordinator(
+            root: root,
+            audio: audio,
+            background: background,
+            persistence: gatedPersistence
+        )
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (id, cafURL, m4aURL) = try await createPreservedCAFNote(in: notes, root: root)
+        #expect(await coordinator.transcribe(id) == .queued(changed: true))
+        while runner.runs.isEmpty || coordinator.state.jobs[id]?.state != .running { await Task.yield() }
+        // Arm the persistence gate after claim()'s mirror/refresh has finished, right before transcription finishes,
+        // so it deterministically intercepts `record(.done)` -> `mirror()`.
+        gatedPersistence.arm()
+        runner.runs[0].finish(.done)
+
+        // Wait until `record(.done)` is inside `mirror()` (between transcription completion and compression scheduling).
+        for await _ in enteredRecordStream { break }
+        #expect(background.begunCount == 1, "only the drain token should have been acquired so far")
+        #expect(background.activeCount == 1)
+
+        // Expire the drain token while `record()` is paused before `schedulePostTranscriptionCompression`.
+        let drainToken = try #require(background.titles.first?.key)
+        background.expire(drainToken)
+        #expect(background.activeCount == 0)
+
+        // Resume `record()` -> `refresh()` -> `schedulePostTranscriptionCompression`: must be suppressed!
+        allowRecordSave.signal()
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.captureInspectCallCount == 0, "no compression inspection may run after drain expired during record()")
+        #expect(audio.compressCallCount == 0, "no export may run after drain expired during record()")
+        #expect(background.begunCount == 1, "no replacement background token may be acquired after drain expiration")
+        #expect(background.activeCount == 0)
+        let updated = try #require(await notes.note(id))
+        #expect(updated.audioFilename == RecordingController.captureFilename)
+        #expect(FileManager.default.fileExists(atPath: cafURL.path))
+        #expect(!FileManager.default.fileExists(atPath: m4aURL.path))
     }
 }

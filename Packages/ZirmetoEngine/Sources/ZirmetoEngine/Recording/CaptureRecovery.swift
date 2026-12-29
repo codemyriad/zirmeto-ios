@@ -176,13 +176,14 @@ public struct CaptureRecovery: Sendable {
 
     /// Deletes a recording's files the note does not use: a half-written M4A, or the capture after its M4A was kept.
     /// Never deletes a leftover unless the note's referenced audio file is present, readable, and consistent with the
-    /// persisted `note.duration` (within framing tolerance), so a missing, damaged, or truncated referenced file never
-    /// causes a surviving full-length recording file to be lost.
+    /// persisted `note.duration` (within framing tolerance), and not shorter than a readable leftover recording, so a
+    /// missing, damaged, or truncated referenced file never causes a surviving full-length recording file to be lost.
     ///
-    /// Notes eligible for post-transcription compression (`TranscriptionCoordinator.isEligibleForPostTranscriptionCompression`)
-    /// are deferred to the coordinator's bounded serial worker so launch never serially awaits CAF inspection before
-    /// recording becomes available; that worker retains the same duration guard before removing or replacing any
-    /// leftover `audio.m4a`.
+    /// Trashed notes and notes eligible for post-transcription compression
+    /// (`TranscriptionCoordinator.isEligibleForPostTranscriptionCompression`) are deferred: trashed notes keep both
+    /// files intact until restored or permanently purged (so restoring a trashed note with a truncated CAF still
+    /// preserves a complete M4A), and eligible live notes are handled by the coordinator's bounded serial worker so
+    /// launch never serially awaits CAF inspection before recording becomes available.
     private func removeLeftovers(of note: Note, in folder: URL) async {
         let kept = [note.audioFilename, note.originalAudioFilename].compactMap { $0 }
         let fileManager = FileManager.default
@@ -190,6 +191,7 @@ public struct CaptureRecovery: Sendable {
             !kept.contains(name) && fileManager.fileExists(atPath: folder.appendingPathComponent(name).path)
         }
         guard !leftovers.isEmpty else { return }
+        guard note.trashedAt == nil, note.audio == .plain else { return }
         guard NoteRepository.isAllowedFilename(note.audioFilename) else { return }
         guard !TranscriptionCoordinator.isEligibleForPostTranscriptionCompression(note) else { return }
         let referenced = folder.appendingPathComponent(note.audioFilename)
@@ -197,7 +199,13 @@ public struct CaptureRecovery: Sendable {
               let summary = try? await audio.inspect(referenced),
               AudioSummary.isDurationConsistent(summary.duration, withPersisted: note.duration) else { return }
         for name in leftovers {
-            try? fileManager.removeItem(at: folder.appendingPathComponent(name))
+            let leftoverURL = folder.appendingPathComponent(name)
+            if let leftoverSummary = try? await audio.inspect(leftoverURL),
+               leftoverSummary.duration.isFinite, leftoverSummary.duration > 0,
+               !AudioSummary.isDurationConsistent(summary.duration, withPersisted: leftoverSummary.duration) {
+                continue
+            }
+            try? fileManager.removeItem(at: leftoverURL)
         }
     }
 

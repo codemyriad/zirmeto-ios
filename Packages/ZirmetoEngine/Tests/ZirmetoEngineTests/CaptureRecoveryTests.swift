@@ -182,7 +182,8 @@ import ZirmetoNotebook
         try await store.save(halfway)
         try Data([1]).write(to: file(store, halfway.id, "capture.caf"))
         try Data([2]).write(to: file(store, halfway.id, "audio.m4a"))
-        // A non-eligible capture.caf (e.g. trashed) still has its half-written M4A removed directly.
+        // A trashed capture.caf also defers leftover cleanup until restored or permanently purged so a
+        // surviving complete M4A beside a truncated CAF is never lost at launch before Restore.
         var trashedHalfway = Note(title: "Trashed Halfway", audioFilename: "capture.caf")
         trashedHalfway.duration = 3
         trashedHalfway.trashedAt = clock.now
@@ -204,10 +205,10 @@ import ZirmetoNotebook
         await recovery.recover(in: store, activeNoteID: nil)
         let exists = { (id: UUID, name: String) in FileManager.default.fileExists(atPath: file(store, id, name).path) }
         #expect(exists(halfway.id, "capture.caf") && exists(halfway.id, "audio.m4a"))
-        #expect(exists(trashedHalfway.id, "capture.caf") && !exists(trashedHalfway.id, "audio.m4a"))
+        #expect(exists(trashedHalfway.id, "capture.caf") && exists(trashedHalfway.id, "audio.m4a"))
         #expect(!exists(compressed.id, "capture.caf") && exists(compressed.id, "audio.m4a"))
         #expect(exists(imported.id, "capture.caf") && exists(imported.id, "audio.m4a"))
-        #expect(audio.inspections == 2, "only non-eligible notes with leftovers should be inspected during launch recovery")
+        #expect(audio.inspections == 2, "only non-trashed non-eligible notes with leftovers should inspect referenced + leftover audio")
     }
 
     @MainActor @Test func leftoverM4ASurvivesWhenReferencedCAFIsMissingOrUnreadable() async throws {
@@ -251,6 +252,81 @@ import ZirmetoNotebook
         #expect(background.begunCount == 0, "unreadable or missing CAF must not schedule compression")
         #expect(try Data(contentsOf: file(store, missingCAF.id, "audio.m4a")) == survivingMissingBytes)
         #expect(try Data(contentsOf: file(store, unreadableCAF.id, "audio.m4a")) == survivingUnreadableBytes)
+    }
+
+    /// Regression test (Major 1): a trashed note with a truncated 10-second `capture.caf`, matching persisted
+    /// duration (`10.0`), and a complete 30-minute `audio.m4a` (`1800.0`) must keep both files intact across launch
+    /// recovery, and after restore normal launch recovery + reconciliation must still preserve the 30-minute M4A.
+    @MainActor @Test func trashedNoteWithTruncatedCAFAndCompleteM4APreservesM4AAcrossLaunchAndRestore() async throws {
+        struct PerFilenameAudio: AudioProcessing {
+            let durations: [String: TimeInterval]
+            func inspect(_ url: URL) async throws -> AudioSummary {
+                guard let duration = durations[url.lastPathComponent] else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                return AudioSummary(duration: duration, waveform: [0.5])
+            }
+            func compress(_ source: URL, to destination: URL) async throws {
+                Issue.record("truncated CAF must never be compressed over a complete 30-minute M4A")
+            }
+            func decodeOpus(_ source: URL, to destination: URL) async throws {}
+            func encodeOpus(_ source: URL, to destination: URL) async throws {}
+        }
+
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try NoteStore(root: root)
+        var note = Note(title: "Trashed Meeting", audioFilename: RecordingController.captureFilename)
+        note.duration = 10.0
+        note.status = .ready
+        note.trashedAt = clock.now
+        try await store.save(note)
+        let cafURL = file(store, note.id, RecordingController.captureFilename)
+        let m4aURL = file(store, note.id, RecordingController.compressedFilename)
+        let truncatedCAFBytes = Data("truncated-10s-caf".utf8)
+        let completeM4ABytes = Data("complete-30-minute-m4a".utf8)
+        try truncatedCAFBytes.write(to: cafURL)
+        try completeM4ABytes.write(to: m4aURL)
+
+        let perFileAudio = PerFilenameAudio(durations: [
+            RecordingController.captureFilename: 10.0,
+            RecordingController.compressedFilename: 1800.0,
+        ])
+        let perFileRecovery = CaptureRecovery(
+            audio: perFileAudio,
+            repairer: repairer,
+            clock: clock,
+            recoveredTitle: { _ in "Recovered" }
+        )
+
+        // Launch 1 while trashed: must not delete the complete 30-minute M4A.
+        await perFileRecovery.recover(in: store, activeNoteID: nil)
+        #expect(try Data(contentsOf: cafURL) == truncatedCAFBytes)
+        #expect(try Data(contentsOf: m4aURL) == completeM4ABytes, "trashed note must preserve complete 30-minute M4A at launch")
+
+        // Restore the note and run full launch recovery + reconciliation again.
+        try await store.mutate(note.id) { $0.trashedAt = nil }
+        let background = FakeBackgroundRunner()
+        let defaults = UserDefaults(suiteName: "CaptureRecoveryTests.\(UUID().uuidString)")!
+        let settings = SettingsStore(defaults: defaults, clock: clock)
+        let parts = TranscriptionCoordinator.Parts(
+            jobs: JobStore(repository: JobRepository(root: root)),
+            notes: store,
+            runner: FakeJobRunner(),
+            checkpoints: FakeCheckpoints(),
+            consent: ModelConsent { _, _ in true },
+            notifier: FakeNotifier(),
+            background: background,
+            clock: clock,
+            audio: perFileAudio
+        )
+        let coordinator = TranscriptionCoordinator(parts, settings: settings)
+        await perFileRecovery.recover(in: store, activeNoteID: nil)
+        try await coordinator.reconcileOnStart()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(background.begunCount == 0, "restored note with longer M4A must not start compression")
+        #expect(try Data(contentsOf: m4aURL) == completeM4ABytes, "restored note must still have its complete 30-minute M4A intact")
+        #expect(try Data(contentsOf: cafURL) == truncatedCAFBytes)
     }
 
     @Test func theActiveRecordingKeepsItsFiles() async throws {
