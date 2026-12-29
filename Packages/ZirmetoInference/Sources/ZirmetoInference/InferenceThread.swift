@@ -23,7 +23,8 @@ final class InferenceThread: Sendable {
             while true {
                 queue.wake.wait()
                 let body = queue.pending.withLock { $0.isEmpty ? nil : $0.removeFirst() }
-                body?()
+                // The thread never ends, so nothing else would release what the system frameworks autorelease on it.
+                autoreleasepool { body?() }
             }
         }
         thread.name = name

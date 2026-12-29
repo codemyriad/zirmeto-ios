@@ -54,6 +54,11 @@ final class WhistleAudioReader {
     }
 
     func next() throws -> [Float]? {
+        // A long recording is read in one go: what each block leaves behind goes at once.
+        try autoreleasepool { try nextBlock() }
+    }
+
+    private func nextBlock() throws -> [Float]? {
         guard let range = nextReadRange else { return nil }
         let end = min(position + Int64(sourceRate), length)
         let startWithContext = range.lowerBound

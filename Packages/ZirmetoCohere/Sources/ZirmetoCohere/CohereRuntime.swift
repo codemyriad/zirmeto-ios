@@ -112,14 +112,17 @@ public final class CohereDecoder: CohereDecoding, @unchecked Sendable {
 
     public func decode(_ samples: [Float], language: String?) throws -> CohereRecognizedWords {
         var raw = zirmeto_cohere_result()
-        let status: Int32 = samples.withUnsafeBufferPointer { buffer in
-            let count = Int32(buffer.count)
-            if let language, !language.isEmpty {
-                return language.withCString { lang in
-                    zirmeto_cohere_run(context, buffer.baseAddress, count, lang, &raw)
+        // Metal may autorelease objects for every passage, and one job decodes them all in one go.
+        let status: Int32 = autoreleasepool {
+            samples.withUnsafeBufferPointer { buffer in
+                let count = Int32(buffer.count)
+                if let language, !language.isEmpty {
+                    return language.withCString { lang in
+                        zirmeto_cohere_run(context, buffer.baseAddress, count, lang, &raw)
+                    }
+                } else {
+                    return zirmeto_cohere_run(context, buffer.baseAddress, count, nil, &raw)
                 }
-            } else {
-                return zirmeto_cohere_run(context, buffer.baseAddress, count, nil, &raw)
             }
         }
         defer { zirmeto_cohere_result_free(&raw) }
