@@ -5,24 +5,19 @@ import ZirmetoNotebook
 /// Scans a recording on a thread of its own while the calling thread decodes the passages the scan has closed, so the
 /// native decoder stays on the one thread that uses it.
 enum ScanThread {
-    /// Returns what `scan` returned, once it is over. `scan` tells `onSpan` each passage it closes and the recording's
-    /// duration, and calls `checkCancellation` often: that is how a cancel or a decoder's failure ends it early.
+    /// Returns or throws what `scan` did, and only once it is over. `scan` tells `onSpan` each passage it closes and the
+    /// recording's duration, and must itself end soon after a cancel.
     ///
     /// `decode` gets the passages in order on the calling thread, until it returns false or the scan is over; what is
-    /// left then is the caller's. This returns or throws only after the scan has ended. A scan's own failure wins.
+    /// left then is the caller's. It cannot fail the run: a failure of the scan must come first.
     static func run<Scanned: Sendable>(
-        scan: @escaping @Sendable (_ onSpan: (CohereFinal.Span, TimeInterval) -> Void,
-                                   _ checkCancellation: () throws -> Void) throws -> Scanned,
-        decode: (CohereFinal.Span, TimeInterval) throws -> Bool,
-        cancel: CancelFlag
+        scan: @escaping @Sendable (_ onSpan: (CohereFinal.Span, TimeInterval) -> Void) throws -> Scanned,
+        decode: (CohereFinal.Span, TimeInterval) -> Bool
     ) throws -> Scanned {
-        let handoff = Handoff<Scanned>(), decoderFailed = CancelFlag()
+        let handoff = Handoff<Scanned>()
         let thread = Thread {
             let outcome: Result<Scanned, any Error> = Result {
-                try scan({ span, duration in handoff.add(span, duration) }, {
-                    try cancel.check()
-                    try decoderFailed.check()
-                })
+                try scan { span, duration in handoff.add(span, duration) }
             }
             handoff.finish(outcome)
         }
@@ -32,22 +27,8 @@ enum ScanThread {
         thread.stackSize = 8 << 20
         thread.start()
 
-        var failure: (any Error)?
-        do {
-            while let next = handoff.next(), try decode(next.span, next.duration) {}
-        } catch {
-            failure = error
-            decoderFailed.set()
-        }
-        switch handoff.outcome() {
-        case .success(let scanned):
-            if let failure { throw failure }
-            return scanned
-        case .failure(let error):
-            // A scan that was only told to end has no failure of its own.
-            if error is CancellationError, let failure { throw failure }
-            throw error
-        }
+        while let next = handoff.next(), decode(next.span, next.duration) {}
+        return try handoff.outcome().get()
     }
 
     /// What the scan has closed and how it ended. The semaphore counts both, so the reader never polls.

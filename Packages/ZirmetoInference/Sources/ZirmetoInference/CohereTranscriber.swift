@@ -693,7 +693,8 @@ extension CohereTranscriber {
             var inferenceNanoseconds: UInt64 = 0
             func decodeMs() -> Int64 { Int64(inferenceNanoseconds / 1_000_000) }
             struct BackendChanged: Error {}
-            /// Set before the model takes its memory. The scan thread reads it.
+            /// Set before the model takes its memory. The scan thread reads it. It stays set when the model is given up:
+            /// a reading taken just before would pass for a shortage.
             let decoderHeld = Mutex(false)
 
             let loadDecoder: () throws -> any CohereDecoding = {
@@ -783,18 +784,27 @@ extension CohereTranscriber {
                 usedCursorResume = true
             } else if preferMetal, runtime.usesGPU() {
                 scan = try ScanThread.run(
-                    scan: { onSpan, checkCancellation in
+                    scan: { onSpan in
                         try streamSpoolAndScan(
                             audioURL: request.url,
                             spoolURL: spoolURL,
                             makeVAD: makeVAD,
                             decoderHeld: { decoderHeld.withLock { $0 } },
                             onSpan: onSpan,
-                            checkCancellation: checkCancellation
+                            checkCancellation: cancel.check
                         )
                     },
-                    decode: { span, duration in try decodeAhead(span, duration: duration) },
-                    cancel: cancel
+                    decode: { span, duration in
+                        do {
+                            return try decodeAhead(span, duration: duration)
+                        } catch {
+                            // Not yet the job's failure: iOS refuses the GPU to an app in the background, which may be
+                            // back when the scan ends. The pipeline tries this span again in its turn, with a new
+                            // session, as this one may stay broken.
+                            decoder = nil
+                            return false
+                        }
+                    }
                 )
                 usedCursorResume = false
             } else {

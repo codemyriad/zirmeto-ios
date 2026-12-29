@@ -18,6 +18,7 @@ import ZirmetoNotebook
     private static let frameAfterSecondPassage = 969
 
     private struct ScanBroke: Error {}
+    private struct DecoderBroke: Error {}
 
     /// Opened once, for every waiter. The time limit only keeps a broken build from hanging.
     private final class Latch: Sendable {
@@ -75,6 +76,9 @@ import ZirmetoNotebook
     }
 
     private final class Fixture: Sendable {
+        /// The thread that decodes.
+        static let speechThread = "test speech"
+
         let root: URL
         let audio: URL
         let verifier: ModelVerifier
@@ -147,7 +151,8 @@ import ZirmetoNotebook
             speech: Float = 1, memory: @escaping @Sendable () -> Int64? = { 2 << 30 },
             onOpen: @escaping @Sendable (CohereConfig) throws -> Void = { _ in },
             onFrame: @escaping @Sendable (Int) throws -> Void = { _ in },
-            onDecode: @escaping @Sendable (Int, [Float]) throws -> CohereRecognizedWords = { Fixture.words($1) }
+            onDecode: @escaping @Sendable (Int, [Float]) throws -> CohereRecognizedWords = { Fixture.words($1) },
+            onEvent: @escaping @Sendable (TranscriptionEvent) -> Void = { _ in }
         ) async throws -> TranscriptionResult {
             let runtime = CohereSpeechRuntime(makeDecoder: { config in
                 self.opened.add(config.preferMetal)
@@ -168,11 +173,14 @@ import ZirmetoNotebook
                     }
                 },
                 languageClassifier: { nil }, availableMemory: memory, physicalCores: { 4 },
-                thread: InferenceThread(name: "test speech"), nanoTime: { 0 }
+                thread: InferenceThread(name: Self.speechThread), nanoTime: { 0 }
             )
             return try await transcriber.transcribe(
                 TranscriptionRequest(url: audio, language: "", allowDownload: false)
-            ) { self.events.add($0) }
+            ) { event in
+                self.events.add(event)
+                onEvent(event)
+            }
         }
     }
 
@@ -188,19 +196,25 @@ import ZirmetoNotebook
     }
 
     @Test func passagesAreDecodedWhileTheScanGoesOnWithTheSameResult() async throws {
-        let sequential = try Fixture(), overlapped = try Fixture()
+        let fixture = try Fixture()
+        // The same recording, first one step after the other and then both at once.
+        let sequential = try await fixture.transcribe(gpu: false)
+        #expect(sequential.segments.flatMap(\.words).count == 6)
+        #expect(fixture.decoded.entries.count == 3)
+        let earlierEvents = fixture.events.entries.count
+
         let firstDecode = Latch(), secondPassage = Latch()
         let decoding = Mutex(false)
-        _ = try await overlapped.transcribe(memory: {
+        let overlapped = try await fixture.transcribe(memory: {
             // A window's own memory is not a shortage for the scan.
             decoding.withLock { $0 } ? 1 : 2 << 30
         }, onFrame: { frame in
             if frame == Self.frameAfterFirstPassage { firstDecode.wait() }
             if frame == Self.frameAfterSecondPassage { secondPassage.open() }
         }, onDecode: { number, samples in
-            if number == 1 {
-                #expect(overlapped.scanning)
-                #expect(overlapped.spools() == 1)
+            if number == 4 {
+                #expect(fixture.scanning)
+                #expect(fixture.spools() == 1)
                 decoding.withLock { $0 = true }
                 firstDecode.open()
                 secondPassage.wait()
@@ -208,28 +222,22 @@ import ZirmetoNotebook
             }
             return Fixture.words(samples)
         })
-        #expect(overlapped.decoded.entries.count == 3)
-        #expect(Set(overlapped.decoded.entries).count == 3)
-        #expect(overlapped.opened.entries == [true])
-        #expect(!overlapped.scanning)
-        #expect(overlapped.spools() == 0)
+        #expect(Self.withoutIDs(sequential) == Self.withoutIDs(overlapped))
+        let passages = fixture.decoded.entries
+        #expect(passages.count == 6)
+        #expect(Set(passages).count == 3)
+        #expect(Array(passages.prefix(3)) == Array(passages.suffix(3)))
+        #expect(fixture.opened.entries == [true, true], "once in each run")
+        #expect(!fixture.scanning)
+        #expect(fixture.spools() == 0)
 
-        let progress = overlapped.events.entries.compactMap { event -> (done: Double, total: Double)? in
+        let progress = fixture.events.entries.dropFirst(earlierEvents).compactMap { event -> (done: Double, total: Double)? in
             if case .progress(let done, let total) = event { (done, total) } else { nil }
         }
         #expect(progress.first?.done == 0)
         #expect(progress.allSatisfy { $0.total == 35 })
         #expect(zip(progress, progress.dropFirst()).allSatisfy { $0.done <= $1.done })
         #expect(progress.last?.done == 35)
-
-        // The same recording, one step after the other and then both at once.
-        let before = try await sequential.transcribe(gpu: false)
-        let after = try await sequential.transcribe()
-        #expect(Self.withoutIDs(before) == Self.withoutIDs(after))
-        #expect(before.segments.flatMap(\.words).count == 6)
-        let passages = sequential.decoded.entries
-        #expect(passages.count == 6)
-        #expect(Array(passages.prefix(3)) == Array(passages.suffix(3)))
     }
 
     @Test func aCacheThatKeepsNothingDoesNotCostASecondDecode() async throws {
@@ -250,7 +258,9 @@ import ZirmetoNotebook
         let fixture = try Fixture()
         let started = LiveTranscriptionGuardTests.EventGate(), cancelled = Latch()
         let task = Task {
-            try await fixture.transcribe(onFrame: {
+            // A run that fails before its first decode must not leave the test waiting.
+            defer { started.signal() }
+            return try await fixture.transcribe(onFrame: {
                 if $0 == Self.frameAfterFirstPassage { cancelled.wait() }
             }, onDecode: { _, samples in
                 started.signal()
@@ -289,35 +299,113 @@ import ZirmetoNotebook
         #expect(fixture.decoded.entries.count == 1)
     }
 
-    @Test func aDecoderThatFailsDuringTheScanGivesTheSameFailureAsAfterIt() async throws {
+    @Test func aDecoderThatKeepsFailingGivesTheSameFailureAsAfterTheScan() async throws {
+        // Beside the scan a failure is only met early: the passage is tried again after it.
         for gpu in [true, false] {
             let untimed = try Fixture(), decoding = Latch()
             await #expect(throws: JobFailure.timings) {
                 _ = try await untimed.transcribe(gpu: gpu, onFrame: {
                     if gpu, $0 == Self.frameAfterFirstPassage { decoding.wait() }
-                }, onDecode: { _, _ in
-                    #expect(untimed.scanning == gpu)
+                }, onDecode: { number, _ in
+                    #expect(untimed.scanning == (gpu && number == 1))
                     decoding.open()
                     return CohereRecognizedWords(text: "no times", words: [])
                 })
             }
-            #expect(untimed.decoded.entries.count == 1)
+            #expect(untimed.decoded.entries.count == (gpu ? 2 : 1))
+            #expect(Set(untimed.decoded.entries).count == 1)
             #expect(!untimed.scanning)
             #expect(untimed.spools() == 0)
 
             let unopened = try Fixture(), opening = Latch()
             await #expect(throws: JobFailure.model) {
                 _ = try await unopened.transcribe(gpu: gpu, onOpen: { _ in
-                    #expect(unopened.scanning == gpu)
+                    #expect(unopened.scanning == (gpu && unopened.opened.entries.count == 1))
                     opening.open()
-                    throw ScanBroke()
+                    throw DecoderBroke()
                 }, onFrame: {
                     if gpu, $0 == Self.frameAfterFirstPassage { opening.wait() }
                 })
             }
+            #expect(unopened.opened.entries.count == (gpu ? 2 : 1))
             #expect(!unopened.scanning)
             #expect(unopened.spools() == 0)
         }
+    }
+
+    /// The GPU is refused to an app in the background, which may be back before the scan ends.
+    @Test func aDecoderThatFailsOnlyDuringTheScanDoesNotFailTheJob() async throws {
+        for failing in [1, 2] {
+            let fixture = try Fixture(), failed = Latch()
+            let held = failing == 1 ? Self.frameAfterFirstPassage : Self.frameAfterSecondPassage
+            let result = try await fixture.transcribe(onOpen: { _ in
+                #expect(fixture.scanning == (fixture.opened.entries.count == 1))
+            }, onFrame: {
+                if $0 == held { failed.wait() }
+            }, onDecode: { number, samples in
+                #expect(fixture.scanning == (number <= failing))
+                if number == failing {
+                    failed.open()
+                    throw DecoderBroke()
+                }
+                return Fixture.words(samples)
+            })
+            #expect(result.segments.flatMap(\.words).count == 6)
+            #expect(fixture.decoded.entries.count == 4, "only the failed passage is decoded twice")
+            #expect(Set(fixture.decoded.entries).count == 3)
+            #expect(fixture.opened.entries == [true, true], "a new session after the failure")
+        }
+
+        let fixture = try Fixture(), refused = Latch()
+        let result = try await fixture.transcribe(onOpen: { _ in
+            guard fixture.opened.entries.count == 1 else { return }
+            refused.open()
+            throw DecoderBroke()
+        }, onFrame: {
+            if $0 == Self.frameAfterFirstPassage { refused.wait() }
+        })
+        #expect(result.segments.flatMap(\.words).count == 6)
+        #expect(fixture.decoded.entries.count == 3)
+        #expect(fixture.opened.entries == [true, true])
+    }
+
+    @Test func aScanThatFailsAfterTheDecoderStillGivesItsOwnError() async throws {
+        let fixture = try Fixture(), decoding = Latch()
+        await #expect(throws: ScanBroke.self) {
+            _ = try await fixture.transcribe(onFrame: {
+                if $0 == Self.frameAfterFirstPassage { decoding.wait() }
+                if $0 == Self.frameAfterSecondPassage { throw ScanBroke() }
+            }, onDecode: { _, _ in
+                decoding.open()
+                return CohereRecognizedWords(text: "no times", words: [])
+            })
+        }
+        #expect(!fixture.scanning)
+        #expect(fixture.spools() == 0)
+        #expect(fixture.decoded.entries.count == 1)
+    }
+
+    @Test func anEarlierPassagesFailureComesBeforeALaterOnes() async throws {
+        let fixture = try Fixture()
+        let first = Latch(), second = Latch()
+        await #expect(throws: JobFailure.timings) {
+            _ = try await fixture.transcribe(memory: {
+                // Beside the model of the final pass there is no room for the one that recovers a passage.
+                fixture.opened.entries.count == 2 ? CohereMemory.beforeWindowBytes : 2 << 30
+            }, onFrame: {
+                if $0 == Self.frameAfterFirstPassage { first.wait() }
+                if $0 == Self.frameAfterSecondPassage { second.wait() }
+            }, onDecode: { number, _ in
+                if number == 1 {
+                    first.open()
+                    return CohereRecognizedWords(text: "again again", words: [], partial: true)
+                }
+                second.open()
+                throw DecoderBroke()
+            })
+        }
+        #expect(fixture.decoded.entries.count == 2)
+        #expect(fixture.opened.entries == [true, true])
     }
 
     @Test func aPartialPassageIsDecodedOnceAndRecoveredAfterTheScan() async throws {
@@ -370,7 +458,13 @@ import ZirmetoNotebook
         let cache = CohereRawCache()
         let first = try await fixture.transcribe(cache: cache)
         #expect(fixture.opened.entries.count == 1)
-        let second = try await fixture.transcribe(cache: cache)
+        // The second scan goes on only once a cached passage has been handled beside it.
+        let handled = Latch()
+        let second = try await fixture.transcribe(cache: cache, onFrame: {
+            if $0 == Self.frameAfterSecondPassage { handled.wait() }
+        }, onEvent: {
+            if case .progress(let done, _) = $0, done > 0 { handled.open() }
+        })
         #expect(Self.withoutIDs(first) == Self.withoutIDs(second))
         #expect(fixture.opened.entries.count == 1)
         #expect(fixture.decoded.entries.count == 3)
@@ -389,5 +483,32 @@ import ZirmetoNotebook
         }
         #expect(fixture.opened.entries.isEmpty)
         #expect(fixture.spools() == 0)
+    }
+
+    /// Only the speech thread finds too little memory, once: before it loads the model, or with the model loaded.
+    @Test func aShortDipInMemoryOnlyPutsTheWordsOffUntilTheScanIsOver() async throws {
+        for loaded in [false, true] {
+            let fixture = try Fixture(), asked = Latch()
+            let dip = Mutex(false)
+            let result = try await fixture.transcribe(memory: {
+                guard Thread.current.name == Fixture.speechThread, dip.withLock({ $0 }) else { return 2 << 30 }
+                dip.withLock { $0 = false }
+                asked.open()
+                return 1
+            }, onOpen: { _ in
+                #expect(fixture.scanning == loaded)
+                if loaded { dip.withLock { $0 = true } }
+            }, onFrame: {
+                // Before the end of the block that closes the first passage.
+                if !loaded, $0 == Self.frameAfterFirstPassage - 1 { dip.withLock { $0 = true } }
+                if $0 == Self.frameAfterFirstPassage { asked.wait() }
+            }, onDecode: { _, samples in
+                #expect(!fixture.scanning)
+                return Fixture.words(samples)
+            })
+            #expect(result.segments.flatMap(\.words).count == 6)
+            #expect(fixture.decoded.entries.count == 3)
+            #expect(fixture.opened.entries == [true])
+        }
     }
 }
