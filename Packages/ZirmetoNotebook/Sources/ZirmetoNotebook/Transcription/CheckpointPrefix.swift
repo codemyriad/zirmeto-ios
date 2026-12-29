@@ -154,7 +154,8 @@ public enum MobileCheckpointValidator {
         let origin: CheckpointOrigin = originRaw == "precompute" ? .precompute : .batch
 
         func fail(_ reason: String) -> Outcome {
-            let decision: Decision = origin == .precompute ? .discardAndFullDecode : .rejectBatchCheckpoint
+            let restart = origin == .precompute || reason == "styleMismatch"
+            let decision: Decision = restart ? .discardAndFullDecode : .rejectBatchCheckpoint
             return Outcome(
                 decision: decision,
                 matchMode: nil,
@@ -171,6 +172,12 @@ public enum MobileCheckpointValidator {
         }
         if (checkpoint["model"] as? String) != (expected["model"] as? String) {
             return fail("modelMismatch")
+        }
+        if isCohereModelIdentity(expected["model"]) {
+            let style = expected["transcriptStyle"] as? String
+            if (style != "clean" && style != "verbatim") || (checkpoint["transcriptStyle"] as? String) != style {
+                return fail("styleMismatch")
+            }
         }
         if (checkpoint["speakers"] as? String) != (expected["speakers"] as? String) {
             return fail("speakersMismatch")
@@ -299,5 +306,13 @@ public enum MobileCheckpointValidator {
         if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
         if CFNumberIsFloatType(number) { return nil }
         return number.int64Value
+    }
+
+    private static let cohereIdentityPrefixes = ["cohere-transcribe-2-", "cohere-nano:transcribe="]
+    private static let cohereNanoWeightsSHA256 = "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81"
+
+    private static func isCohereModelIdentity(_ value: Any?) -> Bool {
+        guard let model = value as? String else { return false }
+        return cohereIdentityPrefixes.contains { model.hasPrefix($0) } || model == cohereNanoWeightsSHA256
     }
 }

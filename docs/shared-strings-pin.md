@@ -1,8 +1,8 @@
 # Shared string source
 
-The current global shared catalog pin (updated in D-1318) is `codemyriad/cassini-ux`
-`aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7`, `strings/strings.json`, SHA-256
-`0e29554ac503e4afaab7de9e14c4dde2ad403f1315e7b1e0e298b542114c91fe`.
+The current global shared catalog pin (updated in D-1707) is `codemyriad/cassini-ux`
+`03bf7f013e169c3898c744297b0218037cd638f0`, `strings/strings.json`, SHA-256
+`87b249034098a9ffeed8562ee5bf6a98be621c31a6e52826bfb50fe9b4ba06f4`.
 `contracts/shared-strings/UPSTREAM.json` is the global source pin and points to the complete, byte-identical catalog in
 `Packages/ZirmetoNotebook/Tests/ZirmetoNotebookTests/Resources/status-badges/strings/strings.json`; `contracts/wave5-strings/UPSTREAM.json`
 and the resource bundle pin use the same commit and hash. The generators reject disagreement between them.
@@ -125,3 +125,12 @@ D-1131 (D110, L-65) advances the complete shared catalogs (`contracts/shared-str
 `source_commit`) to `codemyriad/cassini-ux` `d9bf213a30179c395657e8d8ecd34fe2b987af1a` (SHA-256
 `fedf8cfa51992ded96fafb5d4f15af7e5d1700f877575b51caf0f5da6ad970fa`), adding the "Report a problem" copy in Settings › About
 and regenerating all compiled subsets across all six languages.
+
+D-1707 re-pins the coordinated shared catalogs (`contracts/shared-strings/UPSTREAM.json`,
+`contracts/wave5-strings/UPSTREAM.json`, `contracts/cohere-strings/UPSTREAM.json`,
+`contracts/semantic-search-strings/UPSTREAM.json`, `contracts/import-types/UPSTREAM.json`,
+`Packages/ZirmetoNotebook/Tests/ZirmetoNotebookTests/Resources/status-badges/UPSTREAM.json`, and the Markdown selection's
+`source_commit`) along with `transcription-parity/cohere-policy-vectors.json` and
+`head-start/mobile-prefix-checkpoint-vectors.json` to `codemyriad/cassini-ux`
+`03bf7f013e169c3898c744297b0218037cd638f0` (SHA-256
+`87b249034098a9ffeed8562ee5bf6a98be621c31a6e52826bfb50fe9b4ba06f4`) and regenerates all compiled string subsets.

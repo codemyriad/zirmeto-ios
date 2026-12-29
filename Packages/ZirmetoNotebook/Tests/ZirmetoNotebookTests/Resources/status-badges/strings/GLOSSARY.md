@@ -30,6 +30,9 @@ How to use it:
 | recording (noun, the audio) | registrazione (f) | enregistrement (m) | grabación (f) | gravação (f) | gravação (f) | fr: masculine, unlike "réunion". |
 | Recording (status, in progress) | Registrazione in corso | Enregistrement en cours | Grabando | Gravando | A gravar | Badge "Recording {liveBadge}": it "Registrazione {liveBadge}", fr "Enregistrement {liveBadge}", es "Grabando {liveBadge}", pt "Gravando {liveBadge}". |
 | transcript | trascrizione (f) | transcription (f) | transcripción (f) | transcrição (f) | transcrição (f) | The text of a meeting. fr uses the same word for the text and the process. |
+| Transcript style | Stile di trascrizione | Style de transcription | Estilo de transcripción | Estilo de transcrição | Estilo de transcrição | D127, Cohere 2. |
+| Clean | Pulita | Épurée | Limpia | Limpa | Limpa | D127, Cohere 2. |
+| Verbatim | Letterale | Mot à mot | Literal | Literal | Literal | D127, Cohere 2. |
 | Transcription (settings tab, process) | Trascrizione | Transcription | Transcripción | Transcrição | Transcrição | |
 | transcribe (was "write down") | trascrivere | transcrire | transcribir | transcrever | transcrever | Since `L-69` (`D105` §1) English says "transcribe" / "transcribed" / "transcribing" for the process, like these five languages. "Written down" stays only as brand voice in the first-run hero ("Every word written down.", "Zirmeto writes it all down."). In these four languages the transcribe verb is everyday language: always use it, even in the hero. Never "sbobinare", "mettre par écrit", "poner por escrito", "anotar". |
 | Every word written down. (first-run hero, L-27) | Ogni parola trascritta. | Chaque mot transcrit. | Cada palabra transcrita. | Cada palavra transcrita. | Cada palavra transcrita. | `firstRun.hero.title` (W0.5 / D-956 / D-937; all four apps). Uses the transcribe participle per "transcribe" above. Unchanged by `L-69` / `L-70` (`D105` §2): English keeps "written down" here as brand voice. |
@@ -181,6 +184,8 @@ Button forms: it imperative (tu); fr, es, pt-BR infinitive. See section 4.
 | Back to Library | Torna alla Libreria | Retour à la bibliothèque | Volver a la biblioteca | Voltar à biblioteca | Voltar à Biblioteca | |
 | Mark a moment / Mark this moment | Segna un momento / Segna questo momento | Marquer un moment / Marquer ce moment | Marcar un momento / Marcar este momento | Marcar um momento / Marcar este momento | Marcar um momento / Marcar este momento | `D116` (`D-1289`): `moments.markDuringRecording` (recording screen/pane, desktop shortcut `Ctrl+Shift+M` / `⇧⌘M`), `moments.markThisMoment` (player bar right side `L-56`, transcript turn context menu). |
 | Remove marked moment | Rimuovi momento segnato | Supprimer le moment marqué | Quitar momento marcado | Remover momento marcado | Remover momento marcado | `D116` (`D-1289`): `moments.remove` (single canonical remove action across all four platforms; do not use "bookmark"). |
+| Follow live | Segui in diretta | Suivre en direct | Seguir en directo | Acompanhar ao vivo | Acompanhar em direto | `D130` (`D-1691`): `live.follow` (floating pill shown when scrolled up away from the live transcript tail during Recording or Transcribing). |
+| Sources (desktop recording strip) | Sorgenti | Sources | Fuentes | Fontes | Fontes | `D130` (`D-1691`): `recording.sources` (desktop-only collapsible audio-sources trigger inside the pinned recording status strip). |
 
 ## 3. States, statuses and badges
 
@@ -205,6 +210,7 @@ Button forms: it imperative (tu); fr, es, pt-BR infinitive. See section 4.
 | Not set up | Non configurata | Non configurée | Sin configurar | Não configurada | Não configurada | Agrees with the extension (f). |
 | Named by you / Not named yet | Nome dato da te / Ancora senza nome | Nommé par vous / Pas encore nommé | Nombrado por ti / Sin nombre todavía | Nomeado por você / Ainda sem nome | Nome dado por si / Ainda sem nome | |
 | Listening inside your browser | In ascolto nel browser | À l’écoute dans votre navigateur | Escuchando en tu navegador | Ouvindo no seu navegador | A ouvir no seu navegador | |
+| Listening… (live empty transcript) | In ascolto… | À l’écoute… | Escuchando… | Ouvindo… | A ouvir… | `D130` (`D-1691`): `live.listening` (calm empty-transcript status during Recording before the first words arrive). |
 | Ready to record browser meetings | Pronto a registrare le riunioni nel browser | Prêt à enregistrer les réunions dans le navigateur | Listo para grabar reuniones en el navegador | Pronto para gravar reuniões no navegador | Pronto para gravar reuniões no navegador | Agrees with Zirmeto (m). |
 | Not recorded | Non registrato | Non enregistré | Sin grabar | Não gravado | Não gravado | |
 
@@ -329,7 +335,7 @@ Shared rules for all four:
 ## 5. Never translate
 
 - Product names: **Zirmeto** (also as the menu/a11y label `hidden.menu.a11y`).
-- Model names: **Whistle**, **Parakeet Ultra**, **Nemotron** (translate only their descriptions).
+- Model names: **Whistle**, **Parakeet Ultra**, **Cohere Transcribe 2 Nano** (Nano after first mention), **Nemotron** (translate only their descriptions).
 - Brands and platforms: Chrome, Chromium, Edge, Brave, Firefox, Safari, GNOME, macOS, Mac, iOS,
   iPhone, iPad, iCloud, Android, Seedvault, Finder, Zoom, Google Meet, Microsoft Teams, GitHub.
 - Format and file names: Markdown, Opus, M4A, WAV, MP3, JSON, and every file extension (.md, .opus, …),
