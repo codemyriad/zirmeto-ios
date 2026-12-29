@@ -77,7 +77,9 @@ public struct CaptureRecovery: Sendable {
                     sha256: "", importedAt: createdAt, audio: importedAudio, document: portable)
                 note.sourceSha256 = nil
             } else {
-                apply(await finish(url), to: &note)
+                let candidate = await bestRecordingCandidate(in: folder, defaultFile: audioFile)
+                note.audioFilename = candidate.filename
+                apply(candidate.finished, to: &note)
             }
             do {
                 try repository.save(note)
@@ -111,6 +113,41 @@ public struct CaptureRecovery: Sendable {
             .filter { NoteRepository.isAllowedFilename($0) && audioExtensions.contains(($0 as NSString).pathExtension.lowercased()) }
         let present = Set(names)
         return recordingFiles.first(where: present.contains) ?? names.sorted().first
+    }
+
+    /// When both `capture.caf` and `audio.m4a` exist in a directory being rebuilt, inspect both and preserve the
+    /// longer valid recording so a readable but truncated `capture.caf` never wins over a complete `audio.m4a`.
+    /// Ties (or differences within framing tolerance) keep `capture.caf`.
+    private func bestRecordingCandidate(in folder: URL, defaultFile: String) async -> (filename: String, finished: Finished) {
+        let defaultURL = folder.appendingPathComponent(defaultFile)
+        let primary = await finish(defaultURL)
+        guard defaultFile == RecordingController.captureFilename else {
+            return (defaultFile, primary)
+        }
+        let m4aName = RecordingController.compressedFilename
+        let m4aURL = folder.appendingPathComponent(m4aName)
+        guard FileManager.default.fileExists(atPath: m4aURL.path) else {
+            return (defaultFile, primary)
+        }
+        let secondary: Finished
+        if let summary = try? await audio.inspect(m4aURL), summary.duration.isFinite, summary.duration > 0 {
+            secondary = .playable(summary)
+        } else {
+            secondary = .unplayable
+        }
+        switch (primary, secondary) {
+        case (.playable(let caf), .playable(let m4a)):
+            if !AudioSummary.isDurationConsistent(caf.duration, withPersisted: m4a.duration) {
+                return (m4aName, .playable(m4a))
+            }
+            return (defaultFile, .playable(caf))
+        case (.unplayable, .playable(let m4a)):
+            return (m4aName, .playable(m4a))
+        case (.playable(let caf), .unplayable):
+            return (defaultFile, .playable(caf))
+        case (.unplayable, .unplayable):
+            return (defaultFile, .unplayable)
+        }
     }
 
     // MARK: Recover

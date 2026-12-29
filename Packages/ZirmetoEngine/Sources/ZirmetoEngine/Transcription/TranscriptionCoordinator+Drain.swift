@@ -124,6 +124,7 @@ extension TranscriptionCoordinator {
 
     private func cancelPostTranscriptionCompressions() {
         pendingCompressionQueue.removeAll()
+        activeCompressionCancelled = true
         activeCompressionCancel?()
     }
 
@@ -280,6 +281,7 @@ extension TranscriptionCoordinator {
                 self?.compressionWorkerTask = nil
                 self?.activeCompressionNoteID = nil
                 self?.activeCompressionCancel = nil
+                self?.activeCompressionCancelled = false
                 if self?.hasPendingOrActiveCompressions == false {
                     self?.wakeCompressionWait()
                 }
@@ -287,9 +289,12 @@ extension TranscriptionCoordinator {
             while let self, !self.pendingCompressionQueue.isEmpty {
                 let noteID = self.pendingCompressionQueue.removeFirst()
                 self.activeCompressionNoteID = noteID
+                self.activeCompressionCancel = nil
+                self.activeCompressionCancelled = false
                 await self.compressPreservedCAFIfNeeded(noteID, audio: audio)
                 self.activeCompressionNoteID = nil
                 self.activeCompressionCancel = nil
+                self.activeCompressionCancelled = false
             }
         }
     }
@@ -317,12 +322,14 @@ extension TranscriptionCoordinator {
     }
 
     private func compressPreservedCAFIfNeeded(_ noteID: UUID, audio: any AudioProcessing) async {
-        guard active?.noteID != noteID,
+        guard !activeCompressionCancelled,
+              active?.noteID != noteID,
               !trashed.contains(noteID), !trashing.contains(noteID),
               parts.audioLeases?.isLeased(noteID) != true,
               parts.isAudioInUse?(noteID) != true,
               await parts.jobs.job(noteID) == nil,
               let note = await parts.notes.note(noteID),
+              !activeCompressionCancelled,
               Self.isEligibleForPostTranscriptionCompression(note) else { return }
         let capture = parts.notes.audioURL(for: note)
         let compressed = capture.deletingLastPathComponent()
@@ -330,46 +337,61 @@ extension TranscriptionCoordinator {
         let persistedDuration = note.duration
 
         // Stage 1: Inspect the source CAF once off `@MainActor` and verify its duration matches the
-        // persisted `note.duration` within framing tolerance before acquiring background time or
-        // deleting/overwriting any existing `audio.m4a`.
+        // persisted `note.duration` within framing tolerance — and is not shorter than any surviving
+        // readable `audio.m4a` beside it — before acquiring background time or overwriting `audio.m4a`.
         let inspectTask: Task<AudioSummary?, Never> = Task.detached(priority: .utility) {
             guard !Task.isCancelled, FileManager.default.fileExists(atPath: capture.path) else { return nil }
             guard let source = try? await audio.inspect(capture),
+                  !Task.isCancelled,
                   AudioSummary.isDurationConsistent(source.duration, withPersisted: persistedDuration) else {
+                return nil
+            }
+            if FileManager.default.fileExists(atPath: compressed.path),
+               let existing = try? await audio.inspect(compressed),
+               !Task.isCancelled,
+               existing.duration.isFinite, existing.duration > 0,
+               !AudioSummary.isDurationConsistent(source.duration, withPersisted: existing.duration) {
                 return nil
             }
             return source
         }
-        activeCompressionCancel = { inspectTask.cancel() }
+        activeCompressionCancel = { [weak self] in
+            self?.activeCompressionCancelled = true
+            inspectTask.cancel()
+        }
+        if activeCompressionCancelled {
+            inspectTask.cancel()
+        }
         let source: AudioSummary? = await withTaskCancellationHandler {
             await inspectTask.value
         } onCancel: {
             inspectTask.cancel()
         }
         activeCompressionCancel = nil
-        guard let source else { return }
+        guard let source, !activeCompressionCancelled, !inspectTask.isCancelled else { return }
 
-        // Re-check eligibility on `@MainActor` after inspection before acquiring background time or touching disk.
-        guard active?.noteID != noteID,
+        // Re-check eligibility and persisted cancellation on `@MainActor` after inspection before
+        // acquiring background time or touching disk.
+        guard !activeCompressionCancelled,
+              active?.noteID != noteID,
               !trashed.contains(noteID), !trashing.contains(noteID),
               parts.audioLeases?.isLeased(noteID) != true,
               parts.isAudioInUse?(noteID) != true,
               await parts.jobs.job(noteID) == nil,
               let refreshedNote = await parts.notes.note(noteID),
+              !activeCompressionCancelled,
               Self.isEligibleForPostTranscriptionCompression(refreshedNote),
               AudioSummary.isDurationConsistent(source.duration, withPersisted: refreshedNote.duration) else { return }
 
         // Stage 2: Acquire dedicated background time before spawning the detached export so the token
         // is guaranteed active when `audio.compress` begins, and reuse `source` without re-inspecting.
         let background = parts.background
-        activeCompressionCancelled = false
         let token = background.begin(title: "Compressing audio") { [weak self] in
             self?.activeCompressionCancelled = true
             self?.activeCompressionCancel?()
         }
         defer {
             activeCompressionCancel = nil
-            activeCompressionCancelled = false
             background.end(token)
         }
         guard !activeCompressionCancelled else { return }

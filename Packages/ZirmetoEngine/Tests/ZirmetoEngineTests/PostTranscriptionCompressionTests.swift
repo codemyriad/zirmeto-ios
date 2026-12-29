@@ -55,6 +55,9 @@ import ZirmetoNotebook
         var compressCancelledCount: Int { _compressCancelledCount.withLock { $0 } }
         var sourceDuration: TimeInterval = 12.0
         var compressedDuration: TimeInterval = 12.5
+        /// Duration reported for a pre-existing `audio.m4a` on disk (not written by `compress`).
+        /// When nil, pre-existing leftover `audio.m4a` files fail inspection like corrupt/partial exports.
+        var existingM4ADuration: TimeInterval?
         var onInspectCaptureStarted: (@Sendable () -> Void)?
         var inspectStepGate: StepGate?
         var onCompressStarted: (@Sendable () -> Void)?
@@ -71,10 +74,16 @@ import ZirmetoNotebook
                 }
             }
             if failInspect { throw TestError() }
-            let duration = url.lastPathComponent == RecordingController.captureFilename
-                ? sourceDuration
-                : compressedDuration
-            return AudioSummary(duration: duration, waveform: [0.5])
+            if url.lastPathComponent == RecordingController.captureFilename {
+                return AudioSummary(duration: sourceDuration, waveform: [0.5])
+            }
+            if let data = try? Data(contentsOf: url), data == Data("m4a-bytes".utf8) {
+                return AudioSummary(duration: compressedDuration, waveform: [0.5])
+            }
+            if let existingM4ADuration {
+                return AudioSummary(duration: existingM4ADuration, waveform: [0.5])
+            }
+            throw TestError()
         }
 
         func compress(_ source: URL, to destination: URL) async throws {
@@ -1069,5 +1078,148 @@ import ZirmetoNotebook
             #expect(try Data(contentsOf: info.m4a) == Data("m4a-bytes".utf8), "leftover audio.m4a must be cleanly replaced")
             #expect(!FileManager.default.fileExists(atPath: info.caf.path))
         }
+    }
+
+    /// End-to-end regression test (Blocker): when `note.json` is missing or corrupt and a note folder holds
+    /// both a readable but truncated `capture.caf` (10 s) and a complete `audio.m4a` (1800 s), running the full
+    /// launch sequence (`CaptureRecovery.rebuild` -> `CaptureRecovery.recover` -> `reconcileOnStart`) must
+    /// inspect both candidates, rebuild pointing at the longer valid `audio.m4a`, and preserve its bytes and
+    /// duration without compressing or overwriting it.
+    @Test(arguments: [false, true])
+    func rebuildRecoveryAndReconciliationPreserveCompleteM4AOverTruncatedCAF(_ corruptMetadata: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rebuild-truncated-caf-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let repository = try NoteRepository(root: root)
+        let id = UUID()
+        let folder = repository.directory(for: id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if corruptMetadata {
+            try Data("{corrupt-json".utf8).write(to: folder.appendingPathComponent(NoteRepository.metadataFilename))
+        }
+        let cafURL = folder.appendingPathComponent(RecordingController.captureFilename)
+        let m4aURL = folder.appendingPathComponent(RecordingController.compressedFilename)
+        let truncatedCAFBytes = Data("truncated-10s-caf".utf8)
+        let completeM4ABytes = Data("complete-30-minute-m4a".utf8)
+        try truncatedCAFBytes.write(to: cafURL)
+        try completeM4ABytes.write(to: m4aURL)
+
+        let audio = ScriptedAudio()
+        audio.sourceDuration = 10.0
+        audio.existingM4ADuration = 1800.0
+        let recovery = CaptureRecovery(audio: audio, repairer: FakeCaptureRepairer(), clock: FakeClock(),
+                                       recoveredTitle: { _ in "Recovered" })
+
+        // Stage 1: Rebuild missing/corrupt note.json.
+        let rebuilt = await recovery.rebuild(in: repository)
+        #expect(rebuilt.map(\.noteID) == [id])
+        #expect(rebuilt.first?.duration == 1800.0, "rebuild must derive duration from the longer valid audio.m4a")
+
+        // Stage 2 & 3: Load store, run CaptureRecovery.recover, then reconcileOnStart + compression worker.
+        let background = FakeBackgroundRunner()
+        let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+        await recovery.recover(in: notes, activeNoteID: nil)
+        try await coordinator.reconcileOnStart()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.compressCallCount == 0, "truncated CAF must never overwrite complete M4A")
+        #expect(background.begunCount == 0, "no compression background token should be acquired")
+        let note = try #require(await notes.note(id))
+        #expect(note.audioFilename == RecordingController.compressedFilename)
+        #expect(note.audio == .plain)
+        #expect(note.duration == 1800.0)
+        #expect(try Data(contentsOf: m4aURL) == completeM4ABytes, "complete 30-minute audio.m4a bytes must survive untouched")
+    }
+
+    /// Defense-in-depth regression test: even if a note's persisted metadata already points at a 10 s
+    /// `capture.caf` with `duration == 10.0`, reconciliation/compression must not delete or overwrite a longer
+    /// readable `audio.m4a` (1800 s) sitting beside it.
+    @Test func compressionNeverDeletesLongerValidExistingM4AEvenWhenPersistedDurationMatchesTruncatedCAF() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("longer-m4a-guard-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audio = ScriptedAudio()
+        audio.sourceDuration = 10.0
+        audio.existingM4ADuration = 1800.0
+        let background = FakeBackgroundRunner()
+        let (notes, _, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+
+        var note = Note(title: "Short Metadata", audioFilename: RecordingController.captureFilename)
+        note.duration = 10.0
+        note.status = .ready
+        try await notes.create(note)
+        let dir = notes.directory(for: note.id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cafURL = dir.appendingPathComponent(RecordingController.captureFilename)
+        let m4aURL = dir.appendingPathComponent(RecordingController.compressedFilename)
+        let completeM4ABytes = Data("complete-30-minute-m4a".utf8)
+        try Data("truncated-10s-caf".utf8).write(to: cafURL)
+        try completeM4ABytes.write(to: m4aURL)
+
+        try await coordinator.reconcileOnStart()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.compressCallCount == 0)
+        #expect(background.begunCount == 0)
+        #expect(try Data(contentsOf: m4aURL) == completeM4ABytes, "longer valid audio.m4a must never be deleted")
+        let updated = try #require(await notes.note(note.id))
+        #expect(updated.audioFilename == RecordingController.captureFilename)
+    }
+
+    /// Deterministic gated regression test (Major): expiring the drain background token while the compression
+    /// worker is in source inspection must persist cancellation across phases so that even if inspection
+    /// finishes concurrently with a valid result, no replacement compression token is acquired and no export starts.
+    @Test func drainTokenExpirationDuringInspectionPreventsExportAndReplacementToken() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("drain-expire-inspect-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (inspectStartedStream, inspectStartedCont) = AsyncStream<Void>.makeStream()
+        let inspectGate = StepGate()
+        let audio = ScriptedAudio()
+        audio.onInspectCaptureStarted = {
+            inspectStartedCont.yield()
+            inspectStartedCont.finish()
+        }
+        audio.inspectStepGate = inspectGate
+
+        let background = FakeBackgroundRunner()
+        let (notes, runner, coordinator) = try makeCoordinator(root: root, audio: audio, background: background)
+        _ = try await notes.load()
+        try await coordinator.reconcileOnStart()
+
+        let (id, cafURL, m4aURL) = try await createPreservedCAFNote(in: notes, root: root)
+        #expect(await coordinator.transcribe(id) == .queued(changed: true))
+        while runner.runs.isEmpty { await Task.yield() }
+        runner.runs[0].finish(.done)
+
+        // Wait until transcription has finished and compression worker is blocked inside source inspection.
+        for await _ in inspectStartedStream { break }
+        while coordinator.state.running != nil { await Task.yield() }
+        #expect(background.begunCount == 1, "only the drain background token should exist during source inspection")
+        #expect(background.activeCount == 1)
+
+        let drainToken = try #require(background.titles.first?.key)
+        background.expire(drainToken)
+        #expect(background.activeCount == 0)
+        #expect(coordinator.state.hold == nil, "drain expiration during compression inspection must not persist a system hold")
+
+        // Release inspection so it returns a valid AudioSummary concurrently after drain expiration.
+        inspectGate.releaseOne()
+        await coordinator.awaitIdle()
+        await coordinator.awaitPostTranscriptionCompressions()
+
+        #expect(audio.compressCallCount == 0, "no export may start after drain expired during inspection")
+        #expect(background.begunCount == 1, "no replacement compression background token may be acquired after drain expiration")
+        #expect(background.activeCount == 0)
+        #expect(coordinator.state.hold == nil)
+        let updated = try #require(await notes.note(id))
+        #expect(updated.audioFilename == RecordingController.captureFilename)
+        #expect(FileManager.default.fileExists(atPath: cafURL.path))
+        #expect(!FileManager.default.fileExists(atPath: m4aURL.path))
     }
 }
