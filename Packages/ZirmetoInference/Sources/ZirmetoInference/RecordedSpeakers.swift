@@ -32,32 +32,14 @@ struct RecordedSpeakers: Codable, Hashable, Sendable {
     let windowSamples: Int
     let overlapSamples: Int
     let windows: [Window]
-    private let cache: Data
-    private let elapsedMs: Int64
-    private let shown: [Int64]
-    private let standard: [Int64]?
-    private let includingReplies: [Int64]?
+    /// The diarizer's state after the last window.
+    let state: DiarizerState
 
     init(windows: [Window], state: DiarizerState, version: Int = currentVersion,
          model: String = ModelCatalog.diarizationModel.sha256) {
-        self.version = version; self.model = model; self.windows = windows
+        self.version = version; self.model = model; self.windows = windows; self.state = state
         windowSamples = SpeakerBudget.fileWindowSamples
         overlapSamples = IncrementalTranscript.overlapSamples
-        cache = DiarizerState.bytes(state.cache)
-        elapsedMs = state.elapsedMs
-        shown = Self.values(state.turns)
-        standard = state.shortReplies.map { Self.values($0.standard) }
-        includingReplies = state.shortReplies.map { Self.values($0.includingReplies) }
-    }
-
-    /// The diarizer's state after the last window.
-    var state: DiarizerState {
-        var replies: DiarizerState.ShortReplies?
-        if let standard, let includingReplies {
-            replies = .init(standard: Self.turns(standard), includingReplies: Self.turns(includingReplies))
-        }
-        return DiarizerState(cache: DiarizerState.floats(cache) ?? [], elapsedMs: elapsedMs, turns: Self.turns(shown),
-                             shortReplies: replies)
     }
 
     static func defaultURL(forAudioURL audioURL: URL) -> URL {
@@ -73,8 +55,7 @@ struct RecordedSpeakers: Codable, Hashable, Sendable {
               let recorded = try? PropertyListDecoder().decode(RecordedSpeakers.self, from: data),
               recorded.version == currentVersion, recorded.model == ModelCatalog.diarizationModel.sha256,
               recorded.windowSamples == SpeakerBudget.fileWindowSamples,
-              recorded.overlapSamples == IncrementalTranscript.overlapSamples, !recorded.windows.isEmpty,
-              recorded.cache.count.isMultiple(of: 4), recorded.cache.count / 4 <= SpeakerBudget.diarizerStateFloats else {
+              recorded.overlapSamples == IncrementalTranscript.overlapSamples, !recorded.windows.isEmpty else {
             return nil
         }
         return recorded

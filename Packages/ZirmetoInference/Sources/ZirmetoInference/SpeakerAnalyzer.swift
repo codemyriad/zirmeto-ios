@@ -176,7 +176,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await thread.run {
-                try Self.goingOn(from: url, engines, again: { progress(.alreadyHeard(0)) }) { engines in
+                try Self.goingOn(from: url, engines, memory: memory, again: { progress(.alreadyHeard(0)) }) { engines in
                     try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady,
                                        memory: memory, cancel: cancel, progress: progress)
                 }
@@ -196,7 +196,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let memory = availableMemory, cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await listenThread.run {
-                try Self.goingOn(from: url, engines, again: {}) { engines in
+                try Self.goingOn(from: url, engines, memory: memory, again: {}) { engines in
                     try Self.hear(url, engines: engines, memory: memory, cancel: cancel, mayRun: mayRun, progress: progress)
                 }
             }
@@ -227,15 +227,20 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
                                       channels: 1, interleaved: false)!
 
     /// `body` with the speakers heard while the file at `url` was recorded, if there are any. When they do not fit the
-    /// file or cannot be continued, `body` runs once more without them, after `again`.
-    private static func goingOn<Value>(from url: URL, _ engines: Engines, again: () -> Void,
-                                       _ body: (Engines) throws -> Value) throws -> Value {
+    /// file or cannot be continued, `body` runs once more without them, after `again`; not while the memory for a
+    /// diarizer is missing.
+    private static func goingOn<Value>(from url: URL, _ engines: Engines, memory: @escaping @Sendable () -> Int64?,
+                                       again: () -> Void, _ body: (Engines) throws -> Value) throws -> Value {
         guard let recorded = RecordedSpeakers.load(from: RecordedSpeakers.defaultURL(forAudioURL: url)) else {
             return try body(engines)
         }
         var resumed = engines
         resumed.recorded = recorded
+        resumed.memory = memory
         do { return try body(resumed) } catch is CancellationError { throw CancellationError() } catch {
+            guard SpeakerMemory.allows(availableBytes: memory(), SpeakerMemory.beforeDiarizerBytes) else {
+                throw JobFailure.memory
+            }
             again()
             return try body(engines)
         }
@@ -378,12 +383,19 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let turnPolicy: Diarization.TurnPolicy
         /// What was heard during the recording: a new diarizer goes on from it.
         var recorded: RecordedSpeakers?
+        /// Asked when that diarizer loads, which is after the recorded windows have been compared.
+        var memory: @Sendable () -> Int64? = { nil }
 
         func openDiarizer(restored: DiarizerState?) throws -> any StreamingDiarizer {
             guard restored == nil, let recorded else {
                 return try runtime.makeDiarizer(diarizer, restored, diarizerThreads, turnPolicy)
             }
-            return ResumedDiarizer(recorded) { try runtime.makeDiarizer(diarizer, $0, diarizerThreads, turnPolicy) }
+            return ResumedDiarizer(recorded) { state in
+                guard SpeakerMemory.allows(availableBytes: memory(), SpeakerMemory.beforeDiarizerBytes) else {
+                    throw JobFailure.memory
+                }
+                return try runtime.makeDiarizer(diarizer, state, diarizerThreads, turnPolicy)
+            }
         }
 
         func prints(_ audio: any PcmSource, windows: [String: [PrintWindow]],

@@ -557,12 +557,13 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                                     minPhysicalMemoryBytes: SpeechCapability.cohereMinimumPhysicalMemory)
     }
 
-    /// Why the speakers may not be heard now: the rule of `allowsLiveDiarization`, and before the diarizer loads the
-    /// memory of Cohere's next window on top.
+    /// Why the speakers may not be heard now: the rule of `allowsLiveDiarization`, and before the diarizer loads also
+    /// room for the diarizer itself and Cohere's next window, so that it is not released again after one window.
     private func speakerPressure(open: Bool) -> PrecomputePressure.YieldReason? {
         if pressure.isMemoryWarningActive() { return .lowMemoryHeadroom }
         return pressure.yieldReason(
-            minMemoryBytes: SpeakerMemory.beforeDiarizerBytes + (open ? 0 : CohereMemory.beforeWindowBytes),
+            minMemoryBytes: SpeakerMemory.beforeDiarizerBytes
+                + (open ? 0 : SpeakerMemory.diarizerBytes + CohereMemory.beforeWindowBytes),
             minPhysicalMemoryBytes: SpeechCapability.minimumPhysicalMemory
         )
     }
@@ -677,7 +678,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         var publishedCount = 0
         var loaded = false
         var speakers: RecordingSpeakerFollower?
-        var askedForSpeakers = false
+        var askForSpeakersAt: UInt64 = 0
         let cursorURL = checkpoints.cohereCursorURL(for: noteID) ?? CohereCursorCheckpoint.defaultURL(forAudioURL: captureURL)
         let spansURL = checkpoints.cohereSpansURL(for: noteID) ?? CohereClosedSpanLog.defaultURL(forAudioURL: captureURL)
         var spanLog: CohereClosedSpanLog?
@@ -690,7 +691,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
             while !Task.isCancelled {
                 let epoch = wakeSignal.currentEpoch()
                 if let follower = speakers, follower.isOpen, speakerPressure(open: true) == .lowMemoryHeadroom {
-                    // The speakers give their memory back before the words have to stop for it.
+                    // Little memory is left: the speakers give theirs back before the words have to stop for it. A
+                    // memory warning stops the words as well, as it does without the speakers.
                     speakersLeftForStop.withLock { $0 = noteID }
                     speakers = nil
                     await follower.close()
@@ -825,10 +827,17 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                     }
                     // The words have caught up: one window of the speakers, then the words again. The word model has
                     // its memory first.
-                    if loaded, !askedForSpeakers, recordingSpeakers != nil,
-                       speakersLeftForStop.withLock({ $0 }) != noteID, speakerPressure(open: false) == nil {
-                        askedForSpeakers = true
-                        if let engines = await recordingSpeakers?() {
+                    // It is asked again after every 30 s of audio: the diarizer may have been installed since, or
+                    // Identify speakers turned off.
+                    if loaded, recordingSpeakers != nil, cursor >= askForSpeakersAt,
+                       speakersLeftForStop.withLock({ $0 }) != noteID,
+                       speakers != nil || speakerPressure(open: false) == nil {
+                        askForSpeakersAt = cursor + 30 * UInt64(rate)
+                        let engines = await recordingSpeakers?()
+                        if engines == nil {
+                            await speakers?.close()
+                            speakers = nil
+                        } else if let engines, speakers == nil {
                             speakers = RecordingSpeakerFollower(
                                 engines: engines,
                                 fileURL: recordedSpeakersURL(for: noteID) ?? RecordedSpeakers.defaultURL(forAudioURL: captureURL),
@@ -846,6 +855,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                         case .failed:
                             speakersLeftForStop.withLock { $0 = noteID }
                             speakers = nil
+                            continue
                         }
                     }
                 }

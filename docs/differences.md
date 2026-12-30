@@ -334,9 +334,10 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     from there, so only the last part and the voiceprints are left; it reads the whole audio once more to compare the
     samples and pick the voice clips. If one window differs, the state cannot be restored, or another model or format
     wrote the file, the whole recording is heard as before. The live words still have no speakers. The diarizer loads
-    only after Cohere, with 656 MiB left to the app and at least 3.25 GiB of memory in the phone. With less than 400 MiB
-    left it is released before the words have to stop, and the rest of that recording's speakers wait for Stop. Live work
-    needs the app on screen, so a recording made with the phone locked gains nothing.
+    only after Cohere, with 906 MiB left to the app and at least 3.25 GiB of memory in the phone. With less than 400 MiB
+    left it is released before the words have to stop, and the rest of that recording's speakers wait for Stop. A memory
+    warning from iOS releases it too, but also stops the live words until the app comes back to the screen, as it does
+    without the speakers. Live work needs the app on screen, so a recording made with the phone locked gains nothing.
   - **Cohere's scan beside its decoder.** When the GPU decodes a recording from its start, the scan that reads the audio
     and finds the speech runs on a thread of its own (`ScanThread`), and each passage is decoded as soon as the scan
     closes it. The final pass over all passages reuses those results, so the words are those of one step after the

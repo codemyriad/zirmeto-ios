@@ -51,8 +51,8 @@ final class RecordingSpeakerFollower: @unchecked Sendable {
     /// Whether the diarizer is in memory.
     var isOpen: Bool { diarizer != nil }
 
-    /// Takes the next window of the audio before `safe`. `mayHear` is asked right before the diarizer loads (false) or
-    /// hears a window (true); the window waits while it says no.
+    /// Takes the next window of the audio before `safe`. `mayHear` is asked right before the diarizer loads (false) and
+    /// before it hears a window (true); the window waits while it says no.
     func step(_ reader: LiveCAFReader, through safe: UInt64, cancel: CancelFlag,
               mayHear: @escaping @Sendable (_ open: Bool) -> Bool) async -> Step {
         let step = try? await InferenceThread.recording.run { [self] () -> Step in
@@ -107,10 +107,13 @@ final class RecordingSpeakerFollower: @unchecked Sendable {
             pass(earlier.windows[windows.count])
             return .advanced
         }
-        guard !cancel.isSet, mayHear(isOpen) else { return .waiting }
-        let diarizer = try self.diarizer ?? engines.openDiarizer(restored: earlier?.state)
-        self.diarizer = diarizer
-        earlier = nil
+        if !isOpen {
+            guard !cancel.isSet, mayHear(false) else { return .waiting }
+            self.diarizer = try engines.openDiarizer(restored: earlier?.state)
+            earlier = nil
+        }
+        // Asked after the load too: it takes a while, and Stop waits for the window.
+        guard let diarizer = self.diarizer, !cancel.isSet, mayHear(true) else { return .waiting }
         let start = Int64(windows.count) * Int64(windowSamples - IncrementalTranscript.overlapSamples)
         let turns = try diarizer.process(audio, startMs: start * 1000 / Int64(Limits.asrRate))
         pass(RecordedSpeakers.Window(pcmSha256: sha, turns: turns))

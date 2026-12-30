@@ -24,6 +24,12 @@ import Testing
         let paused = Mutex<Pause?>(nil)
         let restoreFails = Mutex(false)
         let failAt = Mutex<Int64?>(nil)
+        /// The memory the pass after Stop reads, one value after the other; the last one stays. Empty: not told.
+        let afterStop = Mutex<[Int64]>([])
+        /// Whether the speakers may be heard, asked by the follower.
+        let onAsk = Mutex<(@Sendable () -> Bool)?>(nil)
+        /// Called while the diarizer loads.
+        let onOpen = Mutex<(@Sendable () -> Void)?>(nil)
         /// Called on the diarizer's thread at the start of each window.
         let onWindow = Mutex<(@Sendable (Int64) -> Void)?>(nil)
 
@@ -148,10 +154,14 @@ import Testing
             let runtime = SpeakerRuntime(linked: true, makeDiarizer: { _, restored, _, policy in
                 if let restored, restored.shortReplies == nil || shared.restoreFails.withLock({ $0 }) { throw JobFailure.model }
                 shared.add("open \(Int(restored?.cache.first ?? 0)) \(policy)")
+                let onOpen = shared.onOpen.withLock { $0 }
+                onOpen?()
                 return Listener(shared, restored: restored)
             }, prints: { _, audio, windows, active in try prints.prints(audio, windows: windows, active: active) })
             analyzer = SpeakerAnalyzer(models: SpeakerModels(repository: repository, installer: installer), runtime: runtime,
-                                       availableMemory: { nil }, thread: .speech)
+                                       availableMemory: {
+                                           shared.afterStop.withLock { $0.count > 1 ? $0.removeFirst() : $0.first }
+                                       }, thread: .speech)
             self.shared = shared; self.prints = prints; self.root = root; self.notes = notes; self.rate = rate
             url = folder.appendingPathComponent("capture.caf")
             files = CheckpointFiles(noteDirectory: { notes.appendingPathComponent($0.uuidString, isDirectory: true) })
@@ -193,7 +203,8 @@ import Testing
                                 physicalMemory: { physicalMemory },
                                 isMemoryWarningActive: { shared.isPaused(.memoryWarning) }),
                 recordingSpeakers: {
-                    guard identify else { return nil }
+                    let onAsk = shared.onAsk.withLock { $0 }
+                    guard identify, onAsk?() ?? true else { return nil }
                     return await analyzer.recordingEngines()
                 },
                 pollInterval: .seconds(60)
@@ -416,8 +427,10 @@ import Testing
         await follower.runOnce(noteID: rig.noteID, captureURL: rig.url)
         #expect(rig.shared.heard == [0, 25_190])
         #expect(rig.shared.opened == ["open 0 shortReplies", "open 1 shortReplies"])
-        // Nothing new: no window, and no diarizer in memory for nothing.
+        // New words, but no full window: no diarizer in memory for nothing.
+        rig.append(62..<64)
         await follower.runOnce(noteID: rig.noteID, captureURL: rig.url)
+        #expect(rig.shared.entries.filter { $0 == "load" }.count == 3)
         #expect(rig.shared.opened.count == 2)
 
         try rig.finish()
@@ -425,6 +438,80 @@ import Testing
         #expect(rig.shared.heard == [0, 25_190, 50_380])
         let whole = try await rig.wholeFile()
         #expect(found == whole)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aStopWhileTheDiarizerLoadsHearsNoWindow() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try rig.record(seconds: 60)
+        let entered = LiveTranscriptionGuardTests.EventGate(), native = DispatchSemaphore(value: 0)
+        rig.shared.onOpen.withLock { $0 = { entered.signal(); native.wait() } }
+        let follower = rig.follower()
+        follower.start(noteID: rig.noteID, captureURL: rig.url)
+        await entered.wait()
+        follower.suspend()
+        native.signal()
+        await follower.stop(noteID: rig.noteID)
+        #expect(rig.shared.opened.count == 1)
+        #expect(rig.shared.heard.isEmpty)
+        #expect(rig.shared.entries.last == "closed")
+        #expect(!rig.budget.isHeld)
+    }
+
+    /// iOS may end the app without a pause: at most three windows are lost.
+    @Test func everyFourthWindowIsSavedDuringThePass() async throws {
+        let rig = try Rig(rate: 16_000, seconds: 129)
+        defer { rig.remove() }
+        try rig.record(seconds: 129)
+        let url = rig.url, saved = Mutex<[Int]>([])
+        rig.shared.onWindow.withLock {
+            $0 = { _ in
+                let file = RecordedSpeakers.load(from: RecordedSpeakers.defaultURL(forAudioURL: url))
+                saved.withLock { $0.append(file?.windows.count ?? 0) }
+            }
+        }
+        await rig.follower().runOnce(noteID: rig.noteID, captureURL: url)
+        #expect(saved.withLock { $0 } == [0, 0, 0, 0, 4])
+        #expect(rig.saved?.windows.count == 5)
+    }
+
+    /// The model's download ends during the recording.
+    @Test(.timeLimit(.minutes(1)))
+    func speakersThatBecomePossibleDuringAPassAreHeardInIt() async throws {
+        let rig = try Rig(rate: 16_000, seconds: 95)
+        defer { rig.remove() }
+        try rig.record(seconds: 60)
+        let append = rig.append, follower = rig.follower(), asked = Mutex(0)
+        let third = LiveTranscriptionGuardTests.EventGate()
+        rig.shared.onAsk.withLock {
+            $0 = { [weak follower] in
+                let count = asked.withLock { $0 += 1; return $0 }
+                guard count == 1 else { return true }
+                append(60..<95)
+                follower?.wake()
+                return false
+            }
+        }
+        rig.shared.onWindow.withLock { $0 = { startMs in if startMs == 50_380 { third.signal() } } }
+        follower.start(noteID: rig.noteID, captureURL: rig.url)
+        await third.wait()
+        await follower.stop(noteID: rig.noteID)
+        #expect(asked.withLock { $0 } == 2, "once for every 30 s, not at every look at the file")
+        #expect(rig.shared.heard == [0, 25_190, 50_380])
+    }
+
+    @Test func identifySpeakersTurnedOffDuringAPassReleasesTheDiarizer() async throws {
+        let rig = try Rig(rate: 16_000, seconds: 95)
+        defer { rig.remove() }
+        try rig.record(seconds: 60)
+        let append = rig.append, asked = Mutex(0)
+        rig.shared.onAsk.withLock { $0 = { asked.withLock { $0 += 1; return $0 == 1 } } }
+        rig.shared.onWindow.withLock { $0 = { _ in append(60..<95) } }
+        await rig.follower().runOnce(noteID: rig.noteID, captureURL: rig.url)
+        #expect(asked.withLock { $0 } == 2)
+        #expect(rig.shared.heard == [0])
+        #expect(rig.shared.entries.last == "closed")
     }
 
     @Test func aDiarizerThatFailsDuringTheRecordingLeavesTheWordsAloneAndTheSpeakersToStop() async throws {
@@ -466,6 +553,24 @@ import Testing
         native.signal()
         await #expect(throws: CancellationError.self) { try await running.value }
         #expect(rig.shared.heard == [50_380])
+    }
+
+    /// The diarizer loads only once the recorded windows are compared, and the memory may be gone by then.
+    @Test func afterStopTheMemoryIsCheckedAgainWhenTheDiarizerLoads() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try rig.record(seconds: 60)
+        await rig.follower().runOnce(noteID: rig.noteID, captureURL: rig.url)
+        try rig.finish()
+        rig.shared.clear()
+        let limit = SpeakerMemory.beforeDiarizerBytes
+        rig.shared.afterStop.withLock { $0 = [limit, limit - 1] }
+        await #expect(throws: JobFailure.memory) { _ = try await rig.analyze() }
+        rig.shared.afterStop.withLock { $0 = [limit, limit - 1] }
+        await #expect(throws: JobFailure.memory) {
+            _ = try await rig.analyzer.listen(url: rig.url, mayRun: { true }, progress: { _ in })
+        }
+        #expect(rig.shared.entries.isEmpty, "neither the rest nor the whole file")
     }
 
     // MARK: - Stale work
@@ -541,18 +646,33 @@ import Testing
 
     // MARK: - Limits
 
-    @Test func theDiarizerLoadsOnlyWithRoomForTheNextWordsToo() async throws {
-        let limit = SpeakerMemory.beforeDiarizerBytes + CohereMemory.beforeWindowBytes
+    @Test func theDiarizerLoadsOnlyWithRoomForItselfAndTheNextWords() async throws {
+        let limit = SpeakerMemory.beforeDiarizerBytes + SpeakerMemory.diarizerBytes + CohereMemory.beforeWindowBytes
         for (left, heard) in [(limit - 1, []), (limit, [0, 25_190])] as [(Int64, [Int64])] {
             let rig = try Rig()
             defer { rig.remove() }
             try rig.record(seconds: 60)
-            rig.shared.afterLoad.withLock { $0 = left }
+            let shared = rig.shared
+            shared.afterLoad.withLock { $0 = left }
+            // What it then holds must not be the reason to release it again.
+            shared.onOpen.withLock { $0 = { shared.available.withLock { $0 -= SpeakerMemory.diarizerBytes } } }
             await rig.follower().runOnce(noteID: rig.noteID, captureURL: rig.url)
             #expect(rig.shared.heard == heard)
             #expect(rig.shared.opened.count == (heard.isEmpty ? 0 : 1))
             #expect(rig.shared.entries.filter { $0 == "words" }.count >= 58)
         }
+    }
+
+    @Test func aDiarizerThatTookMoreMemoryThanExpectedHearsNothing() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try rig.record(seconds: 60)
+        let shared = rig.shared
+        shared.onOpen.withLock { $0 = { shared.available.withLock { $0 = SpeakerMemory.beforeDiarizerBytes - 1 } } }
+        await rig.follower().runOnce(noteID: rig.noteID, captureURL: rig.url)
+        #expect(shared.opened.count == 1)
+        #expect(shared.heard.isEmpty)
+        #expect(shared.entries.last == "closed")
     }
 
     @Test func aSmallPhoneAndTheSettingKeepTodaysOrder() async throws {
@@ -567,7 +687,8 @@ import Testing
         }
     }
 
-    /// The limits of the words hold for the speakers too, and no diarizer stays in memory meanwhile.
+    /// The limits of the words hold for the speakers too, and no diarizer stays in memory meanwhile. A memory warning
+    /// ends here as in the app when it comes back to the screen; until then the words wait as well.
     @Test(arguments: Pause.allCases)
     func aLimitDuringAWindowReleasesTheDiarizerAndKeepsWhatItHeard(_ pause: Pause) async throws {
         let rig = try Rig()
