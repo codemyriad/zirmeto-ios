@@ -1,3 +1,4 @@
+import Dispatch
 import SwiftUI
 import Synchronization
 import ZirmetoEngine
@@ -29,7 +30,7 @@ import ZirmetoWhistle
     let summaryService: MeetingSummaryService?
     let summaryStore: MeetingSummaryStore
     private let appActiveFlag = AppActiveFlag()
-    private let memoryWarningFlag = MemoryWarningFlag()
+    private let memoryWarningFlag = MemoryWarningState()
     let imports: ImportStore
     let trash: TrashService
     let exports: ExportStore
@@ -45,6 +46,7 @@ import ZirmetoWhistle
     private let thermalObserver: NotificationObserver
     private let powerStateObserver: NotificationObserver
     private let memoryWarningObserver: NotificationObserver
+    private let memoryRecoveryObserver: any DispatchSourceMemoryPressure
     /// Builds each Note screen's model.
     let noteScreens: NoteScreens
     /// Set once `start()` has returned to the app.
@@ -82,7 +84,7 @@ import ZirmetoWhistle
             thermalState: { ProcessInfo.processInfo.thermalState },
             availableMemory: TranscriptionJob.availableMemory,
             physicalMemory: { ProcessInfo.processInfo.physicalMemory },
-            isMemoryWarningActive: { warningFlag.isActive },
+            isMemoryWarningActive: { warningFlag.pausesIndexing },
             isBackgrounded: { !activeFlag.isActive }
         )
         let semanticSearch: SemanticSearchService? = (try? SemanticSearchCache(libraryRoot: environment.root)).map { cache in
@@ -285,7 +287,7 @@ import ZirmetoWhistle
         }
         memoryWarningObserver = NotificationObserver(center: .default,
                                                      name: UIApplication.didReceiveMemoryWarningNotification) { [warningFlag, semanticSearch, precomputer] in
-            warningFlag.set(true)
+            warningFlag.receivedWarning()
             precomputer?.wake()
             if let semanticSearch { Task { await semanticSearch.pressureChanged() } }
             Task {
@@ -293,6 +295,14 @@ import ZirmetoWhistle
                 await summaryService?.conditionsChanged()
             }
         }
+        // The app can stay on screen for the whole call. A recovery signal only wakes the live
+        // recorder to recheck memory, power, temperature and any saved job ahead of it.
+        let recovery = DispatchSource.makeMemoryPressureSource(eventMask: .normal, queue: .main)
+        recovery.setEventHandler { [warningFlag, precomputer] in
+            if warningFlag.pressureReturnedToNormal() { precomputer?.wake() }
+        }
+        recovery.activate()
+        memoryRecoveryObserver = recovery
         noteScreens = Self.noteScreens(library: library, voices: voices, processing: processing, playback: playback,
                                        recording: recording, exports: exports, trash: trash, router: router, errors: errors,
                                        settings: settings)
@@ -533,7 +543,7 @@ import ZirmetoWhistle
     @discardableResult
     func becameActive() -> Task<Void, Never> {
         appActiveFlag.set(true)
-        memoryWarningFlag.set(false)
+        memoryWarningFlag.becameActive()
         appleTitles?.setOpen(true)
         precomputer?.wake()
         if let semanticSearch {
@@ -663,13 +673,6 @@ private final class AppActiveFlag: Sendable {
 
 /// Shares a main-actor activity state with background model workers.
 private final class ActivityFlag: Sendable {
-    private let flag = Mutex(false)
-    var isActive: Bool { flag.withLock { $0 } }
-    func set(_ value: Bool) { flag.withLock { $0 = value } }
-}
-
-/// Thread-safe memory-warning flag shared with `SemanticSearchService` off the main actor.
-private final class MemoryWarningFlag: Sendable {
     private let flag = Mutex(false)
     var isActive: Bool { flag.withLock { $0 } }
     func set(_ value: Bool) { flag.withLock { $0 = value } }

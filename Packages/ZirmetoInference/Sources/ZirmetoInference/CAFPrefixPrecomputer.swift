@@ -279,6 +279,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         var noteID: UUID?
         var task: Task<Void, Never>?
         var cancelFlag: CancelFlag?
+        var finishingRecording = false
     }
 
     /// Default cadence (in seconds of processed audio) between periodic Whistle precompute checkpoint disk writes
@@ -352,6 +353,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
             let generation = s.generation
             s.noteID = noteID
             s.cancelFlag = cancel
+            s.finishingRecording = false
             s.task = Task.detached(priority: .utility) { [weak self] in
                 old.1?.set()
                 old.0?.cancel()
@@ -386,6 +388,13 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
     func cancelCurrent(noteID: UUID? = nil) -> Task<Void, Never>? {
         let running = state.withLock { s -> Task<Void, Never>? in
             if let noteID, s.noteID != noteID { return nil }
+            // Only Stop joins the recording for its own note. A suspension or preemption
+            // takes precedence, whether it arrives before or after Stop.
+            if noteID == nil {
+                s.finishingRecording = false
+            } else if s.cancelFlag?.isSet == false {
+                s.finishingRecording = true
+            }
             s.cancelFlag?.set()
             return s.task
         }
@@ -549,6 +558,14 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         case .none:
             return pressure.yieldReason()
         }
+    }
+
+    /// On the recording thread, after a native call that was already running when Stop arrived.
+    /// Only add to an existing cache. Creating the first entry could change which audio file is kept.
+    private func keepPhraseAtStop(noteID: UUID, cancel: CancelFlag) -> Bool {
+        guard cancel.isSet, mode().allowsPrecomputeDuringRecording, coherePressure(loaded: true) == nil,
+              let url = checkpoints.cohereCacheURL(for: noteID), CohereDiskRawCache.hasData(at: url) else { return false }
+        return state.withLock { $0.noteID == noteID && $0.cancelFlag === cancel && $0.finishingRecording }
     }
 
     private func coherePressure(loaded: Bool) -> PrecomputePressure.YieldReason? {
@@ -785,6 +802,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                         let atSecondBoundary = nextCursor.isMultiple(of: UInt64(rate))
                         let step = try await worker.consume(block, captureSnapshot: atSecondBoundary, start: {
                             try transcriber.recordingSession(url: captureURL, rate: rate, cancel: cancel, restored: nil)
+                        }, keepPhraseAtStop: { [self] in
+                            keepPhraseAtStop(noteID: noteID, cancel: cancel)
                         }, check: check)
                         loaded = step.loaded
                         try check(loaded)
