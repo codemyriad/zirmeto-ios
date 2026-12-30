@@ -120,13 +120,36 @@ import Testing
         #expect(snapshots.withLock { $0 } == [5])
     }
 
+    @Test func onlyLiveWordsCanResumeWhenMemoryPressureReturnsToNormal() {
+        let warning = MemoryWarningState()
+        #expect(!warning.isActive)
+        #expect(!warning.pausesIndexing)
+        #expect(!warning.pressureReturnedToNormal())
+
+        warning.receivedWarning()
+        warning.receivedWarning()
+        #expect(warning.isActive)
+        #expect(warning.pausesIndexing)
+        #expect(warning.pressureReturnedToNormal())
+        #expect(!warning.pressureReturnedToNormal())
+        #expect(!warning.isActive)
+        #expect(warning.pausesIndexing)
+
+        warning.receivedWarning()
+        #expect(warning.isActive)
+        warning.becameActive()
+        #expect(!warning.isActive)
+        #expect(!warning.pausesIndexing)
+        #expect(!warning.pressureReturnedToNormal())
+    }
+
     @Test func cohereGrowingCAFPausesForMemoryWarningAndResumesWithoutRepeatingWords() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let id = UUID(), url = root.appendingPathComponent("capture.caf")
         let checkpoint = CheckpointFiles(noteDirectory: { _ in root })
         let budget = NativeBudget()
-        let warning = Mutex(false), calls = Mutex(0), acquired = Mutex(0), released = Mutex(0)
+        let warning = MemoryWarningState(), calls = Mutex(0), acquired = Mutex(0), released = Mutex(0)
         let first = EventGate(), paused = EventGate(), complete = EventGate()
         let transcriber = try HeadStartPrecomputeTests.recordingCohere(root: root, onDecode: { _ in
             calls.withLock { $0 += 1 }
@@ -136,7 +159,7 @@ import Testing
         let pre = CAFPrefixPrecomputer(
             checkpoints: checkpoint, budget: budget, mode: { .transcribeWhileRecording }, engine: { .cohere(transcriber) },
             pressure: .init(thermalState: { .nominal }, availableMemory: { 2 << 30 }, isLowPowerModeEnabled: { false },
-                            isMemoryWarningActive: { warning.withLock { $0 } }),
+                            isMemoryWarningActive: { warning.isActive }),
             pollInterval: .seconds(60),
             onLiveWords: { note, words, _ in
                 #expect(note == id)
@@ -149,13 +172,13 @@ import Testing
         )
         pre.start(noteID: id, captureURL: url)
         await first.wait()
-        warning.withLock { $0 = true }
+        warning.receivedWarning()
         pre.wake()
         await paused.wait()
         #expect(!budget.isHeld)
         #expect(calls.withLock { $0 } == 1)
         try Self.appendCAF(to: url, extraPCM: Self.make48kPCM16LE(seconds: 3, startSecond: 2))
-        warning.withLock { $0 = false }
+        try #require(warning.pressureReturnedToNormal())
         pre.wake()
         await complete.wait()
         await pre.preempt()
@@ -291,8 +314,11 @@ import Testing
         let unverified = try HeadStartPrecomputeTests.recordingCohere(root: root.appendingPathComponent("unverified"),
             verified: false, onLoad: { loads.withLock { $0 += 1 } })
         try Self.writeCAF(to: url, pcm: Self.make48kPCM16LE(seconds: 3), finalized: false)
+        let priorWarning = MemoryWarningState()
+        priorWarning.receivedWarning()
         let normal = PrecomputePressure(thermalState: { .nominal }, availableMemory: { available.withLock { $0 } },
-                                        isLowPowerModeEnabled: { false }, physicalMemory: { 4 << 30 })
+                                        isLowPowerModeEnabled: { false }, physicalMemory: { 4 << 30 },
+                                        isMemoryWarningActive: { priorWarning.isActive })
         let budget = NativeBudget()
         func run(_ mode: TranscriptionMode = .transcribeWhileRecording, _ pressure: PrecomputePressure,
                  adapter: CohereTranscriber? = nil) async {
@@ -300,6 +326,13 @@ import Testing
                                             mode: { mode }, engine: { .cohere(adapter ?? transcriber) }, pressure: pressure)
             await pre.runOnce(noteID: id, captureURL: url)
         }
+        // A warning before Record blocks the load. A normal event alone cannot override low headroom.
+        await run(.transcribeWhileRecording, normal)
+        try #require(priorWarning.pressureReturnedToNormal())
+        available.withLock { $0 = CohereMemory.beforeLoadBytes - 1 }
+        await run(.transcribeWhileRecording, normal)
+        available.withLock { $0 = CohereMemory.beforeLoadBytes }
+        #expect(loads.withLock { $0 } == 0)
         await run(.afterStop, normal)
         await run(.recordOnly, normal)
         await run(.transcribeWhileRecording, normal, adapter: unverified)
