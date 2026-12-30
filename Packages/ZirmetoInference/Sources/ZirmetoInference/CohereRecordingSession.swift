@@ -491,7 +491,9 @@ final class CohereRecordingSession {
 
     /// Return newly closed words and newly closed span descriptors. Neither temporary lack of input nor
     /// teardown flushes the gate or FIR.
-    func consumeWithSpans(_ frames: [Float], check: (Bool) throws -> Void) throws -> (words: [DraftWord], closedSpans: [CohereCursorCheckpoint.ClosedSpan]) {
+    func consumeWithSpans(_ frames: [Float], keepPhraseAtStop: () -> Bool = { false },
+                          check: (Bool) throws -> Void) throws
+        -> (words: [DraftWord], closedSpans: [CohereCursorCheckpoint.ClosedSpan]) {
         try check(loaded)
         inputFrames += frames.count
         let pcm = resampler.feed(frames, final: false)
@@ -539,7 +541,14 @@ final class CohereRecordingSession {
                 try check(true)
                 raw = try decoder.decode(slice, language: nil)
                 hasDecoded = true
-                try check(true)
+                do {
+                    try check(true)
+                } catch is CancellationError {
+                    // Stop already waited for this decode. A complete result is useful only
+                    // for these exact samples and backend. Never publish it or advance the cursor.
+                    if keepPhraseAtStop(), CohereRawCache.isValid(raw, key: key) { cache.set(raw, for: key) }
+                    throw CancellationError()
+                }
                 guard CohereRawCache.isValid(raw, key: key) else { continue }
                 cache.set(raw, for: key)
             }
@@ -581,6 +590,7 @@ final class CohereRecordingWorker: Sendable {
     func consume(_ frames: [Float],
                  captureSnapshot: Bool = false,
                  start: @escaping @Sendable () throws -> CohereRecordingSession,
+                 keepPhraseAtStop: @escaping @Sendable () -> Bool,
                  check: @escaping @Sendable (Bool) throws -> Void) async throws -> Step {
         try await InferenceThread.recording.run { [self] in
             try session.withLock { state in
@@ -589,7 +599,7 @@ final class CohereRecordingWorker: Sendable {
                     state = try start()
                 }
                 guard let state else { throw JobFailure.model }
-                let (words, closedSpans) = try state.consumeWithSpans(frames, check: check)
+                let (words, closedSpans) = try state.consumeWithSpans(frames, keepPhraseAtStop: keepPhraseAtStop, check: check)
                 let snap = captureSnapshot ? state.snapshot() : nil
                 return Step(words: words, closedSpans: closedSpans, loaded: state.loaded, decoded: state.hasDecoded, snapshot: snap)
             }

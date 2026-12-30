@@ -94,6 +94,8 @@ records their exact revisions.
   4 GB of memory or more (those that report at least 3.25 GiB). By default, Zirmeto precomputes transcription while
   recording (D111) so the transcript finishes shortly after Stop. You can also transcribe after Stop or on demand.
   When you choose an installed Cohere Transcribe 2 Nano, the foreground recorder can show completed phrases before Stop.
+  If Stop comes during a decode, a complete phrase can join the existing cache for the saved job. It never
+  appears as a late live caption. Suspending live work or removing the model still rejects an outstanding result.
   A memory warning pauses live Cohere words. If iOS reports normal memory pressure again while the app stays open,
   the recorder checks whether it has enough memory to continue. Optional search indexing waits for the next activation.
   iOS follows the growing PCM capture, while Android follows committed Opus audio. The iOS follower keeps up to 16 MiB
