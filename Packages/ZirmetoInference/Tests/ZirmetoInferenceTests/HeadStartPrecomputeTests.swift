@@ -108,8 +108,11 @@ import Testing
                                  availableMemory: { 2 << 30 }, physicalCores: { 4 })
     }
 
+    private enum Interruption: Equatable, Sendable { case stop, firstPhrase, stopThenPreempt, suspendThenStop, warning }
+
     private func cohereLane(prefix: Data?, final: Data, switchFromWhistle: Bool = false,
-                            liveBackend: String = "cpu", finalBackend: String = "cpu") async throws
+                            liveBackend: String = "cpu", finalBackend: String = "cpu",
+                            interruption: Interruption? = nil) async throws
         -> (note: Note, live: [DraftWord], calls: [String]) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -123,8 +126,17 @@ import Testing
         let calls = Mutex<[String]>([])
         let live = Mutex<[DraftWord]>([])
         let backend = Mutex(liveBackend)
+        let warning = Mutex(false)
+        let entered = LiveTranscriptionGuardTests.EventGate()
+        let release = DispatchSemaphore(value: 0)
+        let stopAfter = interruption == .firstPhrase ? 1 : 3
+        let remaining = Mutex(stopAfter)
         let transcriber = try Self.recordingCohere(root: root, backend: { backend.withLock { $0 } }, onDecode: { pcm in
             calls.withLock { $0.append(CohereFinal.pcmSHA256(pcm)) }
+            if interruption != nil, remaining.withLock({ $0 -= 1; return $0 == 0 }) {
+                entered.signal()
+                release.wait()
+            }
         })
         if let prefix {
             try Self.writeCAF(to: url, pcm: prefix, finalized: false)
@@ -136,29 +148,48 @@ import Testing
             let follower = CAFPrefixPrecomputer(
                 checkpoints: files, budget: budget, mode: { .transcribeWhileRecording },
                 engine: { useCohere.withLock { $0 } ? .cohere(transcriber) : .whistle(whistle) },
-                pressure: .init(thermalState: { .nominal }, availableMemory: { 2 << 30 }, isLowPowerModeEnabled: { false }),
+                pressure: .init(thermalState: { .nominal }, availableMemory: { 2 << 30 }, isLowPowerModeEnabled: { false },
+                                physicalMemory: { 4 << 30 }, isMemoryWarningActive: { warning.withLock { $0 } }),
                 onLiveWords: { _, words, _ in live.withLock { $0 = words } }
             )
-            if switchFromWhistle {
+            if let interruption {
+                follower.start(noteID: note.id, captureURL: url)
+                await entered.wait()
+                let before = live.withLock { $0 }
+                if interruption == .warning { warning.withLock { $0 = true } }
+                if interruption == .suspendThenStop { follower.suspend() }
+                let stop = follower.cancelCurrent(noteID: note.id)
+                if interruption == .stopThenPreempt { _ = follower.cancelCurrent() }
+                release.signal()
+                await stop?.value
+                #expect(stop != nil)
+                #expect(!budget.isHeld)
+                #expect(calls.withLock { $0.count } == stopAfter)
+                #expect(live.withLock { $0 } == before)
+                let cache = try #require(files.cohereCacheURL(for: note.id))
+                #expect(CohereDiskRawCache.hasData(at: cache) == (stopAfter > 1))
+            } else {
+                if switchFromWhistle {
+                    await follower.runOnce(noteID: note.id, captureURL: url)
+                    try #require(follower.hasPrecomputeCheckpoint(for: note.id))
+                    useCohere.withLock { $0 = true }
+                    #expect(!follower.hasPrecomputeCheckpoint(for: note.id))
+                }
                 await follower.runOnce(noteID: note.id, captureURL: url)
-                try #require(follower.hasPrecomputeCheckpoint(for: note.id))
-                useCohere.withLock { $0 = true }
-                #expect(!follower.hasPrecomputeCheckpoint(for: note.id))
+                #expect(follower.hasPrecomputeCheckpoint(for: note.id))
+                if !switchFromWhistle {
+                    #expect(try files.load(note.id) == nil)
+                    useCohere.withLock { $0 = false }
+                    #expect(!follower.hasPrecomputeCheckpoint(for: note.id))
+                    useCohere.withLock { $0 = true }
+                }
+                #expect(!budget.isHeld)
+                #expect(calls.withLock { $0.count } == 5)
+                // A pause/resume on the same writer cannot flush or re-decode the last open phrase.
+                await follower.runOnce(noteID: note.id, captureURL: url)
+                #expect(calls.withLock { $0.count } == 5)
+                await follower.stop(noteID: note.id)
             }
-            await follower.runOnce(noteID: note.id, captureURL: url)
-            #expect(follower.hasPrecomputeCheckpoint(for: note.id))
-            if !switchFromWhistle {
-                #expect(try files.load(note.id) == nil)
-                useCohere.withLock { $0 = false }
-                #expect(!follower.hasPrecomputeCheckpoint(for: note.id))
-                useCohere.withLock { $0 = true }
-            }
-            #expect(!budget.isHeld)
-            #expect(calls.withLock { $0.count } == 5)
-            // A pause/resume on the same writer cannot flush or re-decode the last open phrase.
-            await follower.runOnce(noteID: note.id, captureURL: url)
-            #expect(calls.withLock { $0.count } == 5)
-            await follower.stop(noteID: note.id)
         }
         calls.withLock { $0.removeAll() }
         backend.withLock { $0 = finalBackend }
@@ -291,6 +322,34 @@ import Testing
         let cold = try await cohereLane(prefix: nil, final: pcm)
         #expect(warm.calls == Array(cold.calls.suffix(1)))
         #expect(normalized(warm.note) == normalized(cold.note))
+    }
+
+    @Test func stopDuringACoherePhraseCanReuseItsResultWithoutPublishingLateWords() async throws {
+        let audio = Self.make48kPCM16LE(seconds: 6)
+        let cold = try await cohereLane(prefix: nil, final: audio)
+        #expect(cold.calls.count == 6)
+        let scenarios: [(Interruption, Int)] = [
+            (.stop, 3), (.firstPhrase, 0), (.stopThenPreempt, 2), (.suspendThenStop, 2), (.warning, 2)
+        ]
+        for (interruption, hits) in scenarios {
+            let saved = try await cohereLane(prefix: audio, final: audio, interruption: interruption)
+            #expect(saved.calls == Array(cold.calls.dropFirst(hits)))
+            #expect(saved.live.count == (interruption == .firstPhrase ? 0 : 10))
+            #expect(normalized(saved.note) == normalized(cold.note))
+            #expect(saved.note.language == cold.note.language)
+        }
+    }
+
+    @Test func thePhraseFinishedAtStopStillRequiresTheSameSamples() async throws {
+        let audio = Self.make48kPCM16LE(seconds: 6)
+        let replacement = Self.make48kPCM16LE(seconds: 7).suffix(96_000)
+        let repaired = Data(audio.prefix(2 * 96_000)) + Data(replacement) + Data(audio.suffix(3 * 96_000))
+        let cold = try await cohereLane(prefix: nil, final: repaired)
+        let saved = try await cohereLane(prefix: audio, final: repaired, interruption: .stop)
+        let changed = try #require(cold.calls.dropFirst(2).first)
+        #expect(saved.calls.contains(changed))
+        #expect(normalized(saved.note) == normalized(cold.note))
+        #expect(saved.note.language == cold.note.language)
     }
 
     @Test func cohereReplaysClosedSpansOnStopAndChecksRepairedAudioByContent() async throws {
