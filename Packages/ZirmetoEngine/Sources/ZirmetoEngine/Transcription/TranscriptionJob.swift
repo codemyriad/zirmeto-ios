@@ -765,14 +765,21 @@ public struct TranscriptionJob: TranscriptionJobRunning {
         if heard == nil { events(.stageChanged(.speakers, startMs: 0, endMs: 0)) }
         let analyzer = analyzer, url = context.url, allowDownload = context.settings.allowSpeakerDownload
         let words = await notes.note(context.noteID).map { Self.words(of: $0.transcript) } ?? []
+        let from = Mutex<Int64>(0)
         let report: @Sendable (SpeakerAnalysisEvent) -> Void = { event in
+            let analysedMs = { (fraction: Double) in Int64(Double(totalMs) * min(max(fraction, 0), 1)) }
             switch event {
             case .preparingModels(.downloading(let fraction)):
                 events(.downloading(fraction.map(Self.fractionProgress(.speakers))))
             case .preparingModels(.checking):
                 events(.downloading(DownloadProgress(part: .speakers, doneBytes: 0, totalBytes: 0, verifying: true)))
+            case .alreadyHeard(let fraction):
+                // The step begins there, so its time left follows from its own pace.
+                let heardMs = analysedMs(fraction)
+                from.withLock { $0 = heardMs }
+                events(.stageChanged(.speakers, startMs: heardMs, endMs: heardMs))
             case .analyzing(let fraction):
-                events(.stageChanged(.speakers, startMs: 0, endMs: Int64(Double(totalMs) * min(max(fraction, 0), 1))))
+                events(.stageChanged(.speakers, startMs: from.withLock { $0 }, endMs: analysedMs(fraction)))
             }
         }
         // The models are installed before the budget is taken, so a download never holds it.

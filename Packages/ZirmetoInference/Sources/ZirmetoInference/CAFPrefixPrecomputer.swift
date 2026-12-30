@@ -208,6 +208,8 @@ final class WakeSignal: Sendable {
 ///   standard prefix-verified `work/checkpoint.json` + `work/clips.pcm` checkpoints so post-Stop `TranscriptionJob`
 ///   resumes in O(1) from the last committed boundary.
 /// - Cohere retains only raw, complete span results. Finalization replays the detector on the saved CAF.
+/// - `recordingSpeakers` gives the diarizer that hears the speakers whenever Cohere's words have caught up
+///   (`RecordingSpeakerFollower`); nil leaves them for after Stop.
 /// - Yields immediately on pause, interruption, route change, backgrounding, thermal `>= .serious`, low headroom,
 ///   or `NativeBudget` preemption.
 /// - In `recordOnly` or `afterStop` mode, allocates zero native models and spawns zero workers.
@@ -288,6 +290,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
     private let mode: @Sendable () -> TranscriptionMode
     private let engine: @Sendable () -> EngineChoice
     private let pressure: PrecomputePressure
+    private let recordingSpeakers: (@Sendable () async -> (any SpeakerEngines)?)?
     private let safetyMarginFrames: UInt64
     private let pollInterval: Duration
     private let whistleCheckpointIntervalSeconds: UInt64
@@ -298,6 +301,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
     private let onEndAudioWork: (@Sendable () async -> Void)?
     private let wakeSignal = WakeSignal()
     private let state = Mutex(ActiveState())
+    /// The recording whose speakers wait for Stop, because memory ran low with the diarizer loaded or it failed.
+    private let speakersLeftForStop = Mutex<UUID?>(nil)
 
     public init(
         checkpoints: any CheckpointStoring,
@@ -305,6 +310,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         mode: @escaping @Sendable () -> TranscriptionMode,
         engine: @escaping @Sendable () -> EngineChoice,
         pressure: PrecomputePressure = PrecomputePressure(),
+        recordingSpeakers: (@Sendable () async -> (any SpeakerEngines)?)? = nil,
         safetyMarginFrames: UInt64 = LiveCAFReader.defaultSafetyMarginFrames,
         pollInterval: Duration = .milliseconds(500),
         whistleCheckpointIntervalSeconds: UInt64 = defaultWhistleCheckpointIntervalSeconds,
@@ -319,6 +325,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         self.mode = mode
         self.engine = engine
         self.pressure = pressure
+        self.recordingSpeakers = recordingSpeakers
         self.safetyMarginFrames = safetyMarginFrames
         self.pollInterval = pollInterval
         self.whistleCheckpointIntervalSeconds = max(1, whistleCheckpointIntervalSeconds)
@@ -411,7 +418,13 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
             loaded.model == recognizer.checkpointModel(language: "")
     }
 
+    private func recordedSpeakersURL(for noteID: UUID) -> URL? {
+        checkpoints.cohereCacheURL(for: noteID)?.deletingLastPathComponent()
+            .appendingPathComponent(RecordedSpeakers.filename)
+    }
+
     public func discardPrecomputedSpans(for noteID: UUID) {
+        if let url = recordedSpeakersURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
         if let url = checkpoints.cohereCacheURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
         if let url = checkpoints.cohereCursorURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
         if let url = checkpoints.cohereSpansURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
@@ -544,6 +557,16 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                                     minPhysicalMemoryBytes: SpeechCapability.cohereMinimumPhysicalMemory)
     }
 
+    /// Why the speakers may not be heard now: the rule of `allowsLiveDiarization`, and before the diarizer loads the
+    /// memory of Cohere's next window on top.
+    private func speakerPressure(open: Bool) -> PrecomputePressure.YieldReason? {
+        if pressure.isMemoryWarningActive() { return .lowMemoryHeadroom }
+        return pressure.yieldReason(
+            minMemoryBytes: SpeakerMemory.beforeDiarizerBytes + (open ? 0 : CohereMemory.beforeWindowBytes),
+            minPhysicalMemoryBytes: SpeechCapability.minimumPhysicalMemory
+        )
+    }
+
     @discardableResult
     private func runPass(
         noteID: UUID,
@@ -653,6 +676,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         var draftBytes = 0
         var publishedCount = 0
         var loaded = false
+        var speakers: RecordingSpeakerFollower?
+        var askedForSpeakers = false
         let cursorURL = checkpoints.cohereCursorURL(for: noteID) ?? CohereCursorCheckpoint.defaultURL(forAudioURL: captureURL)
         let spansURL = checkpoints.cohereSpansURL(for: noteID) ?? CohereClosedSpanLog.defaultURL(forAudioURL: captureURL)
         var spanLog: CohereClosedSpanLog?
@@ -664,6 +689,12 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         do {
             while !Task.isCancelled {
                 let epoch = wakeSignal.currentEpoch()
+                if let follower = speakers, follower.isOpen, speakerPressure(open: true) == .lowMemoryHeadroom {
+                    // The speakers give their memory back before the words have to stop for it.
+                    speakersLeftForStop.withLock { $0 = noteID }
+                    speakers = nil
+                    await follower.close()
+                }
                 try check(loaded)
                 if source == nil { source = try? LiveCAFReader(url: captureURL) }
                 if let reader = source {
@@ -792,11 +823,39 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                         }
                         continue
                     }
+                    // The words have caught up: one window of the speakers, then the words again. The word model has
+                    // its memory first.
+                    if loaded, !askedForSpeakers, recordingSpeakers != nil,
+                       speakersLeftForStop.withLock({ $0 }) != noteID, speakerPressure(open: false) == nil {
+                        askedForSpeakers = true
+                        if let engines = await recordingSpeakers?() {
+                            speakers = RecordingSpeakerFollower(
+                                engines: engines,
+                                fileURL: recordedSpeakersURL(for: noteID) ?? RecordedSpeakers.defaultURL(forAudioURL: captureURL),
+                                sampleRate: rate
+                            )
+                        }
+                    }
+                    if let follower = speakers {
+                        let step = await follower.step(reader, through: safe, cancel: cancel) { [self] open in
+                            speakerPressure(open: open) == nil
+                        }
+                        switch step {
+                        case .advanced: continue
+                        case .waiting: break
+                        case .failed:
+                            speakersLeftForStop.withLock { $0 = noteID }
+                            speakers = nil
+                        }
+                    }
                 }
                 guard continuous else { break }
                 await wakeSignal.wait(since: epoch, timeout: pollInterval, cancel: cancel)
             }
         } catch let pause as CohereYield {
+            if pause.reason == .lowMemoryHeadroom, speakers?.isOpen == true {
+                speakersLeftForStop.withLock { $0 = noteID }
+            }
             result = .yielded(pause.reason)
         } catch {
             // A broken read, model or decode ends optional work. Stop re-plans every span from the saved audio.
@@ -818,6 +877,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                 allowWhenCancelled: true
             )
         }
+        await speakers?.close()
         await worker.close()
         return result
     }
@@ -1232,7 +1292,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         return filter(audio.samples)
     }
 
-    private static func convertBlock(
+    static func convertBlock(
         _ floats: [Float],
         sourceFormat: AVAudioFormat,
         outputFormat: AVAudioFormat,

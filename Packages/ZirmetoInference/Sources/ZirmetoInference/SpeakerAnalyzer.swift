@@ -16,6 +16,10 @@ import Synchronization
 /// - **Beside Cohere's words** `listen` runs only the diarizer over the same windows, on the speakers' own thread. Once
 ///   the words are there, `analyze` with what it heard gives them to the same `WindowSpeakers`, which gets the saved
 ///   turns in place of a diarizer, and makes the prints.
+/// - **During a Cohere recording** `recordingEngines()` gives the diarizer to `RecordingSpeakerFollower`, which hears the
+///   same windows of the growing file behind the words and saves how far it got (`RecordedSpeakers`). `analyze` and
+///   `listen` go on from there when every one of those windows has the same samples in the finished file, else they
+///   hear the whole file.
 /// - **Models.** Installed through the shared `PinnedModelInstaller` from the model host (Range and If-Range resume,
 ///   both SHA-256 pins, the redirect policy), each file as seekable Zstandard. A build without the native runtime
 ///   reports them unsupported.
@@ -96,6 +100,13 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
                        thread: thread, diarizerThreads: 2, turnPolicy: .standard)
     }
 
+    public func recordingEngines() async -> (any SpeakerEngines)? {
+        guard runtime.linked, models.diarizerReady,
+              (try? await checkModels(on: .recording))?.diarizer == .passed else { return nil }
+        return Engines(runtime: runtime, diarizer: models.diarizer, voiceprint: models.voiceprint,
+                       thread: .recording, diarizerThreads: 2, turnPolicy: .shortReplies)
+    }
+
     /// The per-session check of the speaker models: the diarizer's result, and CAM++'s (`.failed` when it is not
     /// installed or was not checked because the diarizer did not pass).
     struct Checked: Equatable, Sendable {
@@ -165,8 +176,10 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await thread.run {
-                try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady,
-                                   memory: memory, cancel: cancel, progress: progress)
+                try Self.goingOn(from: url, engines, again: { progress(.alreadyHeard(0)) }) { engines in
+                    try Self.wholeFile(url, words: words, engines: engines, printsReady: printsReady,
+                                       memory: memory, cancel: cancel, progress: progress)
+                }
             }
         } onCancel: {
             cancel.set()
@@ -183,7 +196,9 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let memory = availableMemory, cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await listenThread.run {
-                try Self.hear(url, engines: engines, memory: memory, cancel: cancel, mayRun: mayRun, progress: progress)
+                try Self.goingOn(from: url, engines, again: {}) { engines in
+                    try Self.hear(url, engines: engines, memory: memory, cancel: cancel, mayRun: mayRun, progress: progress)
+                }
             }
         } onCancel: {
             cancel.set()
@@ -211,6 +226,21 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
     static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(ZirmetoNotebook.Limits.asrRate),
                                       channels: 1, interleaved: false)!
 
+    /// `body` with the speakers heard while the file at `url` was recorded, if there are any. When they do not fit the
+    /// file or cannot be continued, `body` runs once more without them, after `again`.
+    private static func goingOn<Value>(from url: URL, _ engines: Engines, again: () -> Void,
+                                       _ body: (Engines) throws -> Value) throws -> Value {
+        guard let recorded = RecordedSpeakers.load(from: RecordedSpeakers.defaultURL(forAudioURL: url)) else {
+            return try body(engines)
+        }
+        var resumed = engines
+        resumed.recorded = recorded
+        do { return try body(resumed) } catch is CancellationError { throw CancellationError() } catch {
+            again()
+            return try body(engines)
+        }
+    }
+
     /// The whole-file analysis, on the inference thread: windows of `SpeakerBudget.fileWindowSamples`
     /// (27.19 s, the last 2 s carried into the next), each with the words that overlap it on its own clock. Its speaker
     /// ids begin with
@@ -235,7 +265,12 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         }
         defer { speakers.close() }
         let plain = words.map { Word("", $0.startMs, $0.endMs, $0.text) }
-        try eachWindow(url, cancel: cancel, progress: { progress(.analyzing($0)) }) { audio, startMs in
+        let recorded = engines.recorded?.windows.count ?? 0
+        var windows = 0
+        try eachWindow(url, cancel: cancel, progress: { fraction in
+            guard windows >= recorded else { return }
+            progress(windows == recorded ? .alreadyHeard(fraction) : .analyzing(fraction))
+        }) { audio, startMs in
             let endMs = startMs + audio.durationMs
             let inside = plain.filter { $0.endMs > startMs && $0.startMs < endMs }.map {
                 Word("", max($0.startMs, startMs) - startMs, min($0.endMs, endMs) - startMs, $0.text)
@@ -246,7 +281,10 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
             // words are already safe. A partial set of turns would attribute the
             // entire unread tail to the last speaker we happened to hear.
             guard !speakers.failed else { throw JobFailure.speakers }
+            windows += 1
         }
+        // More windows than the file has are of another recording.
+        guard windows >= recorded else { throw JobFailure.speakers }
         var prints: [SpeakerPrint] = []
         if let clips, !speakers.clipWindows.isEmpty, SpeakerMemory.allows(availableBytes: memory(), SpeakerMemory.beforePrintsBytes) {
             // Best effort: without prints the speakers are still told apart, and nobody is named from a saved voice.
@@ -281,6 +319,7 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
             try waitForTurn()
             windows.append(try diarizer.process(audio, startMs: startMs))
         }
+        guard windows.count >= engines.recorded?.windows.count ?? 0 else { throw JobFailure.speakers }
         return HeardSpeakers(windows: windows, turns: diarizer.turns, elapsedMs: diarizer.elapsedMs,
                              diarizerThreads: engines.diarizerThreads, turnPolicy: engines.turnPolicy)
     }
@@ -337,9 +376,14 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
         let thread: InferenceThread
         let diarizerThreads: Int32
         let turnPolicy: Diarization.TurnPolicy
+        /// What was heard during the recording: a new diarizer goes on from it.
+        var recorded: RecordedSpeakers?
 
         func openDiarizer(restored: DiarizerState?) throws -> any StreamingDiarizer {
-            try runtime.makeDiarizer(diarizer, restored, diarizerThreads, turnPolicy)
+            guard restored == nil, let recorded else {
+                return try runtime.makeDiarizer(diarizer, restored, diarizerThreads, turnPolicy)
+            }
+            return ResumedDiarizer(recorded) { try runtime.makeDiarizer(diarizer, $0, diarizerThreads, turnPolicy) }
         }
 
         func prints(_ audio: any PcmSource, windows: [String: [PrintWindow]],

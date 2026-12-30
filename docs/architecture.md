@@ -132,6 +132,7 @@ continues after the screen locks.
     provenance.json             each on-device run's record, oldest first
     work/checkpoint.json(.bak)  saved progress of a stopped or interrupted transcription
     work/clips.pcm              the voice clips of a streaming run (up to 45 s per speaker), counted by the checkpoint
+    work/recorded-speakers.plist  the speakers heard so far of a Cohere recording, for the speaker step after Stop
     work/names.json             the draft's speaker names (Android's format), while the job runs or is paused
 ```
 

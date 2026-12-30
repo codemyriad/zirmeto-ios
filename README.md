@@ -96,9 +96,10 @@ records their exact revisions.
   When you choose an installed Cohere Transcribe 2 Nano, the foreground recorder can show completed phrases before Stop.
   iOS follows the growing PCM capture, while Android follows committed Opus audio. The iOS follower keeps up to 16 MiB
   of protected raw results per note. The final pass scans the saved audio again, reuses only exact matches, finishes
-  open or missing phrases and assigns speakers and language. The first closed phrase opens the model to check
-  whether Metal or CPU actually loaded. A backend change requires fresh recognition. Power, memory and temperature
-  limits can pause live work. Saved recordings and model removal take priority over live recognition.
+  open or missing phrases and assigns speakers and language. On devices with enough memory the speakers are also heard
+  during the recording, whenever the words have caught up, and only the rest after Stop. The first closed phrase opens
+  the model to check whether Metal or CPU actually loaded. A backend change requires fresh recognition. Power, memory
+  and temperature limits can pause live work. Saved recordings and model removal take priority over live recognition.
   A Parakeet run that cannot get the memory it needs or
   cannot load its model before it has saved any progress is run again with Whistle, for that note only; one that
   has saved progress or speaker names fails and keeps them. On iOS 26 or later, where neither Whistle nor a verified Parakeet can run, Zirmeto uses Apple's
