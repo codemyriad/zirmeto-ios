@@ -238,7 +238,8 @@ import Testing
     private static func pcm(seconds: Int, rate: Int) -> Data {
         var data = Data(capacity: seconds * rate * 2)
         for second in 0..<seconds {
-            let amplitude = Double(min(second + 5, 50)) / 200
+            // Another level in each second: a phrase that sounded exactly like an earlier one comes from the raw cache.
+            let amplitude = Double(second + 5) / 200
             for frame in 0..<rate {
                 // A burst in each second, and enough silence after it to close the phrase.
                 let speaking = frame >= rate / 4 && frame < rate * 11 / 20
