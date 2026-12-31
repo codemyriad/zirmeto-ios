@@ -301,4 +301,32 @@ import Testing
         #expect(punctuationAtoms[0].text == "\u{201C}Hello world!\u{201D}")
         #expect(punctuationAtoms[0].words.map(\.text) == ["\u{201C}Hello", " world", "!\u{201D}"])
     }
+
+    @Test func plainItemsBetweenQuotesKeepTheirExactTextAndTiming() {
+        let plain = ["e\u{301}", "“yes”", "雪", "👩‍💻", "\"\u{301}", "＂", "a\u{0}b"]
+        let items = plain.enumerated().map { i, value in
+            TimedWord(text: value, start: Double(i), end: Double(i) + 0.9, lowConfidenceSpeaker: true)
+        }
+        let middle = TranscriptSegment(text: "Keep this spacing", start: 0, end: 7, speakerID: "a",
+                                       words: items, wordEndsBoundedByAudio: true)
+        let opening = TranscriptSegment(text: "\"open", start: 0, end: 0, speakerID: "a")
+        let closing = TranscriptSegment(text: "close\"", start: 7, end: 8, speakerID: "a")
+        let orphan = TranscriptSegment(text: "\"", start: 8, end: 9, speakerID: "b")
+        let normalized = CohereFinal.normalizeQuotes([opening, middle, closing, orphan])
+        #expect(normalized.map(\.text) == ["“open", middle.text, "close”"])
+        #expect(normalized.first(where: { $0.id == middle.id }) == middle)
+        #expect(normalized.flatMap(\.words).map { Array($0.text.utf8) } == plain.map { Array($0.utf8) })
+    }
+
+    @Test func wordQuotePairingSkipsPlainTextButKeepsOrphanAndEmptyItemRules() {
+        let plain = Word("a", 3, 5, "a\u{301} 雪")
+        let combined = Word("a", 5, 6, "\"\u{301}")
+        let normalized = CohereFinal.normalizeQuotes([
+            Word("a", 0, 3, "\"Hi"), plain, combined, Word("a", 6, 9, "there\""),
+            Word("b", 9, 10, "\t\"\n"), Word("b", 10, 11, ""), Word("b", 11, 12, " "),
+        ])
+        #expect(normalized == [
+            Word("a", 0, 3, "“Hi"), plain, combined, Word("a", 6, 9, "there”"), Word("b", 11, 12, " "),
+        ])
+    }
 }

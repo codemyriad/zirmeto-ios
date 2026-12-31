@@ -238,7 +238,7 @@ public enum CohereFinal {
             if end == segments.count || (segments[end].speakerID ?? "") != speakerKey {
                 let run = segments[first..<end]
                 let hasStraightQuote = run.contains { seg in
-                    seg.words.isEmpty ? seg.text.contains("\"") : seg.words.contains { $0.text.contains("\"") }
+                    seg.words.isEmpty ? containsStraightQuote(seg.text) : seg.words.contains { containsStraightQuote($0.text) }
                 }
                 if !hasStraightQuote {
                     result.append(contentsOf: run)
@@ -357,9 +357,15 @@ public enum CohereFinal {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // A straight quote needs a 0x22 byte. Keep the string and Character checks
+    // for a possible match, including quotes next to combining marks.
+    private static func containsStraightQuote(_ text: String) -> Bool {
+        text.utf8.contains(0x22) && text.contains("\"")
+    }
+
     private static func quoteItems(_ texts: [String]) -> [String] {
         var remaining = 0
-        for value in texts {
+        for value in texts where value.utf8.contains(0x22) {
             for ch in value where ch == "\"" { remaining += 1 }
         }
         guard remaining > 0 else { return texts }
@@ -367,23 +373,26 @@ public enum CohereFinal {
         var result: [String] = []
         result.reserveCapacity(texts.count)
         for value in texts {
-            var chars: [Character] = []
-            chars.reserveCapacity(value.count)
+            guard value.utf8.contains(0x22) else {
+                result.append(value)
+                continue
+            }
+            var joined = ""
+            joined.reserveCapacity(value.utf8.count)
             var dropped = false
             for ch in value {
                 if ch == "\"" {
                     if remaining > 1 || !opening {
-                        chars.append(opening ? "\u{201C}" : "\u{201D}")
+                        joined.append(opening ? "\u{201C}" : "\u{201D}")
                         opening.toggle()
                     } else {
                         dropped = true
                     }
                     remaining -= 1
                 } else {
-                    chars.append(ch)
+                    joined.append(ch)
                 }
             }
-            let joined = String(chars)
             if dropped && joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 result.append("")
             } else {
