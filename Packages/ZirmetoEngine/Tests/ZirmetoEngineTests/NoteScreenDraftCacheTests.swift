@@ -147,6 +147,40 @@ import ZirmetoNotebook
         #expect(model.savedDraftKey != pausedKey)
     }
 
+    @Test func anOpenNoteCanReadTheFirstDraftBeforeItsCardAdvances() throws {
+        let note = Note(title: "First words")
+        let id = note.id
+        let fake = FakeNoteScreen(note: note)
+        fake.job = Job(noteID: id, seq: 1, kind: .transcribe, state: .running, doneMs: 0,
+                       totalMs: 10_000, enqueuedAt: .distantPast)
+        let progress = JobProgress(uptimeMs: { 50 })
+        var ports = fake.ports
+        ports.runningDraft = { id in
+            guard case .transcribing(_, let draft)? = progress.phase(for: id) else { return nil }
+            return draft
+        }
+        let model = NoteScreenModel(noteID: id, ports: ports)
+        progress.begin(id, finalizationMs: nil)
+        defer { progress.end() }
+        progress.apply(.started(JobStart(totalMs: 10_000, speakers: false, prints: false)), receivedAt: 0)
+        #expect(model.shownDraft?.words.isEmpty == true)
+        guard case .transcribing(let card, _) = progress.phase else { Issue.record("Not running"); return }
+        let word = DraftWord(speaker: "a", startMs: 300, endMs: 600, text: "Here")
+        progress.apply(.windowDone(doneMs: 1_000, totalMs: 10_000, words: [word]))
+        progress.apply(.draft(words: [word], tentativeFromMs: -1_000))
+        let phase = try #require(progress.phase(for: id))
+        guard case .transcribing(let current, let draft) = phase else { Issue.record("Missing draft"); return }
+        #expect(current == card)
+        #expect(progress.fraction == 0)
+        #expect(draft.words == [word])
+        #expect(draft.isTentative(word))
+        #expect(model.shownDraft?.words == [word])
+        #expect(model.shownDraft?.isTentative(word) == true)
+        #expect(model.shownDraft?.labels[word.speaker] != nil)
+        progress.refresh()
+        #expect(progress.fraction == 0.1)
+    }
+
     @Test func jobProgressRetainsLastLiveProgressAndDraftWhileStopping() throws {
         let id = UUID()
         let progress = JobProgress(uptimeMs: { 2_000 })

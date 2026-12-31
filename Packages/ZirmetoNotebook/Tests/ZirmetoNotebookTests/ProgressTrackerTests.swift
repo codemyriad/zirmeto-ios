@@ -74,14 +74,84 @@ import ZirmetoNotebook
         #expect(t.progress?.words == 28)
     }
 
+    @Test func firstCompleteDraftKeepsTheCardAndTheNextTick() {
+        let delays: [Int64] = [1, 200, 500, 999]
+        for delay in delays {
+            var t = Tracked()
+            t.send(started())
+            let card = t.progress
+            let readings = t.battery.reads
+            t.advance(delay)
+            t.send(.windowDone(doneMs: 1_000, totalMs: 70_000, words: []))
+            t.send(.draft(words: [], tentativeFromMs: -1_000))
+            let first = words(0, 5)
+            t.send(.windowDone(doneMs: 3_000, totalMs: 70_000, words: first))
+            #expect(t.draft?.words.isEmpty == true)
+            t.send(.draft(words: first, tentativeFromMs: 2_500))
+            #expect(t.draft?.words == first)
+            #expect(t.draft?.tentativeFromMs == 2_500)
+            #expect(t.draft?.namingOpen == true)
+            #expect(t.progress == card)
+            #expect(t.battery.reads == readings)
+            t.send(.windowDone(doneMs: 6_000, totalMs: 70_000, words: words(0, 6)))
+            t.send(.draft(words: words(0, 6), tentativeFromMs: 4_000))
+            t.advance(999 - delay)
+            #expect(t.draft?.words == first)
+            #expect(t.progress == card)
+            t.advance(1)
+            #expect(t.progress?.words == 6)
+            #expect(t.draft?.words == words(0, 6))
+            #expect(t.draft?.tentativeFromMs == 4_000)
+        }
+    }
+
+    @Test func theFirstPreviewOnResumeWaitsForNewWords() {
+        let saved = words(0, 5)
+        var t = Tracked()
+        t.send(started(restored: restored(5_000, 70_000, saved, elapsed: 9_000)))
+        let card = t.progress
+        t.send(.windowDone(doneMs: 5_000, totalMs: 70_000, words: saved))
+        t.send(.draft(words: saved, tentativeFromMs: 3_000))
+        let provisional = DraftWord(speaker: "b", startMs: 5_000, endMs: 5_500, text: "more")
+        t.send(.windowDone(doneMs: 5_500, totalMs: 70_000, words: saved))
+        t.send(.draft(words: saved + [provisional], tentativeFromMs: 3_000))
+        #expect(t.progress == card)
+        #expect(t.draft?.words == saved + [provisional])
+        #expect(t.draft?.isTentative(provisional) == true)
+        t.send(.stopping)
+        let stopped = t.phase
+        t.send(.draft(words: words(0, 8), tentativeFromMs: 6_000))
+        #expect(t.phase == stopped)
+    }
+
+    @Test func aLateFirstDraftCannotReopenAStoppedOrFinishedRun() {
+        let endings: [JobEvent] = [.stopping, .ended(.paused(.user)), .ended(.failed(.save)), .ended(.done)]
+        for event in endings {
+            var t = Tracked()
+            t.send(started())
+            t.send(event)
+            let phase = t.phase
+            t.send(.windowDone(doneMs: 3_000, totalMs: 70_000, words: words(0, 3)))
+            t.send(.draft(words: words(0, 3), tentativeFromMs: 1_000))
+            #expect(t.phase == phase)
+        }
+        var closing = Tracked()
+        closing.send(started())
+        closing.send(.namingClosed(matching: false))
+        let phase = closing.phase
+        closing.send(.draft(words: words(0, 3), tentativeFromMs: 1_000))
+        #expect(closing.phase == phase)
+    }
+
     // ports: ProgressTrackerTest#refreshPublishesTheNamesAtOnce (adapted: iOS applies the draft names where the draft
     // is shown, `DraftView`, so they need no publish; a refresh publishes the latest draft at once)
     @Test func aRefreshPublishesTheDraftAtOnce() {
         var t = Tracked()
         t.send(started(totalMs: 70_000))
         t.advance(200)
+        t.send(.draft(words: words(0, 1), tentativeFromMs: -1_000))
         t.send(.draft(words: words(0, 3), tentativeFromMs: 1_000))
-        #expect(t.draft?.words.isEmpty == true)
+        #expect(t.draft?.words == words(0, 1))
         t.refresh()
         #expect(t.draft?.words.count == 3)
         #expect(t.draft?.tentativeFromMs == 1_000)
