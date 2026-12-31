@@ -481,19 +481,18 @@ public struct TranscriptionJob: TranscriptionJobRunning {
                                 _ context: Context) async -> Bool {
         let voice = NoteSpeaker.oneVoice(prefix: prefix)
         let voiced = Note.oneVoice(words.segments, voice)
-        let normalized = CohereFinal.normalizeQuotes(voiced)
-        if resumed {
-            let alreadySavedRaw = provenance.record(of: voiced, in: context.noteID) != nil
-            let alreadySavedNormalized = provenance.record(of: normalized, in: context.noteID) != nil
-            if alreadySavedRaw || alreadySavedNormalized {
-                if normalizeQuotes, alreadySavedRaw, provenance.load(context.noteID)?.describes(voiced) == true {
-                    var finalizeContext = context
-                    finalizeContext.attributed = words.segments
-                    await finalizeOneVoiceQuotes(finalizeContext)
-                }
-                return true
+        if resumed, provenance.record(of: voiced, in: context.noteID) != nil {
+            if normalizeQuotes, provenance.load(context.noteID)?.describes(voiced) == true {
+                var finalizeContext = context
+                finalizeContext.attributed = words.segments
+                await finalizeOneVoiceQuotes(finalizeContext)
             }
+            return true
         }
+        // A fresh run with speakers pairs quotes only after it knows the speaker boundaries.
+        // On resume the one-voice form may already have been saved before the interruption.
+        let normalized = (normalizeQuotes || resumed) ? CohereFinal.normalizeQuotes(voiced) : voiced
+        if resumed, provenance.record(of: normalized, in: context.noteID) != nil { return true }
         let segments = normalizeQuotes ? normalized : voiced
         let language = (context.recognizer == .whistle || context.recognizer == .cohereNano)
             ? TranscriptLanguage.ofRun(reported: words.reportedLanguage) : context.wordsLanguage
