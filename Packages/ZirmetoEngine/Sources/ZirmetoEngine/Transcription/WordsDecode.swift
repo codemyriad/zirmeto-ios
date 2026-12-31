@@ -30,7 +30,7 @@ final class WordsDecode: Sendable {
     /// the end of the words.
     static let endToleranceMs: Int64 = 2_000
 
-    /// Draft events go out at most this often, and less often for long drafts: each one carries every word.
+    /// After the first words, space the updates out. Each draft carries every word.
     static let minimumEmitIntervalMs: Int64 = 1_000
     static let wordsPerEmitMs = 50
 
@@ -40,7 +40,10 @@ final class WordsDecode: Sendable {
         var savedAt: Int64?
         var savedWhistleSamples: Int = 0
         var words: [DraftWord]
+        /// Let the first new words through even just after a progress report for silence.
+        var firstDraftAfter: Int?
         var volatile: [DraftWord] = []
+        var hasFirstDraft: Bool { firstDraftAfter.map { words.count + volatile.count > $0 } ?? false }
         /// Cohere's draft, by the number of the passage. `words` takes it over only when it is shown, so that the cost
         /// of joining it follows the draft events and not the passages.
         var passages: [[DraftWord]] = []
@@ -97,9 +100,10 @@ final class WordsDecode: Sendable {
         self.noteID = noteID; self.resumeDoneMs = resumeDoneMs; self.limits = limits; self.checkpoints = checkpoints
         self.recognizer = recognizer; self.language = language
         self.stop = stop; self.events = events; self.uptimeMs = uptimeMs
+        let words = passages.isEmpty ? base.draftWords : Array(passages.joined())
         state = Mutex(State(checkpoint: resumed, savedMs: base.doneMs,
                             savedWhistleSamples: base.whistle?.processedSamples ?? 0,
-                            words: passages.isEmpty ? base.draftWords : Array(passages.joined()), passages: passages,
+                            words: words, firstDraftAfter: words.count, passages: passages,
                             progressMs: base.doneMs, shownMs: base.doneMs))
     }
 
@@ -366,16 +370,19 @@ final class WordsDecode: Sendable {
         error is CheckpointSpaceError || CheckpointFiles.isOutOfSpace(error) ? .space : .save
     }
 
-    /// The words so far, at most every `minimumEmitIntervalMs` (longer for long drafts) unless `force`.
+    /// Send the first words promptly. Later updates respect `minimumEmitIntervalMs` unless forced.
     private func emit(_ s: inout State, force: Bool) {
         let now = uptimeMs()
         let interval = max(Self.minimumEmitIntervalMs, Int64(s.words.count / Self.wordsPerEmitMs))
-        guard force || s.emittedAt.map({ now - $0 >= interval }) ?? true else { return }
+        guard force || s.hasFirstDraft || (s.emittedAt.map({ now - $0 >= interval }) ?? true) else { return }
         s.emittedAt = now
         if s.passagesChanged {
             s.words = Array(s.passages.joined())
             s.passagesChanged = false
         }
+        // Joining Cohere passages above can also produce the first words.
+        let firstDraft = s.hasFirstDraft
+        if firstDraft { s.firstDraftAfter = nil }
         if s.progressMs > s.shownMs || !s.wordsShown {
             // The headline shows the audio transcribed since the last update.
             s.outbox.append(.stageChanged(.words, startMs: s.shownMs, endMs: s.progressMs))
@@ -390,6 +397,9 @@ final class WordsDecode: Sendable {
             // After the scan Cohere's progress is a share of the speech left, which can be behind its words.
             s.outbox.append(.draft(words: s.words,
                                    tentativeFromMs: max(s.progressMs, last.endMs) - ProgressTracker.settleMs))
+        } else if firstDraft {
+            // Ordinary windows have no separate draft update. Send one for the first preview.
+            s.outbox.append(.draft(words: s.words, tentativeFromMs: s.progressMs - ProgressTracker.settleMs))
         }
     }
 

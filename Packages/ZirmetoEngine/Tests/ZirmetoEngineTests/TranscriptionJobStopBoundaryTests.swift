@@ -65,6 +65,30 @@ extension TranscriptionJobTests {
             let list = Mutex<[JobEvent]>([])
         }
 
+        @Test func theFirstParakeetWindowFollowsAnEmptyReportWithoutWaitingASecond() async throws {
+            let step = try await Step(recognizer: .parakeet)
+            step.decode.handle(.progress(done: 0, total: 70))
+            step.decode.handle(.window(Step.window(upTo: 28)))
+            step.decode.handle(.window(Step.window(upTo: 54)))
+            let events = step.events.list.withLock { $0 }
+            let previews = events.compactMap { event -> [DraftWord]? in
+                guard case .draft(let words, _) = event else { return nil }
+                return words
+            }
+            #expect(previews.map(\.count) == [28])
+            var tracker = ProgressTracker()
+            tracker.apply(.started(JobStart(totalMs: 70_000, speakers: false, prints: false)), at: 0)
+            for event in events { tracker.apply(event, at: 100) }
+            guard case .transcribing(let card, let draft) = tracker.phase else {
+                Issue.record("Expected a preview")
+                return
+            }
+            #expect(card.words == 0)
+            #expect(draft.words.count == 28)
+            #expect(draft.tentativeFromMs == 26_000)
+            #expect(step.h.checkpoints.saved.map(\.doneMs) == [28_000])
+        }
+
         @Test func aPauseAskedBeforeAResultIsHonouredAtThatResultWithItsCheckpoint() async throws {
             let step = try await Step()
             let decoding = Task<TranscriptionResult, any Error> { try await holdUntilTheJobCancels(); throw CancellationError() }
