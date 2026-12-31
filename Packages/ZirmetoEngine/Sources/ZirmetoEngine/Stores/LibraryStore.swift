@@ -53,14 +53,21 @@ import ZirmetoNotebook
     ///
     /// `rebuild` runs when the load reports damaged directories, before the notes show, so a note it rebuilds
     /// (`CaptureRecovery.rebuild(in:)`) appears with the others and is never counted as unreadable.
-    public func load(rebuild: @MainActor (NoteStore) async -> Void = { _ in }) async {
+    /// The installed speech check may run during the read. Even an unreadable Library
+    /// must join it before startup goes on to recording recovery and the queue.
+    public func load(waitingFor installedSpeech: Task<Void, Never>? = nil,
+                     rebuild: @MainActor (NoteStore) async -> Void = { _ in }) async {
         // A library that cannot be opened is the Library's "Your notes can't be opened" banner (`loadFailure`).
-        guard let noteStore else { return }
+        guard let noteStore else {
+            await installedSpeech?.value
+            return
+        }
         let stream = await noteStore.changes()
         do {
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                                                   ofItemAtPath: noteStore.root.path)
             var report = try await noteStore.load()
+            await installedSpeech?.value
             if !report.damaged.isEmpty {
                 await rebuild(noteStore)
                 report = await noteStore.loadReport
@@ -73,6 +80,7 @@ import ZirmetoNotebook
             cloudBackup = backupEnabled
             isLoaded = true
         } catch {
+            await installedSpeech?.value
             loadFailure = error.localizedDescription
             return
         }

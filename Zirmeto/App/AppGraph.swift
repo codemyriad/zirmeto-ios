@@ -621,15 +621,23 @@ import ZirmetoWhistle
             }
         }
         processing.summaries = summaryStore
+        // Reading saved notes needs no recognizer. Still settle the choice before showing
+        // the Library, repairing captures or admitting a recording, import or queued job.
+        var installedSpeech: Task<Void, Never>?
         if let speechModels = environment.speechModels {
-            startup.register(.load) {
+            startup.register(.load) { [processors = environment.startupProcessors] in
                 await speechModels.verifyBundledSpeech()
-                await speechModels.verifyInstalledSpeech()
+                if processors > 1 {
+                    installedSpeech = Task { await speechModels.verifyInstalledSpeech() }
+                } else {
+                    await speechModels.verifyInstalledSpeech()
+                }
             }
         }
         #if DEBUG
         if let seed = environment.launch.seed, let store = library.noteStore {
             startup.register(.load) { [environment] in
+                await installedSpeech?.value
                 try await TestFixtures.seed(seed, into: store, now: environment.clock.now,
                                             recognizer: environment.transcriber.recognizer,
                                             draftSpeakerSuggestion: environment.launch.draftSpeakerSuggestion,
@@ -639,7 +647,8 @@ import ZirmetoWhistle
         #endif
         startup.register(.load) { [backup] in try await backup.start() }
         startup.register(.load) { [library, recording, voices, noticeCenter] in
-            await library.load(rebuild: { await recording.rebuildBareDirectories(in: $0) })
+            await library.load(waitingFor: installedSpeech) { await recording.rebuildBareDirectories(in: $0) }
+            installedSpeech = nil
             if library.loadFailure == nil { await voices.load() }
             await noticeCenter.refresh()
         }
