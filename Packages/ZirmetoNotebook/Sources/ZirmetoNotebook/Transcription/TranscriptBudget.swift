@@ -10,9 +10,28 @@ public enum TranscriptBudget {
     /// The most body bytes one transcript may have.
     public static let maxBytes = WordBodyBudget.maxBytes
 
+    /// Counts the final words that a checkpoint holds. Each item in WordBodyBudget includes its own
+    /// comma, so a new batch adds just the bytes above the empty body. The language is counted once.
+    package struct Count: Sendable {
+        package private(set) var bytes: Int64
+
+        package init(_ words: [DraftWord], language: String) {
+            bytes = Self.size(words, language: language)
+        }
+
+        package mutating func append(_ words: [DraftWord]) {
+            guard !words.isEmpty else { return }
+            bytes += Self.size(words, language: "") - WordBodyBudget.bytes([])
+        }
+
+        private static func size(_ words: [DraftWord], language: String) -> Int64 {
+            let items = words.map { Word(speakerID, $0.startMs, $0.endMs, $0.text) }
+            return WordBodyBudget.bytes(items, language: language)
+        }
+    }
+
     public static func bytes(_ segments: [TranscriptSegment], language: String = "") -> Int64 {
-        let words = segments.flatMap(\.draftWords).map { Word(speakerID, $0.startMs, $0.endMs, $0.text) }
-        return WordBodyBudget.bytes(words, language: language)
+        Count(segments.flatMap(\.draftWords), language: language).bytes
     }
 
     public static func fits(_ segments: [TranscriptSegment], language: String = "",
