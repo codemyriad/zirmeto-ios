@@ -21,7 +21,7 @@ import ZirmetoEngineTesting
          transcriber: any Transcribing = FakeTranscriber(.returns([], total: 1)), analyzer: any SpeakerAnalyzing = FakeAnalyzer(), speechModels: SpeechModelsStore? = nil,
          semanticSearchModels: SemanticSearchModelStore? = nil, localLLMModels: LocalLLMModelStore? = nil,
          downloadTranscriber: (any Transcribing)? = nil, modelRoot: URL? = nil, platform: PlatformFacts = .iOS26,
-         audio: any AudioProcessing = LocalAudioProcessing(), timeChanges: NotificationCenter = NotificationCenter(),
+         startupProcessors: Int = 2, audio: any AudioProcessing = LocalAudioProcessing(), timeChanges: NotificationCenter = NotificationCenter(),
          appleTitleModel: AppleTitleModel? = nil) {
         self.root = root ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         self.suite = suite ?? "zirmeto.tests.\(UUID().uuidString)"
@@ -33,6 +33,7 @@ import ZirmetoEngineTesting
             liveActivity: liveActivity, playback: playback,
             audio: audio, storage: FakeStorage(), background: background, notifier: notifier,
             platform: platform)
+        environment.startupProcessors = startupProcessors
         environment.recordingClock = RecordingClock(now: clock)
         environment.timeChanges = timeChanges
         environment.exports = self.root.appendingPathComponent("tmp/Exports", isDirectory: true)

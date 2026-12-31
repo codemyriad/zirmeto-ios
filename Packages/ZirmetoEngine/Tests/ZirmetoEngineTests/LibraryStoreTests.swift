@@ -41,6 +41,65 @@ import ZirmetoEngineTesting
         try NoteRepository(root: root).load().notes.first { $0.id == id }
     }
 
+    func testSpeechCheckFinishesBeforeRebuildingDamagedDirectoriesOrShowingNotes() async throws {
+        let prior = Note(title: "Before launch")
+        try persistence.save(prior)
+        let bad = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
+        let reopening = LibraryStore(noteStore: NoteStore(persistence: persistence)) { _ in }
+        let gate = AsyncStream<Void>.makeStream()
+        var checked = false
+        let verification = Task {
+            for await _ in gate.stream {}
+            checked = true
+        }
+        defer { gate.continuation.finish() }
+        let decoded = expectation(description: "the reader started")
+        var rebuilt = false
+        let launch = Task {
+            await Note.$onDecode.withValue({ id in
+                if id == prior.id { decoded.fulfill() }
+            }) {
+                await reopening.load(waitingFor: verification) { store in
+                    XCTAssertTrue(checked)
+                    XCTAssertFalse(reopening.isLoaded)
+                    let report = await store.loadReport
+                    XCTAssertEqual(report.damaged.map(\.lastPathComponent), [bad.lastPathComponent])
+                    rebuilt = true
+                }
+            }
+        }
+        await fulfillment(of: [decoded], timeout: 10)
+        let loaded = await reopening.noteStore?.note(prior.id)
+        XCTAssertEqual(loaded?.title, prior.title)
+        XCTAssertFalse(checked)
+        XCTAssertFalse(rebuilt)
+        XCTAssertFalse(reopening.isLoaded)
+        gate.continuation.finish()
+        await launch.value
+        XCTAssertTrue(checked)
+        XCTAssertTrue(rebuilt)
+        XCTAssertEqual(reopening.note(prior.id)?.title, prior.title)
+        XCTAssertEqual(reopening.unreadableCount, 1)
+    }
+
+    func testFailedLibraryLoadsStillWaitForTheSpeechCheck() async throws {
+        let path = root.appendingPathComponent("file")
+        try Data().write(to: path)
+        let unopened = LibraryStore(root: path) { _ in }
+        XCTAssertNil(unopened.noteStore)
+        let unreadable = LibraryStore(noteStore: NoteStore(persistence: persistence)) { _ in }
+        try FileManager.default.removeItem(at: root)
+        for reopening in [unopened, unreadable] {
+            var checked = false
+            let verification = Task { checked = true }
+            await reopening.load(waitingFor: verification)
+            XCTAssertTrue(checked)
+            XCTAssertNotNil(reopening.loadFailure)
+            XCTAssertFalse(reopening.isLoaded)
+        }
+    }
+
     func testStarsSurviveReloadAndCanBeRemoved() async throws {
         let note = Note(title: "Planning")
         try await library.insert(note)
