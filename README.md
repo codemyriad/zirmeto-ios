@@ -111,7 +111,8 @@ records their exact revisions.
   that can run neither engine cannot transcribe there ([iOS 18](docs/ios18.md)). The queue is durable: jobs run one at a
   time and survive a relaunch. Progress is saved every 30 seconds of audio (and Whistle precompute checkpoints every 10 seconds), so "Stop and keep progress", iOS taking the
   background time back, or a crash all resume from the last checkpoint. The progress card shows the stages, the percent,
-  the time left, a battery projection and the draft so far. On iOS 26 or later transcription continues in the background
+  the time left and a battery projection. The first new words can appear in the draft before the next card update,
+  including when you resume a paused transcription. On iOS 26 or later transcription continues in the background
   with a system progress indicator; on iOS 18 it pauses when iOS ends the short background time (seen once on the iOS 18.2
   simulator, not on a device). A notification says when a note is done or iOS paused it.
 - **Speakers.** As Android does, streaming Sortformer tells the speakers apart window by window while the words are

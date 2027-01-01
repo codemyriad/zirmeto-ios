@@ -1,4 +1,6 @@
+import Dispatch
 import Foundation
+import Synchronization
 import ZirmetoCore
 
 /// What a load found: the readable notes, newest first, and the note directories whose `note.json` could not be used.
@@ -41,13 +43,17 @@ public struct NoteRepository: Sendable {
 
     /// Reads every note, after finishing the deletes Zirmeto closed in the middle of.
     public func load() throws -> LoadReport {
+        try load(processors: ProcessInfo.processInfo.activeProcessorCount)
+    }
+
+    func load(processors: Int) throws -> LoadReport {
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         removeInterruptedDeletes(in: folders)
         var report = LoadReport()
-        for folder in folders where UUID(uuidString: folder.lastPathComponent) != nil {
+        func include(_ folder: URL, _ read: Document) {
             let metadataFile = folder.appendingPathComponent(Self.metadataFilename)
             do {
-                let stored = try JSONDecoder().decode(StoredNote.self, from: Data(contentsOf: metadataFile))
+                let stored = try read.get()
                 var note = stored.note
                 guard note.id.uuidString == folder.lastPathComponent, Self.isValid(note) else { throw RepositoryError.invalidDocument }
                 let needsMeetingTime = note.origin == .importedDocument && !stored.hadMeetingTime
@@ -76,15 +82,76 @@ public struct NoteRepository: Sendable {
                 }
             }
         }
+        // Keep the first 8 MiB sequential so small Libraries and other startup work have a processor.
+        // Pair only mid-sized files. Decoding two large transcripts at once can raise peak memory.
+        var serialBytes = 8 * 1024 * 1024
+        var pending: (folder: URL, bytes: Data)?
+        func drain() {
+            if let first = pending {
+                pending = nil
+                include(first.folder, Self.decode(first.bytes))
+            }
+        }
+
+        for folder in folders where UUID(uuidString: folder.lastPathComponent) != nil {
+            let bytes: Data
+            do {
+                bytes = try Data(contentsOf: folder.appendingPathComponent(Self.metadataFilename))
+            } catch {
+                drain()
+                include(folder, .failure(error))
+                continue
+            }
+            guard serialBytes <= 0, processors > 1, (256 * 1024...1280 * 1024).contains(bytes.count) else {
+                if serialBytes > 0 { serialBytes -= bytes.count }
+                drain()
+                include(folder, Self.decode(bytes))
+                continue
+            }
+            if let first = pending {
+                pending = nil
+                let documents = Self.decodePair([first.bytes, bytes])
+                include(first.folder, documents[0])
+                include(folder, documents[1])
+            } else {
+                pending = (folder, bytes)
+            }
+        }
+        drain()
         report.notes.sort { $0.sortDate > $1.sortDate }
         report.unreadable.sort { $0.lastPathComponent < $1.lastPathComponent }
         report.damaged.sort { $0.lastPathComponent < $1.lastPathComponent }
         return report
     }
 
+    private typealias Document = Swift.Result<StoredNote, any Error>
+
+    private static func decode(_ data: Data) -> Document {
+        Document { try JSONDecoder().decode(StoredNote.self, from: data) }
+    }
+
+    /// The caller reads the files and applies the results in order, including all portable metadata writes.
+    /// Only JSON decoding overlaps. Each input has already been checked against the size limit.
+    private static func decodePair(_ data: [Data]) -> [Document] {
+        let results = Mutex<[Int: Document]>([:])
+        #if DEBUG
+        let observer = Note.onDecode
+        #endif
+        DispatchQueue.concurrentPerform(iterations: 2) { i in
+            #if DEBUG
+            let document = Note.$onDecode.withValue(observer) { decode(data[i]) }
+            #else
+            let document = decode(data[i])
+            #endif
+            results.withLock { $0[i] = document }
+        }
+        // Both iterations have returned, including errors.
+        return results.withLock { [$0[0]!, $0[1]!] }
+    }
+
     /// Inspect root-key presence using the same decoder/map as Note, without parsing its transcript JSON twice.
     /// Explicit values (including unknown or null) are cached facts; only a genuinely absent key needs backfill.
-    private struct StoredNote: Decodable {
+    private struct StoredNote: Decodable, Sendable {
         let note: Note
         let hadMeetingTime: Bool
 

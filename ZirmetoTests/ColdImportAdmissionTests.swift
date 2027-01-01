@@ -14,6 +14,10 @@ import ZirmetoWhistle
         try await exercise(temporaryWhistleFailure: .memory)
     }
 
+    func testOneProcessorFinishesVerificationBeforeReadingTheNotes() async throws {
+        try await exercise(temporaryWhistleFailure: nil, startupProcessors: 1)
+    }
+
     func testInstalledParakeetDoesNotPinAutomaticImportToTemporaryRunnableWhistle() async throws {
         try await exercise(temporaryWhistleFailure: nil)
     }
@@ -105,7 +109,7 @@ import ZirmetoWhistle
     }
 
     private func exercise(temporaryWhistleFailure: JobFailure?, preference: SpeechModelPreference = .parakeet,
-                          bundleVerified: Bool = true) async throws {
+                          bundleVerified: Bool = true, startupProcessors: Int = 2) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cold-admission-\(UUID())")
         let suite = "zirmeto.cold-admission.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -131,7 +135,7 @@ import ZirmetoWhistle
         let whistle = AdmissionProbe(recognizer: .whistle, failure: temporaryWhistleFailure, observations: observations)
         let speech = RoutedTranscriber(legacy: parakeet, candidates: [parakeet, whistle]) { models.selectedRecognizer() }
         let graph = TestGraph(root: root, suite: suite, transcriber: speech, speechModels: models,
-                              modelRoot: root.appendingPathComponent("Models"),
+                              modelRoot: root.appendingPathComponent("Models"), startupProcessors: startupProcessors,
                               audio: FakeAudioProcessing(duration: 16.627, opensAnyFile: true))
         defer { graph.tearDown() }
         graph.graph.settings.queueHold = .user // Admission persists jobs but never runs fake/native inference.
@@ -142,10 +146,24 @@ import ZirmetoWhistle
             + [16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0x3e, 0, 0, 0, 0x7d, 0, 0, 2, 0, 16, 0]
             + Array("data".utf8) + [2, 0, 0, 0, 0, 0]
         try Data(header).write(to: audio)
-        let start = Task { await graph.graph.start() }
+        let prior = Note(title: "Earlier note")
+        try NoteRepository(root: root).save(prior)
+        let read = expectation(description: "an earlier note was read")
+        let checkedAtRead = Mutex<Bool?>(nil)
+        let start = Task {
+            await Note.$onDecode.withValue({ id in
+                if id == prior.id {
+                    let verified = checked.withLock { $0 }
+                    checkedAtRead.withLock { $0 = verified }
+                    read.fulfill()
+                }
+            }) { await graph.graph.start() }
+        }
         let imported = graph.graph.imports.importFile(audio, opensNote: true)
-        await fulfillment(of: [started], timeout: 30)
-        XCTAssertEqual(models.installation, .checking)
+        await fulfillment(of: startupProcessors > 1 ? [started, read] : [started], timeout: 30)
+        if startupProcessors == 1 { XCTAssertNil(checkedAtRead.withLock { $0 }) }
+        XCTAssertFalse(graph.graph.library.isLoaded)
+        XCTAssertNil(graph.graph.library.note(prior.id))
         XCTAssertEqual(models.installation, .checking,
                        "Unchecked Parakeet weights cannot be selected yet")
         let prematureReady = graph.graph.startup.isReady
@@ -160,6 +178,9 @@ import ZirmetoWhistle
         XCTAssertFalse(prematureReady, "Startup released import/recording admission before installed-model verification")
         release.signal()
         _ = await start.value
+        if startupProcessors == 1 { await fulfillment(of: [read], timeout: 30) }
+        XCTAssertEqual(checkedAtRead.withLock { $0 }, startupProcessors == 1)
+        XCTAssertEqual(graph.graph.library.note(prior.id)?.title, prior.title)
         guard let outcome = await imported.value, case .created(let id) = outcome else {
             return XCTFail("Expected a new automatic audio import")
         }

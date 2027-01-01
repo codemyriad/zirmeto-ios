@@ -66,6 +66,28 @@ import ZirmetoNotebook
         #expect(old.provenance(for: words)?.speakerDiarization == nil)
     }
 
+    @Test func theNewestMatchingRunCanBeBetweenUnrelatedVersions() {
+        let first = ProvenanceRecord(provenance: provenance, transcript: words)
+        let run = TranscriptProvenance(language: "it", inferenceMs: 980, resumedFromMs: 300)
+        var renamed = words
+        renamed[0].speakerID = "changed"
+        let newest = ProvenanceRecord(provenance: run, transcript: renamed)
+        var edited = words
+        edited[1].words[0].text = "Changed"
+        var shifted = words
+        shifted[0].words[0].end += 0.01
+        let changedText = ProvenanceRecord(provenance: run, transcript: edited)
+        let changedTime = ProvenanceRecord(provenance: run, transcript: shifted)
+
+        #expect(ProvenanceRecord.newest(describing: words, in: []) == nil)
+        #expect(ProvenanceRecord.newest(describing: words, in: [changedText, changedTime]) == nil)
+        let all = [first, changedText, newest, changedTime]
+        #expect(ProvenanceRecord.newest(describing: words, in: all) == newest)
+        #expect(ProvenanceRecord.newest(describing: renamed, in: all) == newest)
+        #expect(ProvenanceRecord.newest(describing: edited, in: all) == changedText)
+        #expect(ProvenanceRecord.newest(describing: shifted, in: all) == changedTime)
+    }
+
     @Test func theFingerprintIgnoresPassagesAndSpeakersButNotTimes() {
         let joined = [TranscriptSegment(text: "Hello there Again", start: 0, end: 4, speakerID: "a",
                                         words: words.flatMap(\.words))]

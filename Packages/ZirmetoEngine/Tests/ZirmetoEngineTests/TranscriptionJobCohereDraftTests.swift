@@ -99,6 +99,30 @@ extension TranscriptionJobTests {
             var drafts: [[DraftWord]] { CohereDraft.drafts(events.all) }
         }
 
+        @Test func theFirstPassageReachesTheNoteWithItsOwnTentativeBoundaryBeforeATick() async throws {
+            let step = Step(try await Harness())
+            step.place([Self.passage(0)], done: 1)
+            let first = Self.passageWords(0)
+            let last = try #require(first.last)
+            var tracker = ProgressTracker()
+            tracker.apply(.started(JobStart(totalMs: 70_000, speakers: false, prints: false)), at: 0)
+            for event in step.events.all { tracker.apply(event, at: 200) }
+            guard case .transcribing(let progress, let draft) = tracker.phase else {
+                Issue.record("Expected a live draft")
+                return
+            }
+            #expect(draft.words == first)
+            #expect(draft.tentativeFromMs == last.endMs - ProgressTracker.settleMs)
+            #expect(progress.words == 0)
+            tracker.tick(at: 1_000)
+            guard case .transcribing(let updated, let shown) = tracker.phase else {
+                Issue.record("Expected a progress update")
+                return
+            }
+            #expect(updated.words == first.count)
+            #expect(shown == draft)
+        }
+
         @Test func theDraftGrowsAndTheRunSavesWhatItSavesWithoutOne() async throws {
             let plain = try await Harness(), h = try await Harness()
             #expect(await plain.run(using: PassageTranscriber(passages: 0)).outcome == .done)

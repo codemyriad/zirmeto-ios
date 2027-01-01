@@ -296,6 +296,33 @@ extension TranscriptionJobTests {
             #expect(h.provenanceFiles.record(of: originalSegments, in: h.noteID) != nil)
         }
 
+        @Test func aCompletedCheckpointFindsAnOlderRunWithNormalizedQuotesAndKeepsLaterEdits() async throws {
+            let script = [TranscriptSegment(text: "\"hello world\"", start: 0, end: 70, words: [
+                TimedWord(text: "\"hello", start: 0, end: 1), TimedWord(text: "world\"", start: 1, end: 70)
+            ])]
+            let h = try await Harness(script: script, settings: JobSettings(allowSpeechDownload: true,
+                                      identifySpeakers: false, allowSpeakerDownload: true))
+            defer { try? FileManager.default.removeItem(at: h.root) }
+            #expect(await h.run().0 == .done)
+            let finished = try #require(await h.note())
+            #expect(finished.transcript.map(\.text) == ["“hello world”"])
+            let record = try #require(h.provenanceFiles.record(of: finished.transcript, in: h.noteID))
+            #expect(!record.describes(script))
+            let unrelated = [TranscriptSegment(text: "Unrelated version", start: 0, end: 70)]
+            try h.provenanceFiles.save(ProvenanceRecord(provenance: record.provenance, transcript: unrelated), for: h.noteID)
+            let checkpoint = try #require(h.checkpoints.saved.last)
+            #expect(checkpoint.wordsComplete)
+            try h.files.save(checkpoint, for: h.noteID)
+            let edit = [TranscriptSegment(text: "My own words", start: 0, end: 70)]
+            _ = try await h.notes.mutate(h.noteID) { $0.transcript = edit }
+            #expect(await h.run().0 == .done)
+            let resumed = try #require(await h.note())
+            #expect(resumed.transcript == edit)
+            #expect(resumed.versions?.count == finished.versions?.count)
+            #expect(h.provenanceFiles.record(of: edit, in: h.noteID) == nil)
+            #expect(h.provenanceFiles.record(of: finished.transcript, in: h.noteID) == record)
+        }
+
         @Test func recoveryAfterSpeakerNormalizedQuotesCrossingTurnBoundaryPreservesTranscriptAndEdits() async throws {
             // Quotes cross a speaker turn boundary ("hello on speaker A, world" on speaker B):
             // speaker-specific D47 normalization yields "hello" / "world" (both orphan quotes dropped),

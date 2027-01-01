@@ -53,7 +53,9 @@ public struct ProvenanceRecord: Codable, Hashable, Sendable {
 
     /// The newest of `records` (oldest first) that made `transcript`'s words.
     public static func newest(describing transcript: [TranscriptSegment], in records: [ProvenanceRecord]) -> ProvenanceRecord? {
-        records.last { $0.describes(transcript) }
+        guard !records.isEmpty else { return nil }
+        let words = fingerprint(of: transcript)
+        return records.last { $0.words == words }
     }
 
     /// Whether `transcript` holds the words this run made.

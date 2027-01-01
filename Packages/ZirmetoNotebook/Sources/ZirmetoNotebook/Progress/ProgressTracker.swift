@@ -6,7 +6,8 @@ import Foundation
 ///
 /// The tracker has no timer of its own. Its driver applies each event with the time it arrived and calls `tick(at:)`
 /// once a second while `isTicking`, and at once after anything the user changed. Times are monotonic milliseconds; the
-/// elapsed time of a run is the checkpoint's elapsed time plus the time since `JobEvent.started`.
+/// elapsed time of a run is the checkpoint's elapsed time plus the time since `JobEvent.started`. The first draft
+/// with new words can appear between ticks without changing the card or taking a battery reading.
 ///
 /// Rules (Android's `ProgressTracker`, with the iOS stepper):
 /// - The step is monotonic, starting at Reading on every run; a stage below it is dropped, and the headline never shows
@@ -43,6 +44,7 @@ public struct ProgressTracker: Sendable {
     private let battery: BatterySource
     private var run: Run?
     private var stopping = false
+    private var firstDraftAfter: Int?
 
     public init(finalizationMs: Int64 = 0, initialSpeed: Double? = nil,
                 battery: @escaping BatterySource = { _ in nil }) {
@@ -87,7 +89,15 @@ public struct ProgressTracker: Sendable {
             let previousDownload = current.download
             on(event, &current, at: nowMs)
             run = current
-            if previousDownload != current.download, isTicking { publish(at: nowMs, done: false) }
+            guard isTicking else { return }
+            if previousDownload != current.download { publish(at: nowMs, done: false) }
+            // The draft after a window has its final tentative boundary, including any volatile words.
+            if case .draft = event, let initial = firstDraftAfter, current.words.count > initial,
+               !current.decoded, case .transcribing(let card, _) = phase {
+                firstDraftAfter = nil
+                phase = .transcribing(card, DraftState(words: current.words, tentativeFromMs: current.tentativeFromMs,
+                                                       namingOpen: true))
+            }
         }
     }
 
@@ -109,6 +119,7 @@ public struct ProgressTracker: Sendable {
         state.lowMemory = start.lowMemory
         state.speakers = start.speakers
         state.words = start.restored?.words ?? []
+        firstDraftAfter = state.words.count
         state.wordsRan = start.restored != nil
         state.tentativeFromMs = (start.restored?.doneMs ?? 0) - Self.settleMs
         run = state

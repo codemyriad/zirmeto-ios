@@ -30,17 +30,22 @@ final class WordsDecode: Sendable {
     /// the end of the words.
     static let endToleranceMs: Int64 = 2_000
 
-    /// Draft events go out at most this often, and less often for long drafts: each one carries every word.
+    /// After the first words, space the updates out. Each draft carries every word.
     static let minimumEmitIntervalMs: Int64 = 1_000
     static let wordsPerEmitMs = 50
 
     private struct State: Sendable {
         var checkpoint: CheckpointState
+        /// Only saved or finalized segments count. A provisional draft can also include unsaved passages.
+        var body: TranscriptBudget.Count
         var savedMs: Int64
         var savedAt: Int64?
         var savedWhistleSamples: Int = 0
         var words: [DraftWord]
+        /// Let the first new words through even just after a progress report for silence.
+        var firstDraftAfter: Int?
         var volatile: [DraftWord] = []
+        var hasFirstDraft: Bool { firstDraftAfter.map { words.count + volatile.count > $0 } ?? false }
         /// Cohere's draft, by the number of the passage. `words` takes it over only when it is shown, so that the cost
         /// of joining it follows the draft events and not the passages.
         var passages: [[DraftWord]] = []
@@ -61,6 +66,19 @@ final class WordsDecode: Sendable {
         var analyzerStartedAt: Int64?
         var outbox: [JobEvent] = []
         var delivering = false
+
+        mutating func append(_ segment: TranscriptSegment) {
+            let added = segment.draftWords
+            checkpoint.segments.append(segment)
+            words.append(contentsOf: added)
+            body.append(added)
+        }
+
+        mutating func replaceSegments(_ segments: [TranscriptSegment], language: String) {
+            checkpoint.segments = segments
+            words = checkpoint.draftWords
+            body = TranscriptBudget.Count(words, language: language)
+        }
     }
 
     private let state: Mutex<State>
@@ -97,9 +115,12 @@ final class WordsDecode: Sendable {
         self.noteID = noteID; self.resumeDoneMs = resumeDoneMs; self.limits = limits; self.checkpoints = checkpoints
         self.recognizer = recognizer; self.language = language
         self.stop = stop; self.events = events; self.uptimeMs = uptimeMs
-        state = Mutex(State(checkpoint: resumed, savedMs: base.doneMs,
+        let settled = base.draftWords
+        let words = passages.isEmpty ? settled : Array(passages.joined())
+        state = Mutex(State(checkpoint: resumed, body: TranscriptBudget.Count(settled, language: language),
+                            savedMs: base.doneMs,
                             savedWhistleSamples: base.whistle?.processedSamples ?? 0,
-                            words: passages.isEmpty ? base.draftWords : Array(passages.joined()), passages: passages,
+                            words: words, firstDraftAfter: words.count, passages: passages,
                             progressMs: base.doneMs, shownMs: base.doneMs))
     }
 
@@ -181,12 +202,11 @@ final class WordsDecode: Sendable {
             case .success(let transcription) where recognizer == .parakeet || recognizer == .cohereNano:
                 // Every word of the recording, finalized as a whole: it replaces any provisional words.
                 guard accept(total: s.checkpoint.totalMs, &s) else { return s.ended ?? .failed(.long) }
-                s.checkpoint.segments = transcription.segments
+                s.replaceSegments(transcription.segments, language: language)
                 s.checkpoint.recognition = nil
                 if let speakers = transcription.speakers { s.checkpoint.speakers = speakers }
                 if let lang = transcription.reportedLanguage { s.checkpoint.reportedLanguage = lang }
                 if let profile = transcription.recognitionProfile { s.checkpoint.recognitionProfile = profile }
-                s.words = s.checkpoint.draftWords
                 if let inferenceMs = transcription.inferenceMs { s.decodeMs = inferenceMs }
             case .success(let transcription):
                 if !s.finalizedThisRun {
@@ -223,8 +243,7 @@ final class WordsDecode: Sendable {
         s.finalizedThisRun = true
         let kept = resumeDoneMs > 0 ? segment.resumed(after: resumeDoneMs) : segment
         if let kept, !kept.text.isEmpty {
-            s.checkpoint.segments.append(kept)
-            s.words.append(contentsOf: kept.draftWords)
+            s.append(kept)
         }
         s.checkpoint.doneMs = max(s.checkpoint.doneMs, CheckpointState.ms(segment.end))
         s.progressMs = max(s.progressMs, s.checkpoint.doneMs)
@@ -253,8 +272,7 @@ final class WordsDecode: Sendable {
         s.progressMs = max(s.progressMs, s.checkpoint.doneMs)
         for language in batch.languages { reportLanguage(language, &s) }
         for segment in batch.segments where !segment.text.isEmpty {
-            s.checkpoint.segments.append(segment)
-            s.words.append(contentsOf: segment.draftWords)
+            s.append(segment)
         }
         if let request = stop.request { requestStop(request, &s); return }
         // Count source progress, including silence and open segments whose words aren't final.
@@ -270,10 +288,9 @@ final class WordsDecode: Sendable {
     private func windowDone(_ window: TranscriptWindow, _ s: inout State) {
         guard accept(total: s.checkpoint.totalMs, &s) else { return }
         s.finalizedThisRun = true
-        s.checkpoint.segments = TranscriptSegment.segments(of: window.words)
+        s.replaceSegments(TranscriptSegment.segments(of: window.words), language: language)
         s.checkpoint.recognition = window.recognition
         if let speakers = window.speakers { s.checkpoint.speakers = speakers }
-        s.words = s.checkpoint.draftWords
         s.decodeMs = window.inferenceMs
         let lastEnd = window.words.map(\.endMs).max() ?? 0
         s.checkpoint.doneMs = max(s.checkpoint.doneMs, window.recognition.doneMs, lastEnd)
@@ -332,7 +349,7 @@ final class WordsDecode: Sendable {
     }
 
     private func fits(_ s: State) -> Bool {
-        TranscriptBudget.fits(s.checkpoint.segments, language: language, maxBytes: limits.maxBodyBytes)
+        s.body.bytes <= limits.maxBodyBytes
     }
 
     /// Writes the checkpoint; `checkpointed` follows only once it is on disk. Nil when saved, else the failure:
@@ -366,16 +383,19 @@ final class WordsDecode: Sendable {
         error is CheckpointSpaceError || CheckpointFiles.isOutOfSpace(error) ? .space : .save
     }
 
-    /// The words so far, at most every `minimumEmitIntervalMs` (longer for long drafts) unless `force`.
+    /// Send the first words promptly. Later updates respect `minimumEmitIntervalMs` unless forced.
     private func emit(_ s: inout State, force: Bool) {
         let now = uptimeMs()
         let interval = max(Self.minimumEmitIntervalMs, Int64(s.words.count / Self.wordsPerEmitMs))
-        guard force || s.emittedAt.map({ now - $0 >= interval }) ?? true else { return }
+        guard force || s.hasFirstDraft || (s.emittedAt.map({ now - $0 >= interval }) ?? true) else { return }
         s.emittedAt = now
         if s.passagesChanged {
             s.words = Array(s.passages.joined())
             s.passagesChanged = false
         }
+        // Joining Cohere passages above can also produce the first words.
+        let firstDraft = s.hasFirstDraft
+        if firstDraft { s.firstDraftAfter = nil }
         if s.progressMs > s.shownMs || !s.wordsShown {
             // The headline shows the audio transcribed since the last update.
             s.outbox.append(.stageChanged(.words, startMs: s.shownMs, endMs: s.progressMs))
@@ -390,6 +410,9 @@ final class WordsDecode: Sendable {
             // After the scan Cohere's progress is a share of the speech left, which can be behind its words.
             s.outbox.append(.draft(words: s.words,
                                    tentativeFromMs: max(s.progressMs, last.endMs) - ProgressTracker.settleMs))
+        } else if firstDraft {
+            // Ordinary windows have no separate draft update. Send one for the first preview.
+            s.outbox.append(.draft(words: s.words, tentativeFromMs: s.progressMs - ProgressTracker.settleMs))
         }
     }
 

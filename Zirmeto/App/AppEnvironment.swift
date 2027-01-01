@@ -42,6 +42,8 @@ import ZirmetoEngineTesting
     var notifier: any Notifier
     /// What the system offers (`LivePlatform`, or the iOS 18 facts of a UI-test launch).
     var platform: PlatformFacts
+    /// A single active processor reads the notes after the installed speech check.
+    var startupProcessors = ProcessInfo.processInfo.activeProcessorCount
     var launch = LaunchOptions()
     /// Where the system's time changes arrive (`UIApplication.significantTimeChangeNotification`); tests post their own.
     var timeChanges = NotificationCenter.default
