@@ -342,7 +342,11 @@ struct NoteReadingScroll: View {
                 // Also on the first value: a search the Library opened scrolls to its first match.
                 .task(id: currentMatch) {
                     guard let currentMatch else {
+                        let found = lastRevealedMatchTurnID
                         lastRevealedMatchTurnID = nil
+                        if retainsPrevious, model.screen.search == nil, let found {
+                            await settleMatch(found, closing: true, proxy: proxy)
+                        }
                         return
                     }
                     let targetAnchor = anchor(for: currentMatch.turnID)
@@ -352,15 +356,7 @@ struct NoteReadingScroll: View {
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                     reveal(currentMatch, proxy: proxy)
-                    // When jumping across many LazyVStack rows (or while the keyboard/safe-area inset settles),
-                    // a single scrollTo can land short using estimated heights; re-apply without animation until
-                    // the match is laid out in the visible viewport.
-                    for _ in 0..<10 {
-                        try? await Task.sleep(for: .milliseconds(50))
-                        guard !Task.isCancelled else { return }
-                        if isTurnInViewport(currentMatch.turnID) { break }
-                        scrollWithoutAnimation(currentMatch.turnID, proxy: proxy)
-                    }
+                    await settleMatch(currentMatch.turnID, closing: false, proxy: proxy)
                 }
             }
         }
@@ -416,11 +412,13 @@ struct NoteReadingScroll: View {
 
     private func scrollToLiveEndIfFollowing(_ proxy: ScrollViewProxy) {
         guard draftFollow.followsNewText else { return }
-        scrollToLiveEnd(proxy)
+        scrollToLiveEnd(proxy, recordingUpdate: mode == .recording)
     }
 
-    private func scrollToLiveEnd(_ proxy: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .default) {
+    private func scrollToLiveEnd(_ proxy: ScrollViewProxy, recordingUpdate: Bool = false) {
+        // Keep the full movement for a deliberate jump. New speech usually moves only a few lines.
+        let animation: Animation = recordingUpdate ? .easeOut(duration: 0.14) : .default
+        withAnimation(reduceMotion ? nil : animation) {
             if #available(iOS 26.0, *) {
                 scrollPosition.scrollTo(edge: .bottom)
             } else {
@@ -434,6 +432,23 @@ struct NoteReadingScroll: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             proxy.scrollTo(turnID, anchor: .center)
+        }
+    }
+
+    /// Lazy rows can land short of a distant match. Dismissing Find can also move an initially visible
+    /// result when the keyboard leaves and the live header moves out of the scroll view.
+    private func settleMatch(_ id: String, closing: Bool, proxy: ScrollViewProxy) async {
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled, !draftFollow.userScrolling else { return }
+            if closing {
+                guard model.screen.search == nil, handoff.retentionAnchor?.turnID == id else { return }
+            }
+            if !isTurnInViewport(id) {
+                scrollWithoutAnimation(id, proxy: proxy)
+            } else if !closing {
+                return
+            }
         }
     }
 

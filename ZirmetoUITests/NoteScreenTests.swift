@@ -703,9 +703,19 @@ final class NoteScreenTests: XCTestCase {
         search.tap()
         let query = app.textFields["transcriptSearch"]
         XCTAssertTrue(query.waitForExistence(within: 5))
+        XCTAssertTrue(wait("hasKeyboardFocus == true", query))
         query.typeText("Sentence 10")
-        XCTAssertTrue(app.staticTexts["searchCounter"].waitForExistence(within: 5))
-        XCTAssertEqual(app.staticTexts["searchCounter"].label, "1 of 1")
+        XCTAssertTrue(query.waitForValue("Sentence 10"))
+        let counter = app.staticTexts["searchCounter"]
+        XCTAssertTrue(wait("label == '1 of 1'", counter))
+
+        // A shorter query must find sentences 1 and 10–19. Re-entering the last digit narrows it again.
+        query.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(query.waitForValue("Sentence 1"))
+        XCTAssertTrue(wait("label == '1 of 11'", counter))
+        query.typeText("0")
+        XCTAssertTrue(query.waitForValue("Sentence 10"))
+        XCTAssertTrue(wait("label == '1 of 1'", counter))
         app.buttons["Close search"].tap()
         XCTAssertTrue(query.waitForNonExistence(within: 5))
 
