@@ -326,18 +326,24 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     when the processor decodes the words, and when less than a quarter of a recording is left to decode at Stop. Heat or
     Low Power Mode that comes later, or a Cohere model that loads on the processor because the GPU refused it, holds the
     diarizer at its next window until the words are done. Words that fail beside the diarizer are tried once more alone.
-  - **During a Cohere recording.** Android hears the speakers of a Cohere recording after Stop. On iOS the diarizer
-    already follows the growing file (`RecordingSpeakerFollower`): whenever the live words have caught up, it hears one
-    window on their thread, and then the words come again. The windows, samples and turn rule are those of the whole-file
-    pass. Each finished window is saved with the SHA-256 of its samples, and the diarizer's state after it, in
-    `work/recorded-speakers.plist`, at the latest every fourth window and at every pause. After Stop the pass goes on
-    from there, so only the last part and the voiceprints are left; it reads the whole audio once more to compare the
-    samples and pick the voice clips. If one window differs, the state cannot be restored, or another model or format
-    wrote the file, the whole recording is heard as before. The live words still have no speakers. The diarizer loads
-    only after Cohere, with 906 MiB left to the app and at least 3.25 GiB of memory in the phone. With less than 400 MiB
-    left it is released before the words have to stop, and the rest of that recording's speakers wait for Stop. A memory
-    warning from iOS releases it too, but also stops the live words until the app comes back to the screen, as it does
-    without the speakers. Live work needs the app on screen, so a recording made with the phone locked gains nothing.
+  - **During a Cohere recording.** Android separates speakers after Stop. While the app is on screen, iOS
+    can do some of this work during recording. When live recognition catches up, `RecordingSpeakerFollower`
+    processes one window on the same thread, then gives the words priority again. Live words have no speakers.
+    Near the earliest possible phrase boundary, iOS can check for new audio after 110, 210, 310 or 410 ms.
+    It tries only once per read, then returns to the usual 500 ms interval if no more audio has arrived.
+    This changes when the recorder reads audio. The detector still decides which frames end a phrase.
+    The windows, samples and turn rules match the whole-file pass. The app saves the turns and diarizer
+    state in `work/recorded-speakers.plist` every four windows for the first 400. Each later save covers at
+    least another 1% of the windows heard so far. This bounds the history rewritten during long recordings.
+    If iOS ends the process abruptly, the app may have to repeat those last windows. Pausing or stopping
+    also saves the remaining work. The app checks a SHA-256 checksum of the saved data and one for the
+    samples of each window. After Stop, it reads the recording again to verify each window and pick the
+    voice clips. It can then finish the remaining windows and voiceprints. If any window differs, the state
+    cannot be restored or the file, format or model fails validation, it processes the whole recording.
+    The diarizer loads only after Cohere, with at least 3.25 GiB of physical memory and 906 MiB available to
+    the app. If available memory falls below 400 MiB with the diarizer open, it releases the model and leaves
+    the remaining speaker work for Stop. A memory warning also pauses live words. They can resume when iOS
+    reports normal memory pressure and the resource checks pass. Live work pauses when the app leaves the screen.
   - **Cohere's scan beside its decoder.** When the GPU decodes a recording from its start, the scan that reads the audio
     and finds the speech runs on a thread of its own (`ScanThread`), and each passage is decoded as soon as the scan
     closes it. The final pass over all passages reuses those results, so the words are those of one step after the

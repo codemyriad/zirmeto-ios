@@ -1,6 +1,7 @@
 import ZirmetoCore
 import ZirmetoEngine
 import ZirmetoNotebook
+import CryptoKit
 import Foundation
 
 /// The speakers heard while a recording was made (`work/recorded-speakers.plist`): the turns of every finished window
@@ -13,6 +14,13 @@ struct RecordedSpeakers: Codable, Hashable, Sendable {
     static let currentVersion = 1
     static let filename = "recorded-speakers.plist"
     static let maximumBytes = 8 << 20
+
+    /// The audio checks below cannot catch damage to the saved turns or native state.
+    /// Check the exact bytes that were written before decoding either one.
+    private struct File: Codable {
+        let contents: Data
+        let sha256: Data
+    }
 
     struct Window: Codable, Hashable, Sendable {
         /// `CohereFinal.pcmSHA256` of the window's samples.
@@ -48,11 +56,24 @@ struct RecordedSpeakers: Codable, Hashable, Sendable {
             .appendingPathComponent(filename)
     }
 
-    /// The file at `url`; nil when there is none, it cannot be read, or another version or model wrote it.
+    /// Get the length from the same open file we read. A URL may still have the size
+    /// of the previous save after the writer replaces it.
+    private static func contents(of url: URL) throws -> Data? {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let length = try handle.seekToEnd()
+        guard length > 0, length <= UInt64(maximumBytes) else { return nil }
+        try handle.seek(toOffset: 0)
+        guard let data = try handle.read(upToCount: Int(length)), data.count == Int(length) else { return nil }
+        return data
+    }
+
+    /// Ignore an unreadable or damaged file, or one from a different version or model.
     static func load(from url: URL) -> RecordedSpeakers? {
-        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, (1...maximumBytes).contains(size),
-              let data = try? Data(contentsOf: url),
-              let recorded = try? PropertyListDecoder().decode(RecordedSpeakers.self, from: data),
+        guard let data = try? contents(of: url),
+              let file = try? PropertyListDecoder().decode(File.self, from: data),
+              file.sha256 == Data(SHA256.hash(data: file.contents)),
+              let recorded = try? PropertyListDecoder().decode(RecordedSpeakers.self, from: file.contents),
               recorded.version == currentVersion, recorded.model == ModelCatalog.diarizationModel.sha256,
               recorded.windowSamples == SpeakerBudget.fileWindowSamples,
               recorded.overlapSamples == IncrementalTranscript.overlapSamples, !recorded.windows.isEmpty else {
@@ -70,7 +91,9 @@ struct RecordedSpeakers: Codable, Hashable, Sendable {
         }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        let data = try encoder.encode(self)
+        let contents = try encoder.encode(self)
+        guard contents.count < Self.maximumBytes else { throw CocoaError(.fileWriteUnknown) }
+        let data = try encoder.encode(File(contents: contents, sha256: Data(SHA256.hash(data: contents))))
         guard data.count <= Self.maximumBytes else { throw CocoaError(.fileWriteUnknown) }
         let temporary = folder.appendingPathComponent(url.lastPathComponent + DurableFile.temporarySuffix)
         try DurableFile.writeSynced(data, to: temporary)

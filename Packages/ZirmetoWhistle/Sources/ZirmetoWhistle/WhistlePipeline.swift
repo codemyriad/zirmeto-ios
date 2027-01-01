@@ -85,6 +85,20 @@ public struct WhistleSpeechGate: Codable, Sendable {
             && (!active || (duration == position - start && preCount == 0 && votes.isEmpty))
     }
     public var retainedStart: Int { active ? start : max(0, position - 5120) }
+
+    private static let silence = 9_600, shortPause = 2_048, longSpeech = 224_000, limit = 240_000
+
+    /// More 16 kHz samples needed for the earliest end of an active phrase if the next frames
+    /// are quiet. Only the reader's next wake-up uses this. The detector still decides when to close.
+    package var samplesUntilPossibleClose: Int? {
+        guard active else { return nil }
+        func frames(_ samples: Int) -> Int { (samples + 511) / 512 }
+        let silence = frames(Self.silence) - quiet
+        let pause = max(frames(Self.shortPause) - quiet, frames(Self.longSpeech - duration))
+        let limit = frames(Self.limit - duration)
+        return max(0, min(silence, pause, limit) * 512 - tail.count)
+    }
+
     public mutating func feed(_ samples: [Float], probability: ([Float]) throws -> Float) rethrows -> [WhistleSegment] {
         tail.append(contentsOf: samples)
         var segments: [WhistleSegment] = [], consumed = 0
@@ -100,9 +114,9 @@ public struct WhistleSpeechGate: Codable, Sendable {
             } else { duration += 512 }
             quiet = voiced ? 0 : quiet + 1
             let reason: String?
-            if quiet * 512 >= 9600 { reason = "silence" }
-            else if duration >= 224000 && quiet * 512 >= 2048 { reason = "durationPause" }
-            else if duration >= 240000 { reason = "durationLimit" }
+            if quiet * 512 >= Self.silence { reason = "silence" }
+            else if duration >= Self.longSpeech && quiet * 512 >= Self.shortPause { reason = "durationPause" }
+            else if duration >= Self.limit { reason = "durationLimit" }
             else { reason = nil }
             if let reason {
                 segments.append(.init(startSample: start, endSample: position, reason: reason)); active = false; quiet = 0

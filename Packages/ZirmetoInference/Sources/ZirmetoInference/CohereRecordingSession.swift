@@ -403,6 +403,7 @@ final class CohereRecordingSession {
     private var resampler: WhistleResampler
     private let vad: CohereVADHandle
     private var gate = WhistleSpeechGate()
+    var samplesUntilPossibleClose: Int? { gate.samplesUntilPossibleClose }
     private var retained: [Float] = []
     private var base = 0
     private var inputFrames = 0
@@ -576,6 +577,7 @@ final class CohereRecordingWorker: Sendable {
         let closedSpans: [CohereCursorCheckpoint.ClosedSpan]
         let loaded: Bool
         let decoded: Bool
+        let samplesUntilPossibleClose: Int?
         let snapshot: CohereRecordingSession.Snapshot?
     }
 
@@ -601,7 +603,8 @@ final class CohereRecordingWorker: Sendable {
                 guard let state else { throw JobFailure.model }
                 let (words, closedSpans) = try state.consumeWithSpans(frames, keepPhraseAtStop: keepPhraseAtStop, check: check)
                 let snap = captureSnapshot ? state.snapshot() : nil
-                return Step(words: words, closedSpans: closedSpans, loaded: state.loaded, decoded: state.hasDecoded, snapshot: snap)
+                return Step(words: words, closedSpans: closedSpans, loaded: state.loaded, decoded: state.hasDecoded,
+                            samplesUntilPossibleClose: state.samplesUntilPossibleClose, snapshot: snap)
             }
         }
     }

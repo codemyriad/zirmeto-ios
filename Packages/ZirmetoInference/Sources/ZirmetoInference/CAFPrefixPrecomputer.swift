@@ -679,9 +679,19 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         return available >= minimum ? available : 0
     }
 
+    /// A partial read needs 100 ms of audio. Round up to that interval and give the capture
+    /// writer another 10 ms. Use each estimate just once in case the writer stops advancing.
+    static func nextCohereWait(remaining: inout Int?, pollInterval: Duration) -> Duration {
+        guard let samples = remaining else { return pollInterval }
+        remaining = nil
+        let tenths = max(1, (samples + 1_599) / 1_600)
+        return min(pollInterval, .milliseconds(tenths * 100 + 10))
+    }
+
     private func followCohere(noteID: UUID, captureURL: URL, transcriber: CohereTranscriber,
                               cancel: CancelFlag, continuous: Bool) async -> PassOutcome {
         let worker = CohereRecordingWorker()
+        var samplesUntilClose: Int?
         var source: LiveCAFReader?
         defer { source?.close() }
         var cursor: UInt64 = 0
@@ -806,6 +816,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                             keepPhraseAtStop(noteID: noteID, cancel: cancel)
                         }, check: check)
                         loaded = step.loaded
+                        samplesUntilClose = step.samplesUntilPossibleClose
                         try check(loaded)
                         cursor = nextCursor
                         if !step.closedSpans.isEmpty {
@@ -879,7 +890,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                     }
                 }
                 guard continuous else { break }
-                await wakeSignal.wait(since: epoch, timeout: pollInterval, cancel: cancel)
+                let wait = Self.nextCohereWait(remaining: &samplesUntilClose, pollInterval: pollInterval)
+                await wakeSignal.wait(since: epoch, timeout: wait, cancel: cancel)
             }
         } catch let pause as CohereYield {
             if pause.reason == .lowMemoryHeadroom, speakers?.isOpen == true {

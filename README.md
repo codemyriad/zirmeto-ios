@@ -100,10 +100,13 @@ records their exact revisions.
   the recorder checks whether it has enough memory to continue. Optional search indexing waits for the next activation.
   iOS follows the growing PCM capture, while Android follows committed Opus audio. The iOS follower keeps up to 16 MiB
   of protected raw results per note. The final pass scans the saved audio again, reuses only exact matches, finishes
-  open or missing phrases and assigns speakers and language. On devices with enough memory the speakers are also heard
-  during the recording, whenever the words have caught up, and only the rest after Stop. The first closed phrase opens
-  the model to check whether Metal or CPU actually loaded. A backend change requires fresh recognition. Power, memory
-  and temperature limits can pause live work. Saved recordings and model removal take priority over live recognition.
+  open or missing phrases and assigns speakers and language. The first closed phrase opens the model
+  to check whether Metal or CPU actually loaded. A backend change requires fresh recognition.
+  Near a possible phrase ending, the recorder can check for more audio before the next 500 ms poll.
+  The detector uses the same rules to decide where each phrase ends.
+  With speaker identification on and enough memory, the app also separates speakers between live phrases.
+  After Stop, it checks the saved speaker data and audio, then finishes the remaining windows and voiceprints.
+  Power, memory and temperature limits can pause live work. Saved recordings and model removal take priority.
   A Parakeet run that cannot get the memory it needs or
   cannot load its model before it has saved any progress is run again with Whistle, for that note only; one that
   has saved progress or speaker names fails and keeps them. On iOS 26 or later, where neither Whistle nor a verified Parakeet can run, Zirmeto uses Apple's

@@ -43,6 +43,39 @@ import Testing
         #expect(result.first?.reason == "silence")
         #expect(gate.flush().isEmpty)
     }
+    @Test func earliestCloseMatchesTheDetectorAfterRestoringAPartialFrame() throws {
+        let frame = [Float](repeating: 0, count: 512)
+        var idle = WhistleSpeechGate()
+        #expect(idle.samplesUntilPossibleClose == nil)
+        _ = idle.feed(frame) { _ in 1 }
+        #expect(idle.samplesUntilPossibleClose == nil)
+
+        // Ordinary silence, a short break around 14 s and the hard 15 s bound.
+        for (speech, quiet, reason) in [(2, 0, "silence"), (71, 16, "silence"), (90, 18, "silence"),
+                                        (433, 3, "durationPause"), (438, 1, "durationPause"),
+                                        (467, 0, "durationLimit"), (468, 0, "durationLimit")] {
+            for tail in [0, 1, 287, 511] {
+                var gate = WhistleSpeechGate()
+                let voice = gate.feed([Float](repeating: 0, count: 512 * speech)) { _ in 1 }
+                let gap = gate.feed([Float](repeating: 0, count: 512 * quiet + tail)) { _ in 0 }
+                #expect(voice.isEmpty && gap.isEmpty)
+                let data = try PropertyListEncoder().encode(gate)
+                var restored = try PropertyListDecoder().decode(WhistleSpeechGate.self, from: data)
+                let more = try #require(restored.samplesUntilPossibleClose)
+                #expect(more == gate.samplesUntilPossibleClose)
+                if speech == 71 { #expect(more == 1_536 - tail) }
+                let partial = restored.feed([Float](repeating: 0, count: more - 1)) { _ in 0 }
+                #expect(partial.isEmpty)
+                #expect(restored.samplesUntilPossibleClose == 1)
+                let result = restored.feed([0]) { _ in 0 }
+                #expect(result.count == 1)
+                #expect(result.first?.reason == reason)
+                #expect(result.first?.endSample == 512 * (speech + quiet) + tail + more)
+                #expect(restored.samplesUntilPossibleClose == nil)
+            }
+        }
+    }
+
     @Test func gateBoundsAnUnbrokenSpeechSegmentAtTheDesktopFrameBoundary() {
         var gate = WhistleSpeechGate()
         let result = gate.feed([Float](repeating: 0.1, count: 512*469)) { _ in 1 }

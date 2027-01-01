@@ -460,7 +460,57 @@ import Testing
         #expect(!rig.budget.isHeld)
     }
 
-    /// iOS may end the app without a pause: at most three windows are lost.
+    @Test func replacingTheFileAtTheSameURLLoadsTheLaterSpeakerState() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent(RecordedSpeakers.filename)
+        func save(_ count: Int) throws -> RecordedSpeakers {
+            let windows = (0..<count).map { RecordedSpeakers.Window(pcmSha256: String($0), turns: []) }
+            let state = DiarizerState(cache: [Float(count)], elapsedMs: Int64(count * 25_190), turns: [])
+            let value = RecordedSpeakers(windows: windows, state: state)
+            try value.save(to: file)
+            return value
+        }
+        let first = try save(4)
+        let size = try #require(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        #expect(RecordedSpeakers.load(from: file) == first)
+        let next = try save(8)
+        let bytes = try Data(contentsOf: file)
+        try #require(bytes.count != size)
+        #expect(RecordedSpeakers.load(from: file) == next)
+
+        // A larger replacement must still respect the size limit.
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(RecordedSpeakers.maximumBytes + 1))
+        #expect(RecordedSpeakers.load(from: file) == nil)
+    }
+
+    /// Count all the windows written, including Stop. Four windows at a time
+    /// forever would write four times as much history for twice the recording.
+    @Test func speakerHistoryWritesStayBoundedOverElevenHours() {
+        func historyWritten(_ count: Int) -> Int {
+            var last = 0, total = 0
+            for n in 1...count {
+                let pending = n - last
+                if RecordingSpeakerFollower.shouldSave(windows: n, unsaved: pending) {
+                    #expect(pending >= 4)
+                    #expect(n <= 100 * pending)
+                    total += n
+                    last = n
+                }
+                #expect(n - last <= 3 || 100 * (n - last) < n)
+            }
+            return total + (last < count ? count : 0)
+        }
+        #expect(historyWritten(400) == 20_200)
+        let half = historyWritten(785)
+        let full = historyWritten(1_570)
+        #expect(2 * full < 5 * half)
+        #expect(full <= 101 * 1_570)
+    }
+
+    /// A short recording can lose at most the last three unsaved windows if the app exits abruptly.
     @Test func everyFourthWindowIsSavedDuringThePass() async throws {
         let rig = try Rig(rate: 16_000, seconds: 129)
         defer { rig.remove() }
@@ -610,6 +660,33 @@ import Testing
         #expect(heard == (stale == .shorterAudio ? [0, 25_190] : [0, 25_190, 50_380]))
         let whole = try await rig.wholeFile()
         #expect(found == whole)
+    }
+
+    @Test func damageToTheSpeakerCacheWithUnchangedAudioRepeatsTheWholePass() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try rig.record(seconds: 60)
+        await rig.follower().runOnce(noteID: rig.noteID, captureURL: rig.url)
+        let saved = try #require(rig.saved)
+        try #require(saved.state.cache == [2])
+
+        // One bit of the stand-in's saved window count changes. The value still decodes
+        // as a float, and the recording and both audio checksums are untouched.
+        let file = RecordedSpeakers.defaultURL(forAudioURL: rig.url)
+        var bytes = try Data(contentsOf: file)
+        let original = DiarizerState.bytes(saved.state.cache).base64EncodedData()
+        let damaged = DiarizerState.bytes([0]).base64EncodedData()
+        let range = try #require(bytes.range(of: original))
+        bytes.replaceSubrange(range, with: damaged)
+        try bytes.write(to: file)
+        #expect(rig.saved == nil, "A damaged speaker cache must be ignored")
+
+        try rig.finish()
+        rig.shared.clear()
+        let found = try await rig.analyze()
+        #expect(rig.shared.heard == [0, 25_190, 50_380], "The recording must be heard from its start")
+        let whole = try await rig.wholeFile()
+        #expect(found == whole, "The damaged cache must not change the speakers")
     }
 
     @Test func anotherRecordingInTheSamePlaceIsHeardFromItsStart() async throws {

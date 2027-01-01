@@ -1,3 +1,3 @@
 kind: better
 ---
-With Cohere Transcribe 2 Nano, Zirmeto can already tell speakers apart while you record with the app open. The speakers in a long note are then ready sooner after you tap Stop.
+When you record with Cohere Transcribe 2 Nano and keep Zirmeto open, speaker labels in long notes can be ready sooner after you tap Stop. Live words can also appear sooner as you finish a phrase.

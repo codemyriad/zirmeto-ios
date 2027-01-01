@@ -23,8 +23,12 @@ final class RecordingSpeakerFollower: @unchecked Sendable {
         case failed
     }
 
-    /// The windows between two saves of about 1 MB. Every ordinary end of a pass saves the rest.
-    static let saveInterval = 4
+    /// Each automatic save includes every earlier window. After 400 windows save
+    /// each additional 1% so that doubling a long recording need not quadruple the
+    /// history written. Pausing or stopping always flushes the remaining work.
+    static func shouldSave(windows: Int, unsaved: Int) -> Bool {
+        unsaved >= max(4, (windows + 99) / 100)
+    }
 
     private let engines: any SpeakerEngines
     private let fileURL: URL
@@ -118,7 +122,7 @@ final class RecordingSpeakerFollower: @unchecked Sendable {
         let turns = try diarizer.process(audio, startMs: start * 1000 / Int64(Limits.asrRate))
         pass(RecordedSpeakers.Window(pcmSha256: sha, turns: turns))
         unsaved += 1
-        if unsaved >= Self.saveInterval { save() }
+        if Self.shouldSave(windows: windows.count, unsaved: unsaved) { save() }
         return .advanced
     }
 
