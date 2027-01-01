@@ -576,11 +576,12 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
 
     /// Why the speakers may not be heard now: the rule of `allowsLiveDiarization`, and before the diarizer loads also
     /// room for the diarizer itself and Cohere's next window, so that it is not released again after one window.
-    private func speakerPressure(open: Bool) -> PrecomputePressure.YieldReason? {
+    private func speakerPressure(open: Bool, besideWords: Bool = false) -> PrecomputePressure.YieldReason? {
         if pressure.isMemoryWarningActive() { return .lowMemoryHeadroom }
         return pressure.yieldReason(
             minMemoryBytes: SpeakerMemory.beforeDiarizerBytes
-                + (open ? 0 : SpeakerMemory.diarizerBytes + CohereMemory.beforeWindowBytes),
+                + (open ? 0 : SpeakerMemory.diarizerBytes)
+                + (open && !besideWords ? 0 : CohereMemory.beforeWindowBytes),
             minPhysicalMemoryBytes: SpeechCapability.minimumPhysicalMemory
         )
     }
@@ -692,6 +693,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                               cancel: CancelFlag, continuous: Bool) async -> PassOutcome {
         let worker = CohereRecordingWorker()
         var samplesUntilClose: Int?
+        var onGPU = false
         var source: LiveCAFReader?
         defer { source?.close() }
         var cursor: UInt64 = 0
@@ -816,6 +818,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                             keepPhraseAtStop(noteID: noteID, cancel: cancel)
                         }, check: check)
                         loaded = step.loaded
+                        onGPU = step.onGPU
                         samplesUntilClose = step.samplesUntilPossibleClose
                         try check(loaded)
                         cursor = nextCursor
@@ -855,8 +858,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                         }
                         continue
                     }
-                    // The words have caught up: one window of the speakers, then the words again. The word model has
-                    // its memory first.
+                    // The words have caught up. Offer the speakers one window, with the word model already loaded.
                     // It is asked again after every 30 s of audio: the diarizer may have been installed since, or
                     // Identify speakers turned off.
                     if loaded, recordingSpeakers != nil, cursor >= askForSpeakersAt,
@@ -876,8 +878,12 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                         }
                     }
                     if let follower = speakers {
-                        let step = await follower.step(reader, through: safe, cancel: cancel) { [self] open in
-                            speakerPressure(open: open) == nil
+                        // Only let new words run beside a window with room for both and the GPU actually in use.
+                        let beside = continuous && onGPU && SpeakersBesideWords.deviceAllows()
+                            && speakerPressure(open: true, besideWords: true) == nil
+                        let step = await follower.step(reader, through: safe, cancel: cancel,
+                                                       wake: beside ? wakeSignal : nil) { [self] open in
+                            speakerPressure(open: open, besideWords: beside) == nil
                         }
                         switch step {
                         case .advanced: continue

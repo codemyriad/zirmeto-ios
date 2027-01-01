@@ -328,7 +328,11 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     diarizer at its next window until the words are done. Words that fail beside the diarizer are tried once more alone.
   - **During a Cohere recording.** Android separates speakers after Stop. While the app is on screen, iOS
     can do some of this work during recording. When live recognition catches up, `RecordingSpeakerFollower`
-    processes one window on the same thread, then gives the words priority again. Live words have no speakers.
+    reads one window and hands a copy to the speaker thread. By default, recognition waits for that
+    window. While recording continuously, the app can return to words immediately if Cohere is using
+    Metal, at least four processors are active, Low Power Mode is off, the thermal state is nominal or
+    fair, and there is room for both models. It keeps at most one speaker window in flight. A pause
+    or Stop waits for that work before the model is released. Live words have no speakers.
     Near the earliest possible phrase boundary, iOS can check for new audio after 110, 210, 310 or 410 ms.
     It tries only once per read, then returns to the usual 500 ms interval if no more audio has arrived.
     This changes when the recorder reads audio. The detector still decides which frames end a phrase.
@@ -341,7 +345,8 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     voice clips. It can then finish the remaining windows and voiceprints. If any window differs, the state
     cannot be restored or the file, format or model fails validation, it processes the whole recording.
     The diarizer loads only after Cohere, with at least 3.25 GiB of physical memory and 906 MiB available to
-    the app. If available memory falls below 400 MiB with the diarizer open, it releases the model and leaves
+    the app. With the diarizer loaded, a speaker window can run alongside words if the app still has
+    at least 656 MiB available. Below 400 MiB, the app releases the model and leaves
     the remaining speaker work for Stop. A memory warning also pauses live words. They can resume when iOS
     reports normal memory pressure and the resource checks pass. Live work pauses when the app leaves the screen.
   - **Cohere's scan beside its decoder.** When the GPU decodes a recording from its start, the scan that reads the audio

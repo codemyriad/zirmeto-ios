@@ -2,6 +2,7 @@ import AVFoundation
 import ZirmetoEngine
 import ZirmetoNotebook
 import Foundation
+import Synchronization
 
 /// Hears the speakers of a growing recording behind Cohere's words, one window at a time: the windows, samples and
 /// turn policy of `SpeakerAnalyzer`'s whole-file pass, so that pass can go on from the last window (`RecordedSpeakers`).
@@ -11,8 +12,8 @@ import Foundation
 /// window. A follower made later for the same recording reads the audio from the start again, without the model, to
 /// bring the resampler to the same place and to compare the samples of every window already heard.
 ///
-/// The models live on `InferenceThread.recording`, where Cohere's recording session runs too, so the two never compute
-/// at the same time. One caller awaits each call before the next, so nothing here is used concurrently.
+/// One caller awaits each call before the next. All reads finish before the reader goes back to the words. Only
+/// the diarizer's work on a copied window can still be running, on the speaker thread. Closing joins it there.
 final class RecordingSpeakerFollower: @unchecked Sendable {
     enum Step: Sendable {
         /// No full window is there yet, or it may not be heard now.
@@ -52,15 +53,37 @@ final class RecordingSpeakerFollower: @unchecked Sendable {
         blockFrames = UInt64(AppleSpeechWindows.samples(AppleSpeechWindows.blockMs, sampleRate: sampleRate))
     }
 
-    /// Whether the diarizer is in memory.
-    var isOpen: Bool { diarizer != nil }
+    private enum Work: Sendable {
+        case idle
+        case hearing
+        case done(Step)
+    }
+
+    private let work = Mutex<Work>(.idle)
+
+    /// Only read the diarizer off its thread between calls with no work outstanding.
+    var isOpen: Bool {
+        if case .idle = work.withLock({ $0 }) { return diarizer != nil }
+        return true
+    }
 
     /// Takes the next window of the audio before `safe`. `mayHear` is asked right before the diarizer loads (false) and
     /// before it hears a window (true); the window waits while it says no.
-    func step(_ reader: LiveCAFReader, through safe: UInt64, cancel: CancelFlag,
+    /// With `wake`, return the reader as soon as the window is ready and signal when its result can be collected.
+    func step(_ reader: LiveCAFReader, through safe: UInt64, cancel: CancelFlag, wake: WakeSignal? = nil,
               mayHear: @escaping @Sendable (_ open: Bool) -> Bool) async -> Step {
-        let step = try? await InferenceThread.recording.run { [self] () -> Step in
-            do { return try next(reader, safe, cancel, mayHear) } catch is CancellationError { return .waiting } catch {
+        let result = work.withLock { state -> Step? in
+            switch state {
+            case .idle: return nil
+            case .hearing: return .waiting
+            case .done(let answer):
+                state = .idle
+                return answer
+            }
+        }
+        if let result { return result }
+        let step = try? await InferenceThread.speakers.run { [self] () -> Step in
+            do { return try next(reader, safe, cancel, wake, mayHear) } catch is CancellationError { return .waiting } catch {
                 // Its cache may hold half a window.
                 diarizer = nil
                 return .failed
@@ -69,16 +92,17 @@ final class RecordingSpeakerFollower: @unchecked Sendable {
         return step ?? .failed
     }
 
-    /// Saves what was heard and releases the diarizer.
+    /// Queued after the window, even on cancellation. The native budget stays held through this call.
     func close() async {
-        _ = try? await InferenceThread.recording.run { [self] in
+        _ = try? await InferenceThread.speakers.run { [self] in
             save()
             diarizer = nil
+            work.withLock { $0 = .idle }
         }
     }
 
     private func next(_ reader: LiveCAFReader, _ safe: UInt64, _ cancel: CancelFlag,
-                      _ mayHear: (Bool) -> Bool) throws -> Step {
+                      _ wake: WakeSignal?, _ mayHear: @escaping @Sendable (Bool) -> Bool) throws -> Step {
         if !begun {
             begun = true
             earlier = RecordedSpeakers.load(from: fileURL)
@@ -117,7 +141,31 @@ final class RecordingSpeakerFollower: @unchecked Sendable {
             earlier = nil
         }
         // Asked after the load too: it takes a while, and Stop waits for the window.
-        guard let diarizer = self.diarizer, !cancel.isSet, mayHear(true) else { return .waiting }
+        guard !cancel.isSet, mayHear(true) else { return .waiting }
+        guard let wake else { return try hear(audio, sha: sha) }
+        work.withLock { $0 = .hearing }
+        InferenceThread.speakers.enqueue { [self] in
+            let result: Step
+            do {
+                if cancel.isSet || !mayHear(true) {
+                    result = .waiting
+                } else {
+                    result = try hear(audio, sha: sha)
+                }
+            } catch {
+                // A failed call can leave a partly updated model. Never save its state.
+                diarizer = nil
+                result = .failed
+            }
+            work.withLock { $0 = .done(result) }
+            wake.signal()
+        }
+        return .waiting
+    }
+
+    private func hear(_ audio: PcmAudio, sha: String) throws -> Step {
+        guard let diarizer else { throw JobFailure.model }
+        let windowSamples = SpeakerBudget.fileWindowSamples
         let start = Int64(windows.count) * Int64(windowSamples - IncrementalTranscript.overlapSamples)
         let turns = try diarizer.process(audio, startMs: start * 1000 / Int64(Limits.asrRate))
         pass(RecordedSpeakers.Window(pcmSha256: sha, turns: turns))

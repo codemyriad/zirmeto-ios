@@ -104,7 +104,8 @@ records their exact revisions.
   to check whether Metal or CPU actually loaded. A backend change requires fresh recognition.
   Near a possible phrase ending, the recorder can check for more audio before the next 500 ms poll.
   The detector uses the same rules to decide where each phrase ends.
-  With speaker identification on and enough memory, the app also separates speakers between live phrases.
+  With speaker identification on and enough memory, the app can start identifying speakers between live phrases.
+  When Cohere uses Metal and the phone has room for both tasks, recognition can continue during a speaker update.
   After Stop, it checks the saved speaker data and audio, then finishes the remaining windows and voiceprints.
   Power, memory and temperature limits can pause live work. Saved recordings and model removal take priority.
   A Parakeet run that cannot get the memory it needs or

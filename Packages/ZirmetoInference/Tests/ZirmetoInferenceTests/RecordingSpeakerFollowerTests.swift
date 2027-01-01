@@ -402,6 +402,87 @@ import Testing
         #expect(entries[second...].allSatisfy { $0 != "words" })
     }
 
+    // MARK: - Hearing one copied window beside new words
+
+    private func ready(_ rig: Rig) async throws -> RecordingSpeakerFollower {
+        let available = await rig.analyzer.recordingEngines()
+        let engines = try #require(available)
+        return try #require(RecordingSpeakerFollower(
+            engines: engines, fileURL: RecordedSpeakers.defaultURL(forAudioURL: rig.url), sampleRate: rig.rate
+        ))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func wordsCanUseTheReaderDuringOneWindowAndStopJoinsIt() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try rig.record(seconds: 60)
+        let reader = try LiveCAFReader(url: rig.url)
+        defer { reader.close() }
+        let cancel = CancelFlag(), wake = WakeSignal()
+        let epoch = wake.currentEpoch()
+        let follower = try await ready(rig)
+        let entered = LiveTranscriptionGuardTests.EventGate(), native = DispatchSemaphore(value: 0)
+        rig.shared.onWindow.withLock { $0 = { _ in entered.signal(); native.wait() } }
+        let safe = try reader.safeThroughFrame()
+        let first = await follower.step(reader, through: safe, cancel: cancel, wake: wake) { _ in true }
+        await entered.wait()
+        #expect(first == .waiting)
+        #expect(follower.isOpen)
+        // The diarizer is still inside process(). The words can use both their thread and the same reader.
+        rig.append(60..<63)
+        let after = try reader.safeThroughFrame()
+        let block = try await InferenceThread.recording.run {
+            try reader.readFloats(fromFrame: safe, frameCount: after - safe)
+        }
+        let again = await follower.step(reader, through: after, cancel: cancel, wake: wake) { _ in true }
+        #expect(block.count == 3 * rig.rate)
+        #expect(again == .waiting)
+        #expect(wake.currentEpoch() == epoch)
+        #expect(rig.shared.heard == [0])
+        cancel.set()
+        native.signal()
+        await follower.close()
+        #expect(wake.currentEpoch() != epoch)
+        #expect(!follower.isOpen)
+        #expect(rig.shared.heard == [0])
+        #expect(rig.shared.entries.last == "closed")
+        #expect(rig.saved?.windows.count == 1)
+        rig.shared.onWindow.withLock { $0 = nil }
+        try rig.finish()
+        let whole = try await rig.wholeFile()
+        #expect(try await rig.analyze() == whole)
+    }
+
+    @Test(arguments: [false, true])
+    func aFinishedWindowReportsItsResultExactlyOnce(fails: Bool) async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        try rig.record(seconds: 60)
+        let reader = try LiveCAFReader(url: rig.url)
+        defer { reader.close() }
+        let cancel = CancelFlag(), wake = WakeSignal()
+        let epoch = wake.currentEpoch()
+        let follower = try await ready(rig)
+        if fails { rig.shared.failAt.withLock { $0 = 0 } }
+        let safe = try reader.safeThroughFrame()
+        let first = await follower.step(reader, through: safe, cancel: cancel, wake: wake) { _ in true }
+        #expect(first == .waiting)
+        try await InferenceThread.speakers.run {}
+        #expect(wake.currentEpoch() != epoch)
+        let result = await follower.step(reader, through: safe, cancel: cancel, wake: wake) { _ in true }
+        #expect(result == (fails ? .failed : .advanced))
+        #expect(follower.isOpen == !fails)
+        if !fails {
+            let later = await follower.step(reader, through: safe, cancel: cancel) { _ in true }
+            #expect(later == .advanced)
+        }
+        await follower.close()
+        #expect(rig.shared.heard == (fails ? [0] : [0, 25_190]))
+        #expect(rig.shared.entries.last == "closed")
+        #expect((rig.saved?.windows.count ?? 0) == (fails ? 0 : 2))
+    }
+
     // MARK: - Interruptions
 
     @Test(.timeLimit(.minutes(1)))

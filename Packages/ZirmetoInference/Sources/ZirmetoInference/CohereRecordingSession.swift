@@ -436,6 +436,12 @@ final class CohereRecordingSession {
 
     var loaded: Bool { decoder != nil }
 
+    /// A preference for Metal does not mean that it loaded.
+    var onGPU: Bool {
+        guard let decoder else { return false }
+        return CohereTranscriber.isMetalBackend(decoder.selectedBackend)
+    }
+
     private func restore(from checkpoint: CohereCursorCheckpoint, rate: Int) throws {
         guard checkpoint.version == CohereCursorCheckpoint.currentVersion,
               checkpoint.sourceSampleRateHz == rate,
@@ -576,6 +582,7 @@ final class CohereRecordingWorker: Sendable {
         let words: [DraftWord]
         let closedSpans: [CohereCursorCheckpoint.ClosedSpan]
         let loaded: Bool
+        let onGPU: Bool
         let decoded: Bool
         let samplesUntilPossibleClose: Int?
         let snapshot: CohereRecordingSession.Snapshot?
@@ -603,7 +610,8 @@ final class CohereRecordingWorker: Sendable {
                 guard let state else { throw JobFailure.model }
                 let (words, closedSpans) = try state.consumeWithSpans(frames, keepPhraseAtStop: keepPhraseAtStop, check: check)
                 let snap = captureSnapshot ? state.snapshot() : nil
-                return Step(words: words, closedSpans: closedSpans, loaded: state.loaded, decoded: state.hasDecoded,
+                return Step(words: words, closedSpans: closedSpans, loaded: state.loaded,
+                            onGPU: state.onGPU, decoded: state.hasDecoded,
                             samplesUntilPossibleClose: state.samplesUntilPossibleClose, snapshot: snap)
             }
         }
