@@ -32,6 +32,7 @@ struct NoteDetailView: View {
     @Environment(\.calendar) private var calendar
     @State private var model: NoteScreenModel
     @State private var cache = TranscriptCache()
+    @State private var matchPreparation: (key: TranscriptCache.SearchKey, task: Task<Void, Never>)?
     @State private var retainedTranscript: NoteTranscript = .empty
     @State private var handoff = TranscriptHandoff()
     @State private var draftFollow = DraftFollow()
@@ -210,7 +211,13 @@ struct NoteDetailView: View {
         .task(id: mode.showsReading ? sealedKey : nil) {
             if mode.showsReading { await cache.prepareSealed(sealedKey) }
         }
-        .task(id: searchKey) { await cache.prepareMatches(searchKey) }
+        .onChange(of: searchKey, initial: true) { _, key in
+            prepareSearch(in: key.transcript)
+        }
+        .onDisappear {
+            matchPreparation?.task.cancel()
+            matchPreparation = nil
+        }
         .overlay(alignment: .topLeading) {
             #if DEBUG
             // A new draft can be ready while the reader still sees the previous transcript.
@@ -231,7 +238,7 @@ struct NoteDetailView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if model.screen.search != nil {
-                InNoteSearchBar(query: searchQuery, current: current, total: matches.count,
+                InNoteSearchBar(query: searchQuery(in: activeTranscript), current: current, total: matches.count,
                                 previous: { model.screen.search?.previous(of: matches.count) },
                                 next: { model.screen.search?.next(of: matches.count) },
                                 close: { model.screen.closeSearch() },
@@ -309,8 +316,21 @@ struct NoteDetailView: View {
         }
     }
 
-    private var searchQuery: Binding<String> {
-        Binding(get: { model.screen.search?.query ?? "" }, set: { model.screen.search?.setQuery($0) })
+    private func searchQuery(in transcript: NoteTranscript) -> Binding<String> {
+        Binding(get: { model.screen.search?.query ?? "" }, set: { value in
+            guard let search = model.screen.search, search.query != value else { return }
+            model.screen.search?.setQuery(value)
+            // On iOS 18 a burst of edits can leave a view task running only the penultimate query.
+            prepareSearch(in: transcript)
+        })
+    }
+
+    /// Coalesce the field edit with the render it triggers. A new transcript also reruns the current search.
+    private func prepareSearch(in transcript: NoteTranscript) {
+        let key = TranscriptCache.SearchKey(transcript, query: model.screen.search?.query ?? "")
+        guard matchPreparation?.key != key else { return }
+        matchPreparation?.task.cancel()
+        matchPreparation = (key, Task { [cache] in await cache.prepareMatches(key) })
     }
 
     /// The paragraphs' callbacks. A paragraph that did not change keeps the callbacks it was made with, so they read
