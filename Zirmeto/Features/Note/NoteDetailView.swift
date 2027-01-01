@@ -212,6 +212,12 @@ struct NoteDetailView: View {
         }
         .task(id: searchKey) { await cache.prepareMatches(searchKey) }
         .overlay(alignment: .topLeading) {
+            #if DEBUG
+            // A new draft can be ready while the reader still sees the previous transcript.
+            if mode.showsDraft, let last = primaryTranscript.turns.last?.words.last {
+                UITestStateMarker(identifier: "preparedDraftLastIndex", value: String(last.sourceIndex))
+            }
+            #endif
             if let speechModels = processing.speechModels {
                 // The diagnostics callback precedes .ended. Its flag alone does not mean the reading banners exist.
                 if speechModels.suggestion.completedWhistle {
