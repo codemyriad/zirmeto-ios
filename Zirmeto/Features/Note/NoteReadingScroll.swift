@@ -416,11 +416,13 @@ struct NoteReadingScroll: View {
 
     private func scrollToLiveEndIfFollowing(_ proxy: ScrollViewProxy) {
         guard draftFollow.followsNewText else { return }
-        scrollToLiveEnd(proxy)
+        scrollToLiveEnd(proxy, recordingUpdate: mode == .recording)
     }
 
-    private func scrollToLiveEnd(_ proxy: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .default) {
+    private func scrollToLiveEnd(_ proxy: ScrollViewProxy, recordingUpdate: Bool = false) {
+        // Keep the full movement for a deliberate jump. New speech usually moves only a few lines.
+        let animation: Animation = recordingUpdate ? .easeOut(duration: 0.14) : .default
+        withAnimation(reduceMotion ? nil : animation) {
             if #available(iOS 26.0, *) {
                 scrollPosition.scrollTo(edge: .bottom)
             } else {
