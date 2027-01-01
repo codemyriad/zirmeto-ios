@@ -31,7 +31,8 @@ final class LibraryUITests: XCTestCase {
         rename.tapWhenSettled()
         let field = app.textFields["renameField"]
         XCTAssertTrue(field.waitForExistence(within: uiWaitFloor))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(within: uiWaitFloor))
+        // An iPad with a hardware keyboard can focus Rename without showing a software keyboard.
+        XCTAssertTrue(field.wait(until: NSPredicate(format: "hasKeyboardFocus == true"), within: uiWaitFloor))
         field.replaceText(with: "Live capture renamed")
         app.buttons["Save"].tap()
         let renamed = row(app, "Live capture renamed")

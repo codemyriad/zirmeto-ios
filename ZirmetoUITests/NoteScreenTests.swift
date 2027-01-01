@@ -964,7 +964,12 @@ final class NoteScreenTests: XCTestCase {
         // Enter Transcribing with a short initial draft (3 sentences) so the live transcript is retained.
         app.buttons["stopRecording"].tap()
         XCTAssertTrue(app.buttons["transcribingDetails"].waitForExistence(within: 15))
+        // Each sentence in TestFixtures.continuityDraft has nine words. Wait for the prepared
+        // replacement before checking which transcript is on screen.
+        let prepared = app.staticTexts["uiTestState-preparedDraftLastIndex"]
+        let wordsPerSentence = 9
         app.appendDraft(sentences: 3)
+        XCTAssertTrue(prepared.waitForValue(String(3 * wordsPerSentence - 1)))
         XCTAssertTrue(poll(within: 10) { isInViewport(passage12) },
                       "Sentence 12 must stay visible while the replacement draft only covers the beginning")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists,
@@ -985,9 +990,11 @@ final class NoteScreenTests: XCTestCase {
         search.tap()
         let query = app.textFields["transcriptSearch"]
         XCTAssertTrue(query.waitForExistence(within: 5))
+        XCTAssertTrue(wait("hasKeyboardFocus == true", query))
         query.typeText("Sentence 18")
-        XCTAssertTrue(app.staticTexts["searchCounter"].waitForExistence(within: 5))
-        XCTAssertEqual(app.staticTexts["searchCounter"].label, "1 of 1")
+        XCTAssertTrue(query.waitForValue("Sentence 18"))
+        // The counter for an earlier keystroke can already exist while the full query is being matched.
+        XCTAssertTrue(wait("label == '1 of 1'", app.staticTexts["searchCounter"]))
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists,
                        "search navigation must keep the retained transcript while the replacement draft is too short")
         XCTAssertTrue(poll(within: 10) { isInViewport(passage18) },
@@ -995,11 +1002,14 @@ final class NoteScreenTests: XCTestCase {
         app.buttons["Close search"].tap()
         XCTAssertTrue(query.waitForNonExistence(within: 5))
 
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) }, "Closing search must keep Sentence 18 visible")
+
         // 3. Growing to 14 sentences covers the old Sentence 12 anchor, but NOT the updated Sentence 18 anchor.
         app.appendDraft(sentences: 11)
+        XCTAssertTrue(prepared.waitForValue(String(14 * wordsPerSentence - 1)))
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "draftTranscript").firstMatch.exists,
                        "retained transcript must stay held until the replacement covers the updated Sentence 18 passage")
-        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) })
+        XCTAssertTrue(poll(within: 10) { isInViewport(passage18) }, "The partial draft must keep Sentence 18 visible")
 
         // 4. Growing to all 24 sentences covers Sentence 18, handing off cleanly without jumping back to Sentence 12.
         app.appendDraft(sentences: 10)
