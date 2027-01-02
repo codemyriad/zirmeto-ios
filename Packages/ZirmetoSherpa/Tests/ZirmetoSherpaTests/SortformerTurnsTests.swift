@@ -44,6 +44,28 @@ import ZirmetoNotebook
         #expect(file.turns == [DiarizerTurn(0, 250, 0), DiarizerTurn(26_875, 27_000, 0)])
     }
 
+    /// The diarizer that follows a recording is closed at every pause: a reply from before it still waits for a turn.
+    @Test func aReplyBeforeASaveIsConfirmedByATurnAfterTheRestore() throws {
+        var file = SortformerTurns(restored: [], policy: .shortReplies)
+        _ = file.add([DiarizerSegment(start: 0, end: 0.25, speaker: 1), DiarizerSegment(start: 1, end: 5, speaker: 0)],
+                     durationMs: 27_190, startMs: 0)
+        #expect(file.turns == [DiarizerTurn(1_000, 5_000, 0)])
+        let state = SortformerState(cache: [1], elapsedMs: 3, turns: file.turns, shortReplies: file.shortReplies)
+        let saved = try JSONDecoder().decode(SortformerState.self, from: JSONEncoder().encode(state))
+        #expect(saved == state)
+        var resumed = SortformerTurns(restored: saved.turns, replies: saved.shortReplies, policy: .shortReplies)
+        #expect(resumed.turns == file.turns)
+        let later = [DiarizerSegment(start: 2, end: 2.25, speaker: 2), DiarizerSegment(start: 3, end: 4, speaker: 1)]
+        for index in 0..<2 {
+            let expected = file.add(later, durationMs: 27_190, startMs: 25_190 * Int64(index + 1))
+            let actual = resumed.add(later, durationMs: 27_190, startMs: 25_190 * Int64(index + 1))
+            #expect(actual == expected)
+        }
+        #expect(resumed.turns == file.turns)
+        #expect(resumed.turns.first == DiarizerTurn(0, 250, 1))
+        #expect(SortformerTurns(restored: [], policy: .standard).shortReplies == nil)
+    }
+
     @Test func liveWindowsUseTheOriginalCutoffAndCanResume() {
         let model = URL(fileURLWithPath: "/unused")
         #expect(SortformerConfig(model: model).minDurationOn == 0.3)
@@ -56,5 +78,8 @@ import ZirmetoNotebook
         #expect(throws: SherpaError.restoreFailed) {
             try SortformerStream(model: model, restored: checkpoint, turnPolicy: .shortReplies)
         }
+        let ofAFile = SortformerState(cache: [], elapsedMs: 0, turns: saved,
+                                      shortReplies: .init(standard: saved, includingReplies: saved))
+        #expect(throws: SherpaError.restoreFailed) { try SortformerStream(model: model, restored: ofAFile) }
     }
 }

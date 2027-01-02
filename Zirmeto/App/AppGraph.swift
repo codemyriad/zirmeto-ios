@@ -186,6 +186,10 @@ import ZirmetoWhistle
                 pressure: PrecomputePressure(isAppActive: { activeFlag.isActive },
                                              hasForegroundSavedJob: { savedWork.isActive },
                                              isMemoryWarningActive: { warningFlag.isActive }),
+                recordingSpeakers: {
+                    guard settingsStore.currentIdentifySpeakers else { return nil }
+                    return await analyzer.recordingEngines()
+                },
                 onLiveWords: { noteID, words, recognizer in
                     Task { @MainActor in
                         guard liveTranscript.noteID == noteID else { return }

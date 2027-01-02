@@ -334,6 +334,24 @@ import ZirmetoWhistle
         #expect(tamperCounters.earliestRead.withLock { $0 } == 0, "tampered CAF prefix must fall back to 0:00")
     }
 
+    @Test func nearAPhraseEndTheReaderChecksOnceBeforeTheNextRegularPoll() {
+        let usual = Duration.milliseconds(500)
+        let cases: [(Int?, Int)] = [(nil, 500), (1, 110), (1_536, 110), (1_600, 110), (1_601, 210),
+                                    (3_201, 310), (4_801, 410), (6_400, 410), (6_401, 500), (9_728, 500)]
+        for (count, milliseconds) in cases {
+            var next = count
+            let wait = CAFPrefixPrecomputer.nextCohereWait(remaining: &next, pollInterval: usual)
+            #expect(wait == .milliseconds(milliseconds))
+            #expect(next == nil)
+            let stalled = CAFPrefixPrecomputer.nextCohereWait(remaining: &next, pollInterval: usual)
+            #expect(stalled == usual)
+        }
+        var soon: Int? = 1_536
+        let short = CAFPrefixPrecomputer.nextCohereWait(remaining: &soon, pollInterval: .milliseconds(50))
+        #expect(short == .milliseconds(50))
+        #expect(soon == nil)
+    }
+
     @Test func growingCAFCrossesWholeSecondBoundaryFrom095SecondsWithoutStalling() async throws {
         // Pure boundary math: at cursor = 0.95 s (45_600), only 0.05 s (2_400) remains to the 1.0 s boundary.
         #expect(CAFPrefixPrecomputer.cohereReadCount(cursor: 45_600, safe: 50_000, rate: 48_000) == 2_400)

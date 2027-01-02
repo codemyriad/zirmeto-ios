@@ -76,6 +76,18 @@ extension TranscriptionJobTests {
             #expect(ranges == [[35_000, 35_000], [35_000, 70_000]])
         }
 
+        /// The time left counts from what the recording gave, and from the start again when that was of no use.
+        @Test func theSpeakerStepStartsAtWhatWasHeardDuringTheRecording() async throws {
+            let analyzer = ListeningAnalyzer(reports: [.alreadyHeard(0.5), .analyzing(1), .alreadyHeard(0), .analyzing(0.5)])
+            let h = try await Harness(analyzer: analyzer)
+            let (outcome, events) = await h.run(besideWords: { false }, using: GPUTranscriber())
+            #expect(outcome == .done)
+            let ranges = events.compactMap { event -> [Int64]? in
+                if case .stageChanged(.speakers, let startMs, let endMs) = event { [startMs, endMs] } else { nil }
+            }
+            #expect(ranges == [[0, 0], [35_000, 35_000], [35_000, 70_000], [0, 0], [0, 35_000]])
+        }
+
         @Test(arguments: [StopRequest.pause(.system), .cancel])
         func aStopDuringTheWordsWaitsForTheDiarizerBeforeTheBudgetGoes(request: StopRequest) async throws {
             let speakersBegan = Latch(), nativeCall = Latch()
@@ -380,6 +392,7 @@ private final class ListeningAnalyzer: SpeakerAnalyzing {
     let cancelled = Latch()
     private let status: ModelPartStatus
     private let analysisFails: Bool
+    private let reports: [SpeakerAnalysisEvent]
     private let began: Latch
     private let hearing: Hearing
     private let asked = Mutex<[String]>([])
@@ -388,9 +401,11 @@ private final class ListeningAnalyzer: SpeakerAnalyzing {
     private static let analysis = SpeakerAnalysis(turns: TranscriptionJobTests.OneVoice.twoSpeakers.turns, prints: [],
                                                   elapsedMs: 5, turnPolicy: .shortReplies)
 
-    init(status: ModelPartStatus = .ready, analysisFails: Bool = false, began: Latch = Latch(),
-         hearing: @escaping Hearing = { _ in }) {
-        self.status = status; self.analysisFails = analysisFails; self.began = began; self.hearing = hearing
+    /// `reports` is the progress of an analysis of the whole file.
+    init(status: ModelPartStatus = .ready, analysisFails: Bool = false, reports: [SpeakerAnalysisEvent] = [],
+         began: Latch = Latch(), hearing: @escaping Hearing = { _ in }) {
+        self.status = status; self.analysisFails = analysisFails; self.reports = reports
+        self.began = began; self.hearing = hearing
     }
 
     var calls: [String] { asked.withLock { $0 } }
@@ -425,6 +440,7 @@ private final class ListeningAnalyzer: SpeakerAnalyzing {
     func analyze(url: URL, words: [Word], allowDownload: Bool,
                  progress: @escaping @Sendable (SpeakerAnalysisEvent) -> Void) async throws -> SpeakerAnalysis {
         record("analyze")
+        reports.forEach(progress)
         return try finish(words)
     }
 

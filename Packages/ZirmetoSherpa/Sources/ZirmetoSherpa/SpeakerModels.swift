@@ -70,15 +70,15 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
     public var turns: [DiarizerTurn] { history.turns }
 
     /// A new diarizer, or one that resumes `restored`. Throws `SherpaError.restoreFailed` for a cache the model does
-    /// not take or that is over the cap.
+    /// not take or that is over the cap, and for a state saved with another turn policy.
     public init(model: URL, restored: SortformerState? = nil, threads: Int32 = 2,
                 turnPolicy: Diarization.TurnPolicy = .standard) throws {
         guard threads > 0 else { throw SherpaError.invalidAudio }
-        guard restored == nil || turnPolicy == .standard else { throw SherpaError.restoreFailed }
+        if let restored, (restored.shortReplies != nil) != (turnPolicy == .shortReplies) { throw SherpaError.restoreFailed }
         try SherpaRuntime.prepare()
         #if canImport(SherpaOnnxC)
         diarizer = try Self.create(SortformerConfig(model: model, threads: threads, turnPolicy: turnPolicy))
-        history = SortformerTurns(restored: restored?.turns ?? [], policy: turnPolicy)
+        history = SortformerTurns(restored: restored?.turns ?? [], replies: restored?.shortReplies, policy: turnPolicy)
         if let restored {
             // self is whole here, so a throw runs deinit, which releases the diarizer.
             guard restore(restored.cache) else { throw SherpaError.restoreFailed }
@@ -90,7 +90,7 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
     }
 
     /// Diarizes one chunk of 16 kHz samples that starts at `startMs` of the recording. Returns the chunk's own turns
-    /// (on its clock) for voice matching. Only the completed file can add brief replies to `turns`.
+    /// (on its clock) for voice matching. Only the `shortReplies` policy adds brief replies to `turns`.
     @discardableResult
     public func process(_ audio: PcmAudio, startMs: Int64) throws -> [DiarizerTurn] {
         guard audio.sampleRate == 16_000, audio.durationMs <= Self.maxChunkMs else { throw SherpaError.invalidAudio }
@@ -133,7 +133,9 @@ public final class SortformerStream: StreamingDiarizer, @unchecked Sendable {
     }
 
     /// The checkpoint's `diarizer` member.
-    public var state: SortformerState { SortformerState(cache: saveState(), elapsedMs: elapsedMs, turns: turns) }
+    public var state: SortformerState {
+        SortformerState(cache: saveState(), elapsedMs: elapsedMs, turns: turns, shortReplies: history.shortReplies)
+    }
 
     /// The speaker turns of a whole recording in one native call (Android's `SortformerStream.turns`). `progress`
     /// reports each 27 s chunk; it cannot stop the native call, so cancellation is checked after it returns.

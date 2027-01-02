@@ -72,6 +72,9 @@ public enum InstallProgress: Hashable, Sendable {
 public enum SpeakerAnalysisEvent: Hashable, Sendable {
     /// Speaker models are being loaded, downloaded or checked.
     case preparingModels(InstallProgress)
+    /// The audio up to this fraction was heard before this analysis, during the recording: its pace says nothing about
+    /// the time left. 0 when that turned out to be of no use and the analysis begins again.
+    case alreadyHeard(Double)
     case analyzing(Double)
 }
 
@@ -102,6 +105,9 @@ public protocol SpeakerAnalyzing: Sendable {
     /// The native models a Parakeet run tells speakers apart with while it decodes; nil while the diarizer is not
     /// installed or this build has no native runtime.
     func streamingEngines() async -> (any SpeakerEngines)?
+    /// The diarizer that follows a growing recording behind Cohere's words, with the settings of `analyze`; nil while
+    /// it is not installed or this analyzer cannot take up its work.
+    func recordingEngines() async -> (any SpeakerEngines)?
     /// Whether the voiceprint model (CAM++) is installed, so a run can keep clips and make prints.
     func printsReady() async -> Bool
     /// The stored status of the models: what the last check or install found, or the install that runs.
@@ -125,6 +131,7 @@ extension SpeakerAnalyzing {
         try await analyze(url: url, words: words, allowDownload: false) { _ in }
     }
     public func streamingEngines() async -> (any SpeakerEngines)? { nil }
+    public func recordingEngines() async -> (any SpeakerEngines)? { nil }
     public func printsReady() async -> Bool { await modelStatus() == .ready }
 }
 

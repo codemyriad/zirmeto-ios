@@ -6,9 +6,15 @@ struct SortformerTurns {
     private var standard: TurnHistory
     private var includingReplies: TurnHistory?
 
-    init(restored: [DiarizerTurn], policy: Diarization.TurnPolicy) {
-        standard = TurnHistory(restored)
-        if policy == .shortReplies { includingReplies = TurnHistory() }
+    /// `replies` is the saved state of a pass with the `shortReplies` policy.
+    init(restored: [DiarizerTurn], replies: DiarizerState.ShortReplies? = nil, policy: Diarization.TurnPolicy) {
+        standard = TurnHistory(replies?.standard ?? restored)
+        if policy == .shortReplies { includingReplies = TurnHistory(replies?.includingReplies ?? []) }
+    }
+
+    /// What a saved state keeps for the `shortReplies` policy; nil for the standard one.
+    var shortReplies: DiarizerState.ShortReplies? {
+        includingReplies.map { .init(standard: standard.turns, includingReplies: $0.turns) }
     }
 
     /// Judge the original segment in seconds, just as the native filter does. Trimming

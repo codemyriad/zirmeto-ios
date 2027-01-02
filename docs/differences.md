@@ -326,6 +326,29 @@ without claiming backed-up audio never leaves the device. Browser Companion is d
     when the processor decodes the words, and when less than a quarter of a recording is left to decode at Stop. Heat or
     Low Power Mode that comes later, or a Cohere model that loads on the processor because the GPU refused it, holds the
     diarizer at its next window until the words are done. Words that fail beside the diarizer are tried once more alone.
+  - **During a Cohere recording.** Android separates speakers after Stop. While the app is on screen, iOS
+    can do some of this work during recording. When live recognition catches up, `RecordingSpeakerFollower`
+    reads one window and hands a copy to the speaker thread. By default, recognition waits for that
+    window. While recording continuously, the app can return to words immediately if Cohere is using
+    Metal, at least four processors are active, Low Power Mode is off, the thermal state is nominal or
+    fair, and there is room for both models. It keeps at most one speaker window in flight. A pause
+    or Stop waits for that work before the model is released. Live words have no speakers.
+    Near the earliest possible phrase boundary, iOS can check for new audio after 110, 210, 310 or 410 ms.
+    It tries only once per read, then returns to the usual 500 ms interval if no more audio has arrived.
+    This changes when the recorder reads audio. The detector still decides which frames end a phrase.
+    The windows, samples and turn rules match the whole-file pass. The app saves the turns and diarizer
+    state in `work/recorded-speakers.plist` every four windows for the first 400. Each later save covers at
+    least another 1% of the windows heard so far. This bounds the history rewritten during long recordings.
+    If iOS ends the process abruptly, the app may have to repeat those last windows. Pausing or stopping
+    also saves the remaining work. The app checks a SHA-256 checksum of the saved data and one for the
+    samples of each window. After Stop, it reads the recording again to verify each window and pick the
+    voice clips. It can then finish the remaining windows and voiceprints. If any window differs, the state
+    cannot be restored or the file, format or model fails validation, it processes the whole recording.
+    The diarizer loads only after Cohere, with at least 3.25 GiB of physical memory and 906 MiB available to
+    the app. With the diarizer loaded, a speaker window can run alongside words if the app still has
+    at least 656 MiB available. Below 400 MiB, the app releases the model and leaves
+    the remaining speaker work for Stop. A memory warning also pauses live words. They can resume when iOS
+    reports normal memory pressure and the resource checks pass. Live work pauses when the app leaves the screen.
   - **Cohere's scan beside its decoder.** When the GPU decodes a recording from its start, the scan that reads the audio
     and finds the speech runs on a thread of its own (`ScanThread`), and each passage is decoded as soon as the scan
     closes it. The final pass over all passages reuses those results, so the words are those of one step after the

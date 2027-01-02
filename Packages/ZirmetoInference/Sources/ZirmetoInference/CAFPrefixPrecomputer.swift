@@ -208,6 +208,8 @@ final class WakeSignal: Sendable {
 ///   standard prefix-verified `work/checkpoint.json` + `work/clips.pcm` checkpoints so post-Stop `TranscriptionJob`
 ///   resumes in O(1) from the last committed boundary.
 /// - Cohere retains only raw, complete span results. Finalization replays the detector on the saved CAF.
+/// - `recordingSpeakers` gives the diarizer that hears the speakers whenever Cohere's words have caught up
+///   (`RecordingSpeakerFollower`); nil leaves them for after Stop.
 /// - Yields immediately on pause, interruption, route change, backgrounding, thermal `>= .serious`, low headroom,
 ///   or `NativeBudget` preemption.
 /// - In `recordOnly` or `afterStop` mode, allocates zero native models and spawns zero workers.
@@ -289,6 +291,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
     private let mode: @Sendable () -> TranscriptionMode
     private let engine: @Sendable () -> EngineChoice
     private let pressure: PrecomputePressure
+    private let recordingSpeakers: (@Sendable () async -> (any SpeakerEngines)?)?
     private let safetyMarginFrames: UInt64
     private let pollInterval: Duration
     private let whistleCheckpointIntervalSeconds: UInt64
@@ -299,6 +302,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
     private let onEndAudioWork: (@Sendable () async -> Void)?
     private let wakeSignal = WakeSignal()
     private let state = Mutex(ActiveState())
+    /// The recording whose speakers wait for Stop, because memory ran low with the diarizer loaded or it failed.
+    private let speakersLeftForStop = Mutex<UUID?>(nil)
 
     public init(
         checkpoints: any CheckpointStoring,
@@ -306,6 +311,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         mode: @escaping @Sendable () -> TranscriptionMode,
         engine: @escaping @Sendable () -> EngineChoice,
         pressure: PrecomputePressure = PrecomputePressure(),
+        recordingSpeakers: (@Sendable () async -> (any SpeakerEngines)?)? = nil,
         safetyMarginFrames: UInt64 = LiveCAFReader.defaultSafetyMarginFrames,
         pollInterval: Duration = .milliseconds(500),
         whistleCheckpointIntervalSeconds: UInt64 = defaultWhistleCheckpointIntervalSeconds,
@@ -320,6 +326,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         self.mode = mode
         self.engine = engine
         self.pressure = pressure
+        self.recordingSpeakers = recordingSpeakers
         self.safetyMarginFrames = safetyMarginFrames
         self.pollInterval = pollInterval
         self.whistleCheckpointIntervalSeconds = max(1, whistleCheckpointIntervalSeconds)
@@ -420,7 +427,13 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
             loaded.model == recognizer.checkpointModel(language: "")
     }
 
+    private func recordedSpeakersURL(for noteID: UUID) -> URL? {
+        checkpoints.cohereCacheURL(for: noteID)?.deletingLastPathComponent()
+            .appendingPathComponent(RecordedSpeakers.filename)
+    }
+
     public func discardPrecomputedSpans(for noteID: UUID) {
+        if let url = recordedSpeakersURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
         if let url = checkpoints.cohereCacheURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
         if let url = checkpoints.cohereCursorURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
         if let url = checkpoints.cohereSpansURL(for: noteID) { try? FileManager.default.removeItem(at: url) }
@@ -561,6 +574,18 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                                     minPhysicalMemoryBytes: SpeechCapability.cohereMinimumPhysicalMemory)
     }
 
+    /// Why the speakers may not be heard now: the rule of `allowsLiveDiarization`, and before the diarizer loads also
+    /// room for the diarizer itself and Cohere's next window, so that it is not released again after one window.
+    private func speakerPressure(open: Bool, besideWords: Bool = false) -> PrecomputePressure.YieldReason? {
+        if pressure.isMemoryWarningActive() { return .lowMemoryHeadroom }
+        return pressure.yieldReason(
+            minMemoryBytes: SpeakerMemory.beforeDiarizerBytes
+                + (open ? 0 : SpeakerMemory.diarizerBytes)
+                + (open && !besideWords ? 0 : CohereMemory.beforeWindowBytes),
+            minPhysicalMemoryBytes: SpeechCapability.minimumPhysicalMemory
+        )
+    }
+
     @discardableResult
     private func runPass(
         noteID: UUID,
@@ -655,9 +680,20 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         return available >= minimum ? available : 0
     }
 
+    /// A partial read needs 100 ms of audio. Round up to that interval and give the capture
+    /// writer another 10 ms. Use each estimate just once in case the writer stops advancing.
+    static func nextCohereWait(remaining: inout Int?, pollInterval: Duration) -> Duration {
+        guard let samples = remaining else { return pollInterval }
+        remaining = nil
+        let tenths = max(1, (samples + 1_599) / 1_600)
+        return min(pollInterval, .milliseconds(tenths * 100 + 10))
+    }
+
     private func followCohere(noteID: UUID, captureURL: URL, transcriber: CohereTranscriber,
                               cancel: CancelFlag, continuous: Bool) async -> PassOutcome {
         let worker = CohereRecordingWorker()
+        var samplesUntilClose: Int?
+        var onGPU = false
         var source: LiveCAFReader?
         defer { source?.close() }
         var cursor: UInt64 = 0
@@ -670,6 +706,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         var draftBytes = 0
         var publishedCount = 0
         var loaded = false
+        var speakers: RecordingSpeakerFollower?
+        var askForSpeakersAt: UInt64 = 0
         let cursorURL = checkpoints.cohereCursorURL(for: noteID) ?? CohereCursorCheckpoint.defaultURL(forAudioURL: captureURL)
         let spansURL = checkpoints.cohereSpansURL(for: noteID) ?? CohereClosedSpanLog.defaultURL(forAudioURL: captureURL)
         var spanLog: CohereClosedSpanLog?
@@ -681,6 +719,13 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         do {
             while !Task.isCancelled {
                 let epoch = wakeSignal.currentEpoch()
+                if let follower = speakers, follower.isOpen, speakerPressure(open: true) == .lowMemoryHeadroom {
+                    // Little memory is left: the speakers give theirs back before the words have to stop for it. A
+                    // memory warning stops the words as well, as it does without the speakers.
+                    speakersLeftForStop.withLock { $0 = noteID }
+                    speakers = nil
+                    await follower.close()
+                }
                 try check(loaded)
                 if source == nil { source = try? LiveCAFReader(url: captureURL) }
                 if let reader = source {
@@ -773,6 +818,8 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                             keepPhraseAtStop(noteID: noteID, cancel: cancel)
                         }, check: check)
                         loaded = step.loaded
+                        onGPU = step.onGPU
+                        samplesUntilClose = step.samplesUntilPossibleClose
                         try check(loaded)
                         cursor = nextCursor
                         if !step.closedSpans.isEmpty {
@@ -811,11 +858,51 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                         }
                         continue
                     }
+                    // The words have caught up. Offer the speakers one window, with the word model already loaded.
+                    // It is asked again after every 30 s of audio: the diarizer may have been installed since, or
+                    // Identify speakers turned off.
+                    if loaded, recordingSpeakers != nil, cursor >= askForSpeakersAt,
+                       speakersLeftForStop.withLock({ $0 }) != noteID,
+                       speakers != nil || speakerPressure(open: false) == nil {
+                        askForSpeakersAt = cursor + 30 * UInt64(rate)
+                        let engines = await recordingSpeakers?()
+                        if engines == nil {
+                            await speakers?.close()
+                            speakers = nil
+                        } else if let engines, speakers == nil {
+                            speakers = RecordingSpeakerFollower(
+                                engines: engines,
+                                fileURL: recordedSpeakersURL(for: noteID) ?? RecordedSpeakers.defaultURL(forAudioURL: captureURL),
+                                sampleRate: rate
+                            )
+                        }
+                    }
+                    if let follower = speakers {
+                        // Only let new words run beside a window with room for both and the GPU actually in use.
+                        let beside = continuous && onGPU && SpeakersBesideWords.deviceAllows()
+                            && speakerPressure(open: true, besideWords: true) == nil
+                        let step = await follower.step(reader, through: safe, cancel: cancel,
+                                                       wake: beside ? wakeSignal : nil) { [self] open in
+                            speakerPressure(open: open, besideWords: beside) == nil
+                        }
+                        switch step {
+                        case .advanced: continue
+                        case .waiting: break
+                        case .failed:
+                            speakersLeftForStop.withLock { $0 = noteID }
+                            speakers = nil
+                            continue
+                        }
+                    }
                 }
                 guard continuous else { break }
-                await wakeSignal.wait(since: epoch, timeout: pollInterval, cancel: cancel)
+                let wait = Self.nextCohereWait(remaining: &samplesUntilClose, pollInterval: pollInterval)
+                await wakeSignal.wait(since: epoch, timeout: wait, cancel: cancel)
             }
         } catch let pause as CohereYield {
+            if pause.reason == .lowMemoryHeadroom, speakers?.isOpen == true {
+                speakersLeftForStop.withLock { $0 = noteID }
+            }
             result = .yielded(pause.reason)
         } catch {
             // A broken read, model or decode ends optional work. Stop re-plans every span from the saved audio.
@@ -837,6 +924,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
                 allowWhenCancelled: true
             )
         }
+        await speakers?.close()
         await worker.close()
         return result
     }
@@ -1251,7 +1339,7 @@ public final class CAFPrefixPrecomputer: RecordingPrecomputing, Sendable {
         return filter(audio.samples)
     }
 
-    private static func convertBlock(
+    static func convertBlock(
         _ floats: [Float],
         sourceFormat: AVAudioFormat,
         outputFormat: AVAudioFormat,

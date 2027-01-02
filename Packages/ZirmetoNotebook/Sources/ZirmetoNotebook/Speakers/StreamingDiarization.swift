@@ -52,7 +52,7 @@ public enum Diarization {
     public static let minDurationOff: Float = 0.5
 
     /// A completed file can use a longer turn to confirm who gave a short reply,
-    /// even if the longer turn comes later. Live windows keep the standard rule.
+    /// even if the longer turn comes later. Windows whose speakers are shown live keep the standard rule.
     public enum TurnPolicy: Hashable, Sendable {
         case standard
         case shortReplies
@@ -321,8 +321,20 @@ public struct DiarizerState: Hashable, Sendable {
     public var cache: [Float]
     public var elapsedMs: Int64
     public var turns: [DiarizerTurn]
-    public init(cache: [Float], elapsedMs: Int64, turns: [DiarizerTurn]) {
-        self.cache = cache; self.elapsedMs = elapsedMs; self.turns = turns
+    /// What `TurnPolicy.shortReplies` needs to go on; nil for the standard policy.
+    public var shortReplies: ShortReplies?
+
+    /// The turns behind the ones shown: a reply that no longer turn has confirmed yet is in none of `turns`.
+    public struct ShortReplies: Hashable, Sendable {
+        public var standard: [DiarizerTurn]
+        public var includingReplies: [DiarizerTurn]
+        public init(standard: [DiarizerTurn], includingReplies: [DiarizerTurn]) {
+            self.standard = standard; self.includingReplies = includingReplies
+        }
+    }
+
+    public init(cache: [Float], elapsedMs: Int64, turns: [DiarizerTurn], shortReplies: ShortReplies? = nil) {
+        self.cache = cache; self.elapsedMs = elapsedMs; self.turns = turns; self.shortReplies = shortReplies
     }
 
     /// The bytes of `floats`, little-endian.
@@ -345,7 +357,7 @@ public struct DiarizerState: Hashable, Sendable {
 }
 
 extension DiarizerState: Codable {
-    private enum CodingKeys: String, CodingKey { case cache, elapsedMs, turns }
+    private enum CodingKeys: String, CodingKey { case cache, elapsedMs, turns, standardTurns, replyTurns }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -354,21 +366,31 @@ extension DiarizerState: Codable {
               cache.count <= SpeakerBudget.diarizerStateFloats else {
             throw DecodingError.dataCorruptedError(forKey: .cache, in: c, debugDescription: "Not a speaker cache")
         }
+        func turns(_ key: CodingKeys) throws -> [DiarizerTurn] {
+            try c.decode([[Int64]].self, forKey: key).map { values in
+                guard values.count == 3, let speaker = Int(exactly: values[2]) else {
+                    throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "Not a turn")
+                }
+                return DiarizerTurn(values[0], values[1], speaker)
+            }
+        }
         self.cache = cache
         elapsedMs = try c.decode(Int64.self, forKey: .elapsedMs)
-        turns = try c.decode([[Int64]].self, forKey: .turns).map { values in
-            guard values.count == 3, let speaker = Int(exactly: values[2]) else {
-                throw DecodingError.dataCorruptedError(forKey: .turns, in: c, debugDescription: "Not a turn")
-            }
-            return DiarizerTurn(values[0], values[1], speaker)
-        }
+        self.turns = try turns(.turns)
+        shortReplies = c.contains(.replyTurns)
+            ? ShortReplies(standard: try turns(.standardTurns), includingReplies: try turns(.replyTurns)) : nil
     }
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        func values(_ turns: [DiarizerTurn]) -> [[Int64]] { turns.map { [$0.startMs, $0.endMs, Int64($0.speaker)] } }
         try c.encode(Self.bytes(cache).base64EncodedString(), forKey: .cache)
         try c.encode(elapsedMs, forKey: .elapsedMs)
-        try c.encode(turns.map { [$0.startMs, $0.endMs, Int64($0.speaker)] }, forKey: .turns)
+        try c.encode(values(turns), forKey: .turns)
+        if let shortReplies {
+            try c.encode(values(shortReplies.standard), forKey: .standardTurns)
+            try c.encode(values(shortReplies.includingReplies), forKey: .replyTurns)
+        }
     }
 }
 

@@ -143,6 +143,8 @@ public final class WindowSpeakers: @unchecked Sendable {
 /// hold about 250 MiB, a CAM++ print about 100 MiB.
 public enum SpeakerMemory {
     public static let beforeDiarizerBytes: Int64 = 400 << 20
+    /// What the diarizer and its cache hold.
+    public static let diarizerBytes: Int64 = 250 << 20
     public static let beforePrintsBytes: Int64 = 200 << 20
 
     /// Whether `availableBytes` leaves `needed`; nil (the system does not tell, as on a Mac or the simulator) always

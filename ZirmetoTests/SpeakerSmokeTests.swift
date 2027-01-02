@@ -72,6 +72,29 @@ final class SpeakerSmokeTests: XCTestCase {
         report["stateFloats"] = saved.cache.count
         report["streamTurns"] = first.turns.map { [$0.startMs, $0.endMs, Int64($0.speaker)] }
 
+        // The pass of a whole file, uninterrupted and with a save and a restore after every window, as a recording
+        // with a pause in each window would do. 4 threads against 2 is only reported.
+        var passes: [[DiarizerTurn]] = []
+        for (threads, restores) in [(2, false), (2, true), (4, false)] as [(Int32, Bool)] {
+            var stream = try SortformerStream(model: sortformer, threads: threads, turnPolicy: .shortReplies)
+            var from = 0
+            while from < samples.count {
+                let end = min(samples.count, from + SpeakerBudget.fileWindowSamples)
+                try stream.process(PcmAudio(Array(samples[from..<end]), sampleRate: Self.rate),
+                                   startMs: Int64(from) * 1000 / Int64(Self.rate))
+                if end == samples.count { break }
+                from += SpeakerBudget.fileWindowSamples - IncrementalTranscript.overlapSamples
+                if restores {
+                    stream = try SortformerStream(model: sortformer, restored: stream.state, threads: threads,
+                                                  turnPolicy: .shortReplies)
+                }
+            }
+            passes.append(stream.turns)
+        }
+        XCTAssertFalse(passes[0].isEmpty)
+        XCTAssertEqual(passes[0], passes[1], "the same turns with a restore after every window")
+        report["fileTurnsSameWithFourThreads"] = passes[0] == passes[2]
+
         // A cache over the cap, or one the model does not take, is refused.
         XCTAssertThrowsError(try SortformerStream(model: sortformer, restored: SortformerState(
             cache: [Float](repeating: 0, count: SpeakerBudget.diarizerStateFloats + 1), elapsedMs: 0, turns: []))) {

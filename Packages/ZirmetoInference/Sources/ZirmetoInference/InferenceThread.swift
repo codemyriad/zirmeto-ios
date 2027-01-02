@@ -7,7 +7,7 @@ final class InferenceThread: Sendable {
     /// The process's speech thread: one decode runs at a time, whatever job asks.
     static let speech = InferenceThread(name: "Zirmeto speech")
     static let recording = InferenceThread(name: "Zirmeto recording transcription", qualityOfService: .utility)
-    /// The diarizer of a finished file while the speech thread decodes its words.
+    /// The diarizer beside Cohere's words, both while recording and in a finished file.
     static let speakers = InferenceThread(name: "Zirmeto speakers")
 
     /// The bodies waiting to run; the thread holds it, not the `InferenceThread`.
@@ -34,11 +34,16 @@ final class InferenceThread: Sendable {
         thread.start()
     }
 
+    /// Runs `body` after everything already submitted to this thread.
+    func enqueue(_ body: @escaping @Sendable () -> Void) {
+        queue.pending.withLock { $0.append(body) }
+        queue.wake.signal()
+    }
+
     /// Runs `body` on the thread and returns what it returned or threw.
     func run<Value: Sendable>(_ body: @escaping @Sendable () throws -> Value) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            queue.pending.withLock { $0.append { continuation.resume(with: Result { try body() }) } }
-            queue.wake.signal()
+            enqueue { continuation.resume(with: Result { try body() }) }
         }
     }
 }
