@@ -163,7 +163,10 @@ Preferences are in `UserDefaults`, under Android's key names (`SettingsKeys`).
    go to the draft as they are placed (`TranscriptionEvent.passages`), and into a checkpoint only once all are done.
    When Cohere decodes on the GPU and the phone has room for both (`SpeakersBesideWords`), the diarizer already
    hears the file while the words are decoded. The words are saved without waiting for it, and only the voice clips, the prints and
-   the labels are left for afterwards. The job closes naming,
+   the labels are left for afterwards. Whole-file analysis uses the words only to select voice clips. For those clips,
+   `SpeakerWindowWords` keeps the earliest start and latest end of each passage so a window can skip unrelated words.
+   It visits the rest in document order, including words that overlap two windows and words whose times go backwards.
+   Without a voiceprint model it skips the word selection. The job closes naming,
    puts the speakers and the draft's names into the note, and writes the provenance record.
 4. **Stop and keep progress, or iOS taking the time back.** The job pauses with its checkpoint saved, and the row
    becomes `paused` (`user` or `system`). A `system` pause holds the queue until the user continues. Resume claims the

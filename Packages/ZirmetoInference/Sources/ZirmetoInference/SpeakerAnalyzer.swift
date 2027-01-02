@@ -269,17 +269,15 @@ public struct SpeakerAnalyzer: SpeakerAnalyzing {
             try WindowSpeakers(engines: engines, clips: clips, prefix: prefix, availableMemory: memory)
         }
         defer { speakers.close() }
-        let plain = words.map { Word("", $0.startMs, $0.endMs, $0.text) }
+        // Only voice clips use the assigned words here. The note applies the final turns to its own transcript.
+        let windowWords = SpeakerWindowWords(clips == nil ? [] : words)
         let recorded = engines.recorded?.windows.count ?? 0
         var windows = 0
         try eachWindow(url, cancel: cancel, progress: { fraction in
             guard windows >= recorded else { return }
             progress(windows == recorded ? .alreadyHeard(fraction) : .analyzing(fraction))
         }) { audio, startMs in
-            let endMs = startMs + audio.durationMs
-            let inside = plain.filter { $0.endMs > startMs && $0.startMs < endMs }.map {
-                Word("", max($0.startMs, startMs) - startMs, min($0.endMs, endMs) - startMs, $0.text)
-            }
+            let inside = windowWords.overlapping(startMs: startMs, endMs: startMs + audio.durationMs)
             _ = try speakers.window(audio, startMs: startMs, words: Transcript(inside))
             try cancel.check()
             // WindowSpeakers keeps a live transcript going after a failure. Here the
