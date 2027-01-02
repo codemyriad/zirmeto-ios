@@ -164,9 +164,22 @@ public enum JSON: Equatable, Sendable {
             if p < bytes.count && bytes[p] == c { p += 1; return true }
             return false
         }
+        // Compile the fixed grammar once. Keep the same anchors and range as fullMatch.
+        private static let numberPattern = try? NSRegularExpression(pattern: #"^(?:-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)$"#)
+        private static let hexPattern = try? NSRegularExpression(pattern: "^(?:[0-9a-fA-F]{4})$")
+
+        private static func isNumber(_ token: String) -> Bool {
+            // Word times are usually unsigned decimal integers. Keep the original token in every case.
+            let bytes = token.utf8
+            if let first = bytes.first, (48...57).contains(first), first != 48 || bytes.count == 1,
+               bytes.dropFirst().allSatisfy({ (48...57).contains($0) }) { return true }
+            return numberPattern?.firstMatch(in: token, range: NSRange(token.startIndex..., in: token)) != nil
+        }
+
         mutating func hex4() throws -> UInt32 {
             try check(p + 4 <= bytes.count, "Invalid JSON escape")
-            guard let s = String(bytes: bytes[p..<p + 4], encoding: .ascii), fullMatch(s, "[0-9a-fA-F]{4}"),
+            guard let s = String(bytes: bytes[p..<p + 4], encoding: .ascii),
+                  Self.hexPattern?.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil,
                   let v = UInt32(s, radix: 16) else { throw ZirmetoError("Invalid JSON escape") }
             p += 4
             return v
@@ -246,7 +259,7 @@ public enum JSON: Equatable, Sendable {
                 case "true": return .bool(true)
                 case "false": return .bool(false)
                 default:
-                    try check(fullMatch(token, "-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?"), "Invalid JSON token")
+                    try check(Self.isNumber(token), "Invalid JSON token")
                     return .number(token)
                 }
             }
