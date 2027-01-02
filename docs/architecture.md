@@ -46,6 +46,10 @@ build for the UI-test launches, and is empty in Release, where every source is c
 | `ZirmetoAudio` | Audio work that needs AVFoundation or libopus: inspection, CAF repair and Opus encode and decode (through `COpusBridge`). |
 | `Zirmeto` (app) | `AppEnvironment`, `AppGraph` (which binds each screen model's `Ports` to the stores, e.g. `NoteScreens`), the `Router`, the adapters (`AVCaptureAdapter`, `AVPlaybackAdapter`, `ActivityKitAdapter`, `UNNotifier`, `UIKitBackgroundRunner`, …), the thin app stores (`ProcessingStore`, `RecordingStore`, `PlaybackStore`, `ImportStore`, `ExportStore`, `NoticesStore`), the views and the string catalogs. |
 
+When checking a portable recording, `ZirmetoCore` feeds the Opus header and audio records to CryptoKit
+in blocks of up to 8 KiB. It passes a larger record’s payload directly after its marker and length. The
+verification still covers every packet in order, followed by the packet and sample counts.
+
 ## Layering
 
 - **Ports.** `ZirmetoEngine/Ports` declares everything that touches the device: `Transcribing`, `SpeakerAnalyzing`,
