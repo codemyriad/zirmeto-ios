@@ -17,6 +17,16 @@ public enum ZirmetoPayload {
     }
 
     public static func decode(_ chunks: [String], rawBytes: Int64, gzipBytes: Int64, sha256: String) throws -> String {
+        try decodeObject(chunks, rawBytes: rawBytes, gzipBytes: gzipBytes, sha256: sha256).text
+    }
+
+    /** Keep the exact body for the document and its checked object for this read. */
+    struct Decoded {
+        let text: String
+        let object: JSONObject
+    }
+
+    static func decodeObject(_ chunks: [String], rawBytes: Int64, gzipBytes: Int64, sha256: String) throws -> Decoded {
         try check((0...Int64(maxRaw)).contains(rawBytes) && (18...Int64(maxRaw)).contains(gzipBytes), "Payload size out of range")
         try check(fullMatch(sha256, "[0-9a-f]{64}"), "Invalid payload digest")
         let encoded = stripWhitespace(chunks.joined())
@@ -34,8 +44,7 @@ public enum ZirmetoPayload {
         try check(Int64(raw.count) == rawBytes, "payload-size-mismatch")
         try check(sha(raw) == sha256, "payload-sha256-mismatch")
         let text = try utf8(raw)
-        _ = try JSON.parseObject(text)
-        return text
+        return Decoded(text: text, object: try JSON.parseObject(text))
     }
 
     /**
