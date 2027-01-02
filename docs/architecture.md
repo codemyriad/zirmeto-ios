@@ -50,6 +50,10 @@ When checking a portable recording, `ZirmetoCore` feeds the Opus header and audi
 in blocks of up to 8 KiB. It passes a larger record’s payload directly after its marker and length. The
 verification still covers every packet in order, followed by the packet and sample counts.
 
+After both headers, full scans and rewrites read file audio in 4 KiB blocks. A large request goes
+straight to the stream if the block is empty. The file source owns any unread bytes, even if a
+page is malformed. Each request still checks for cancellation. Header reads stay unbuffered.
+
 ## Layering
 
 - **Ports.** `ZirmetoEngine/Ports` declares everything that touches the device: `Transcribing`, `SpeakerAnalyzing`,
