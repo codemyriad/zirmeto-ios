@@ -34,8 +34,36 @@ public final class FileSource: ByteSource {
         self.url = url
     }
     deinit { stream.close() }
+
+    // Only whole-stream scans and rewrites opt in, once both headers are past.
+    // Keep unread bytes here so a caller can keep reading even after a framing error.
+    private var audio: [UInt8] = []
+    private var offset = 0
+    private var limit = 0
+
+    fileprivate func bufferAudioReads() {
+        if audio.isEmpty { audio = [UInt8](repeating: 0, count: 4 * 1024) }
+    }
+
     public func read(into buffer: UnsafeMutablePointer<UInt8>, count: Int) throws -> Int {
         try Task.checkCancellation()
+        guard count > 0 else { return 0 }
+        if offset == limit {
+            if audio.isEmpty || count >= audio.count { return try readStream(into: buffer, count: count) }
+            let n = try audio.withUnsafeMutableBufferPointer {
+                try readStream(into: $0.baseAddress!, count: $0.count)
+            }
+            offset = 0
+            limit = n
+            if n == 0 { return 0 }
+        }
+        let length = min(count, limit - offset)
+        audio.withUnsafeBufferPointer { buffer.update(from: $0.baseAddress! + offset, count: length) }
+        offset += length
+        return length
+    }
+
+    private func readStream(into buffer: UnsafeMutablePointer<UInt8>, count: Int) throws -> Int {
         let n = stream.read(buffer, maxLength: count)
         if n < 0 { throw stream.streamError ?? CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url]) }
         return n
@@ -272,6 +300,7 @@ public enum OggOpus {
     public static func scan(_ input: ByteSource) throws -> Info {
         let reader = Reader(input)
         let (head, tags) = try reader.headers()
+        (input as? FileSource)?.bufferAudioReads()
         let hasher = try? Hasher(head)
         var usable = hasher != nil
         while let packet = try reader.packet() {
@@ -392,6 +421,7 @@ public enum OggOpus {
         try check(tags.count <= maxHeaderBytes, "OpusTags too large")
         let reader = Reader(input)
         let (head, oldTags) = try reader.headers()
+        (input as? FileSource)?.bufferAudioReads()
         let hasher = try Hasher(head)
         let writer = Writer(out, serial)
         try writer.packet(head, flags: 2, granule: 0); try writer.packet(tags, flags: 0, granule: 0)
