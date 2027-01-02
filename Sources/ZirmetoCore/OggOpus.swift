@@ -132,19 +132,38 @@ public enum OggOpus {
         init(_ head: [UInt8]) throws {
             try check(head.count >= 19 && (1...15).contains(head[8]) && (1...2).contains(head[9]), "Invalid OpusHead")
             preSkip = u16(head, 10)
+            pending.reserveCapacity(Self.blockBytes)
             hash.update(data: Array("org.cassini.opus-packets/1\u{0}".utf8))
             var zeroed = head
             for i in 12...15 { zeroed[i] = 0 }
             packet(UInt8(ascii: "H"), zeroed)
         }
+        // Feed the same marker, little-endian length and payload in fewer calls to CryptoKit.
+        // An oversized packet or header goes straight to the hash after its prefix.
+        private static let blockBytes = 8 * 1024
+        private var pending: [UInt8] = []
+        private func flush() {
+            guard !pending.isEmpty else { return }
+            hash.update(data: pending)
+            pending.removeAll(keepingCapacity: true)
+        }
         private func packet(_ marker: UInt8, _ bytes: [UInt8]) {
-            hash.update(data: [marker]); hash.update(data: le64(Int64(bytes.count))); hash.update(data: bytes)
+            if pending.count + 9 + bytes.count > Self.blockBytes { flush() }
+            pending.append(marker)
+            withUnsafeBytes(of: UInt64(bytes.count).littleEndian) { pending.append(contentsOf: $0) }
+            if bytes.count > Self.blockBytes - pending.count {
+                flush()
+                hash.update(data: bytes)
+            } else {
+                pending.append(contentsOf: bytes)
+            }
         }
         func add(_ bytes: [UInt8]) throws { samples += Int64(try packetSamples(bytes)); packet(UInt8(ascii: "A"), bytes); count += 1 }
         func sampleCount(_ finalGranule: Int64) -> Int64 { min(samples, finalGranule) - Int64(preSkip) }
         func finish(_ finalGranule: Int64) throws -> String {
             let sampleCount = self.sampleCount(finalGranule)
             try check(finalGranule >= Int64(preSkip) && sampleCount >= 0, "Invalid final granule")
+            flush()
             hash.update(data: [UInt8(ascii: "E")]); hash.update(data: le64(count)); hash.update(data: le64(sampleCount))
             return hex(Array(hash.finalize()))
         }
