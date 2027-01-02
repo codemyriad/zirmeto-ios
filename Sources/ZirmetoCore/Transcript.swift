@@ -48,7 +48,10 @@ public struct Transcript: Hashable, Sendable {
     }
 
     public static func fromJSON(_ json: String) throws -> Transcript {
-        let body = try JSON.parseObject(json)
+        try fromObject(JSON.parseObject(json))
+    }
+
+    static func fromObject(_ body: JSONObject) throws -> Transcript {
         try check(body["format"] == .string(format), "Unsupported transcript format")
         let items: [JSON]
         switch body["items"] {

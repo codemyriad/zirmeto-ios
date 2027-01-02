@@ -86,7 +86,7 @@ extension ZirmetoDocument {
         do {
             try check(sameBytes(tags["\(family)PROFILE"], "ogg-opus") && sameBytes(tags["\(family)PAYLOAD_MIME"], ZirmetoPayload.mime), "Unsupported profile")
             try check(sameBytes(tags["\(family)PAYLOAD_SCHEMA"], schema), "Unsupported schema")
-            manifest = try JSON.parseObject(payload(tags, manifestRef(tags, prefix: manifestPrefix)))
+            manifest = try payload(tags, manifestRef(tags, prefix: manifestPrefix)).object
             try validateManifest(manifest, family: family)
         } catch {
             document.state = .invalidMetadata
@@ -110,7 +110,8 @@ extension ZirmetoDocument {
                 try check(ref.hasExactly(refKeys) && descriptor["format"] == .string(Transcript.format), "unsupported-transcript-format")
                 if ref["mime"] != .string(ZirmetoPayload.wordMime) { warnings.append("transcript-mime-mismatch: \(id)") }
                 let body = try payload(tags, ref)
-                return Variant(id: id, descriptor: descriptor, body: body, transcript: try Transcript.fromJSON(body))
+                return Variant(id: id, descriptor: descriptor, body: body.text,
+                               transcript: try Transcript.fromObject(body.object))
             } catch {
                 return Variant(id: id, descriptor: descriptor, body: nil, transcript: nil, error: "\(error)")
             }
@@ -261,7 +262,7 @@ extension ZirmetoDocument {
         return ref
     }
 
-    static func payload(_ tags: TagValues, _ ref: JSONObject) throws -> String {
+    static func payload(_ tags: TagValues, _ ref: JSONObject) throws -> ZirmetoPayload.Decoded {
         try check(ref["encoding"] == .string(ZirmetoPayload.encoding), "Unsupported payload encoding")
         let prefix = asciiUppercased(try ref.string("prefix"))
         let count = try ref.number("chunkCount")
@@ -272,7 +273,8 @@ extension ZirmetoDocument {
             return chunk
         }
         do {
-            return try ZirmetoPayload.decode(chunks, rawBytes: ref.number("rawBytes"), gzipBytes: ref.number("gzipBytes"), sha256: ref.string("sha256"))
+            return try ZirmetoPayload.decodeObject(chunks, rawBytes: ref.number("rawBytes"),
+                                                   gzipBytes: ref.number("gzipBytes"), sha256: ref.string("sha256"))
         } catch let error as ZirmetoError where error.message == "payload-sha256-mismatch" {
             throw ZirmetoError("\(error.message): \(prefix)SHA256")
         } catch let error as ZirmetoError where error.message == "payload-size-mismatch" {

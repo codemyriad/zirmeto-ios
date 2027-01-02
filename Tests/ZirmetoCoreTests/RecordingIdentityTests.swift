@@ -137,7 +137,7 @@ import Testing
         for (field, suffix) in ZirmetoDocument.fields {
             #expect(values[prefix + suffix] == display.ref[field]?.text)
         }
-        #expect(try ZirmetoDocument.payload(values, ref) == body)
+        #expect(try ZirmetoDocument.payload(values, ref).text == body)
 
         let incomplete = try export(Array(display.tags.dropLast()))
         #expect(incomplete.manifest?["readableTranscripts"] == nil)
