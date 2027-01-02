@@ -142,6 +142,11 @@ renames it into place and flushes the directory. A `note.json` that cannot be de
 note is counted as unreadable. A permanent delete renames the note's folder to `<id>.purging` before removing it.
 Preferences are in `UserDefaults`, under Android's key names (`SettingsKeys`).
 
+When importing or exporting a portable transcript, `ZirmetoCore` checks each JSON number and keeps the original
+spelling. It recognizes unsigned decimal integers without leading zeros directly, including zero itself. It reuses
+the same two regular expressions for other numbers and four-digit Unicode escapes across the document. Reading
+a word still checks that both times are integers in range and that the end is at least the start.
+
 ## Transcription: queue and checkpoint lifecycle
 
 1. **Enqueue.** A Transcribe (from a screen, or the hand-off after a recording or an import) passes `EnqueueRules`
