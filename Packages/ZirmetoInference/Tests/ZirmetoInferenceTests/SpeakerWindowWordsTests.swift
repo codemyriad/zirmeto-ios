@@ -53,6 +53,40 @@ struct SpeakerWindowWordsTests {
         }
     }
 
+    /// Eight times as much speech means eight times as many windows. Scanning every word in every
+    /// window would take about 64 times the CPU. Time only the work on the calling thread.
+    @Test func elevenHoursOfSpeechDoesNotRequireReadingEveryWordForEachWindow() throws {
+        func select(_ count: Int) throws -> Duration {
+            let words = (0..<count).map { i in
+                let t = Int64(i * 400)
+                return Word("A", t, t + 400, "word")
+            }
+            let duration = Int64(count * 400)
+            var windows: [Range<Int64>] = []
+            var start: Int64 = 0
+            while start < duration {
+                let end = min(start + 27_190, duration)
+                windows.append(start..<end)
+                if end == duration { break }
+                start = end - 2_000
+            }
+            let result = try measureThreadCPU {
+                let selection = SpeakerWindowWords(words)
+                return windows.map { selection.overlapping(startMs: $0.lowerBound, endMs: $0.upperBound).count }
+            }
+            // One word every 400 ms, including partial words on both edges.
+            let expected = windows.map { Int(($0.upperBound + 399) / 400 - $0.lowerBound / 400) }
+            #expect(result.value == expected)
+            return result.elapsed
+        }
+        var small = Duration.seconds(60), large = Duration.seconds(60)
+        for _ in 0..<3 {
+            small = min(small, try select(12_375))
+            large = min(large, try select(99_000))
+        }
+        #expect(large < small * 24, "\(small) for 12,375 words, \(large) for 99,000")
+    }
+
     private func fullScan(_ words: [Word], start: Int64, end: Int64) -> [Word] {
         words.filter { $0.endMs > start && $0.startMs < end }.map {
             Word("", max($0.startMs, start) - start, min($0.endMs, end) - start, $0.text)
